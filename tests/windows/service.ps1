@@ -153,25 +153,21 @@ foreach ($attempt in 1..3) {
     if ($unlocked) { break }
 }
 if (-not $unlocked) {
-    # Find out if the logon screen, the keyboard or the capture has the problem.
-    Get-Process LogonUI, winlogon, dwm, solidvnc-server -ErrorAction SilentlyContinue |
-        Format-Table Name, Id, SessionId, Responding, CPU, StartTime | Out-Host
-    Get-Service AppReadiness, UserManager, TabletInputService, TextInputManagementService, CDPSvc, StateRepository,
-        AppXSvc, camsvc, TokenBroker -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType | Out-Host
-    foreach ($key in 'Policies\System', 'Authentication\LogonUI') {
-        Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\$key" | Out-Host
-    }
-    foreach ($steps in @('wait=30000'), @('ff1b', 'wait=3000'), @('move=512,384', 'wait=3000'), @('ff0d', 'wait=5000')) {
-        & "$programs\sendkeys.exe" "127.0.0.1::$port" @steps
-        $null = Get-Picture "after-$($steps[0] -replace '\W', '-')" -PermitOneColor
-    }
+    # On Windows Server 2022, the logon screen can show only its background. Find out if a new start repairs it.
+    Get-Process LogonUI -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 5
+    $null = Get-Picture new-logon-screen -PermitOneColor
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000
+    $null = Get-Picture new-password -PermitOneColor
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" "text=$password" ff0d wait=2000
+    Write-Host "A new logon screen accepts the password: $(Wait-HelperOwner $env:USERNAME)"
 }
 $typed = $unlocked
 $null = Get-Picture unlocked -PermitOneColor
 
 # The user of the computer connects. The service must unlock the computer without the keyboard.
 if (Test-Path "$programs\solidvnc-logon.dll") {
-    if ($typed) { rundll32.exe user32.dll,LockWorkStation }
+    if ((Get-HelperOwner) -eq $env:USERNAME) { rundll32.exe user32.dll,LockWorkStation }
     Confirm-That (Wait-HelperOwner SYSTEM) 'The computer is not locked.'
     Start-Sleep 3
     $env:VNC_USER = $env:USERNAME
