@@ -96,9 +96,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Make a graphics device for KDE
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
-          sudo modprobe vgem || sudo modprobe vkms || true
+          sudo modprobe vgem || true
+          sudo modprobe vkms || true
           ls -l /dev/dri || true
       - name: Share the desktop
         run: |
@@ -170,13 +169,15 @@ jobs:
         run: |
           Get-Process | Where-Object SessionId -ne 0 | Format-Table -AutoSize Id, SessionId, ProcessName
           Stop-Process -Force -ErrorAction SilentlyContinue -Name WWAHost, UserOOBEBroker
-          Start-Sleep 5
+          Start-Sleep 20
       - name: Share the desktop
         shell: pwsh
         run: |
+          # Permit a service to press Ctrl+Alt+Delete.
+          Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System SoftwareSASGeneration 1 -Type DWord
           tests/windows/run.ps1 -Programs programs -Pictures pictures
           $code = $LASTEXITCODE
-          python tests/show.py (Get-ChildItem pictures/logon-*.ppm,pictures/sharetrial-win7-x64-gdi.ppm).FullName
+          python tests/show.py (Get-ChildItem pictures/logon-*.ppm).FullName
           exit $code
       - uses: actions/upload-artifact@v7
         if: always()

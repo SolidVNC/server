@@ -614,6 +614,13 @@ public:
         return objectName(station) + "\\" + objectName(desktop);
     }
 
+    void pressSecureAttention() override {
+        const auto send = findFunction<void WINAPI(BOOL)>("sas.dll", "SendSAS");
+        if (!send) throw NotAvailable("This Windows does not have SendSAS.");
+        // Windows ignores the call and gives no error if the policy does not permit it.
+        send(FALSE);
+    }
+
 private:
     /** Get the number of bits for each pixel of the screen. */
     static int screenDepth() {

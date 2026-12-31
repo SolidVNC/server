@@ -431,30 +431,41 @@ private:
                 }
             });
         }
-        // The Escape key opens the sign-in fields. A different picture shows that the input works.
+        checkSecureChange("secure ctrl-alt-del", [this] { platform_.pressSecureAttention(); });
+        // The letters show as dots in the password field.
         for (auto& sender : platform_.senders()) {
-            const std::string check = "secure input " + sender->name();
-            report_.run(check, [&] {
-                auto captures = platform_.captures();
-                captures.front()->open();
-                captures.front()->grab(image_, 200ms);
-                const Image before = image_;
+            checkSecureChange("secure input " + sender->name(), [&] {
                 sender->open();
-                for (const std::uint32_t keysym : {0xFF1Bu, 0x20u}) {
-                    sender->key(keysym, true);
-                    sender->key(keysym, false);
-                    std::this_thread::sleep_for(1500ms);
+                for (const char keysym : {'a', 'b', 'c'}) {
+                    sender->key(static_cast<std::uint32_t>(keysym), true);
+                    sender->key(static_cast<std::uint32_t>(keysym), false);
                 }
-                captures.front()->grab(image_, 200ms);
-                if (!options_.save.empty()) savePicture(image_, options_.save + "secure-after-input.ppm");
-                int changed = 0;
-                for (int y = 0; y < image_.height() && y < before.height(); ++y) {
-                    changed += !std::equal(image_.row(y), image_.row(y) + image_.width(), before.row(y));
-                }
-                report_.add(changed > 10 ? "works" : "partial", check,
-                            std::to_string(changed) + " rows of the picture changed after the keys");
             });
         }
+    }
+
+    /**
+     * Do an action on the logon screen. A different picture shows that it works.
+     * @param check   The name of the check.
+     * @param action  The action.
+     */
+    void checkSecureChange(const std::string& check, const std::function<void()>& action) {
+        report_.run(check, [&] {
+            // The first method also operates with old versions.
+            const std::unique_ptr<ScreenCapture> capture = std::move(platform_.captures().front());
+            capture->open();
+            capture->grab(image_, 200ms);
+            const Image before = image_;
+            action();
+            std::this_thread::sleep_for(3s);
+            capture->grab(image_, 200ms);
+            if (!options_.save.empty()) savePicture(image_, options_.save + check + ".ppm");
+            int changed = 0;
+            for (int y = 0; y < image_.height() && y < before.height(); ++y) {
+                changed += !std::equal(image_.row(y), image_.row(y) + image_.width(), before.row(y));
+            }
+            report_.add(changed > 5 ? "works" : "partial", check, std::to_string(changed) + " rows of the picture changed");
+        });
     }
 
     Platform& platform_;

@@ -174,6 +174,9 @@ public:
      * @return The name of the desktop.
      */
     virtual std::string followInputDesktop() { throw NotAvailable("This system has one desktop."); }
+
+    /** Press Ctrl+Alt+Delete, which Windows does not accept from the usual input functions. */
+    virtual void pressSecureAttention() { throw NotAvailable("This system does not use Ctrl+Alt+Delete."); }
 };
 
 /** Make the platform for the system that the program operates on. */
