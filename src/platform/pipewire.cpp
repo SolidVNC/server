@@ -170,9 +170,9 @@ private:
         pw_buffer* newest = nullptr;
         while (pw_buffer* buffer = pw_stream_dequeue_buffer(stream_)) {
             readPointer(*buffer->buffer);
-            // A buffer without data has only a new pointer position.
+            // A buffer without data has only a new pointer position. KDE marks it as "corrupted".
             const spa_data& data = buffer->buffer->datas[0];
-            const bool hasPicture = data.data && data.chunk->size > 0;
+            const bool hasPicture = data.data && data.chunk->size > 0 && !(data.chunk->flags & SPA_CHUNK_FLAG_CORRUPTED);
             if (hasPicture) std::swap(newest, buffer);
             if (buffer) pw_stream_queue_buffer(stream_, buffer);
         }
