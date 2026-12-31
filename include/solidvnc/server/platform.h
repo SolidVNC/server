@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -98,6 +99,29 @@ public:
     virtual void button(Button button, bool down) = 0;
 };
 
+/**
+ * The clipboard of the desktop. Its text is UTF-8, and each line ends with a
+ * line feed. Only one thread can use an object of this class.
+ */
+class Clipboard {
+public:
+    static constexpr std::size_t kMaxText = 1024 * 1024;  ///< Longer text stays on the computer.
+
+    virtual ~Clipboard() = default;
+
+    /**
+     * Look for new text. The function does not wait.
+     * @return The text, if a program of this computer changed it since the last call.
+     */
+    virtual std::optional<std::string> take() = 0;
+
+    /**
+     * Change the text.
+     * @param text  The text.
+     */
+    virtual void set(const std::string& text) = 0;
+};
+
 /** A temporary change to the computer while a user is connected. */
 class SessionEffect : public Named {
 public:
@@ -166,6 +190,25 @@ public:
     virtual std::vector<std::unique_ptr<InputSender>> senders() = 0;
     virtual std::vector<EffectEntry> effects() = 0;
     virtual std::unique_ptr<TestWindow> testWindow() = 0;
+
+    /** Open the clipboard. The exceptions are the same as in ScreenCapture::open(). */
+    virtual std::unique_ptr<Clipboard> clipboard() { throw NotAvailable("This desktop has no clipboard for the server."); }
+
+    /**
+     * Ask the person at the computer a question. Any thread can call this function.
+     * @param title    The title of the window.
+     * @param text     The question.
+     * @param timeout  The maximum time to wait.
+     * @return True only if the person selected Yes.
+     */
+    virtual bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) = 0;
+
+    /**
+     * Show a short message, which closes by itself. Any thread can call this function.
+     * @param title  The title.
+     * @param text   The message.
+     */
+    virtual void notify(const std::string& title, const std::string& text) = 0;
 
     /** Lock the computer, as the setting for the last user does. */
     virtual void lock() = 0;

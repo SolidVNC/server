@@ -5,6 +5,8 @@
 #include "windows.h"
 
 #include "keyboard_input.h"
+#include "solidvnc/base/text.h"
+#include "solidvnc/base/unicode.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -50,6 +52,9 @@ bool isWindows(DWORD major, DWORD build = 0) {
     if (!function || function(&version) != 0) return LOBYTE(LOWORD(::GetVersion())) >= major && build == 0;
     return version.dwMajorVersion > major || (version.dwMajorVersion == major && version.dwBuildNumber >= build);
 }
+
+/** Tell if this is Windows 95, 98 or ME. */
+bool isWindows9x() { return (::GetVersion() & 0x80000000) != 0; }
 
 /** Get the name of a window class of this program. */
 constexpr char kClassName[] = "SolidVNCShareTrial";
@@ -203,9 +208,6 @@ protected:
     virtual void sendMouse(DWORD flags, LONG x, LONG y, LONG data) = 0;
 
 private:
-    /** Tell if this is Windows 95, 98 or ME. */
-    static bool isWindows9x() { return (::GetVersion() & 0x80000000) != 0; }
-
     /**
      * Get the code of a special key for sendKey().
      * @param key  The key.
@@ -610,6 +612,128 @@ LRESULT CALLBACK windowProcedure(HWND handle, UINT message, WPARAM first, LPARAM
     return DefWindowProcA(handle, message, first, second);
 }
 
+/** Shares the clipboard of the current user. */
+class WindowsClipboard : public Clipboard {
+public:
+    std::optional<std::string> take() override {
+        // Windows 95 does not count the changes, thus look at the text there.
+        static const auto count = findFunction<DWORD WINAPI()>("user32.dll", "GetClipboardSequenceNumber");
+        if (count) {
+            const DWORD now = count();
+            if (now == std::exchange(count_, now)) return std::nullopt;
+        } else {
+            const DWORD now = GetTickCount();
+            if (now - lastLook_ < 500) return std::nullopt;
+            lastLook_ = now;
+        }
+        auto text = read();
+        if (!text || *text == text_) return std::nullopt;
+        text_ = *text;
+        const bool first = std::exchange(first_, false);
+        // The text from before the connection stays on the computer.
+        return first ? std::nullopt : text;
+    }
+
+    void set(const std::string& text) override {
+        std::string lines;
+        for (const char letter : text) {
+            if (letter == '\n') lines += '\r';
+            lines += letter;
+        }
+        text_ = text;
+        first_ = false;
+        const bool wide = !isWindows9x();
+        std::string data;
+        if (wide) {
+            const std::wstring converted = utf8ToWide(lines);
+            data.assign(reinterpret_cast<const char*>(converted.c_str()), (converted.size() + 1) * sizeof(wchar_t));
+        } else {
+            data = utf8ToLatin1(lines) + '\0';
+        }
+        const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, data.size());
+        if (!memory) throw windowsError("GlobalAlloc");
+        std::copy(data.begin(), data.end(), static_cast<char*>(GlobalLock(memory)));
+        GlobalUnlock(memory);
+        const Access access;
+        // Windows owns the memory after this call.
+        if (!access || !EmptyClipboard() || !SetClipboardData(wide ? CF_UNICODETEXT : CF_TEXT, memory)) {
+            const auto error = windowsError("SetClipboardData");
+            GlobalFree(memory);
+            throw error;
+        }
+    }
+
+private:
+    /** Opens the clipboard, and closes it at the end. A different program can have it open. */
+    class Access {
+    public:
+        Access() {
+            for (int i = 0; i < 10 && !(open_ = OpenClipboard(nullptr) != 0); ++i) Sleep(10);
+        }
+        ~Access() {
+            if (open_) CloseClipboard();
+        }
+        Access(const Access&) = delete;
+        Access& operator=(const Access&) = delete;
+        explicit operator bool() const { return open_; }
+
+    private:
+        bool open_ = false;
+    };
+
+    /** Read the text. */
+    static std::optional<std::string> read() {
+        const Access access;
+        if (!access) return std::nullopt;
+        const bool wide = !isWindows9x();
+        const HANDLE memory = GetClipboardData(wide ? CF_UNICODETEXT : CF_TEXT);
+        const void* data = memory ? GlobalLock(memory) : nullptr;
+        if (!data) return std::nullopt;
+        std::string text;
+        if (GlobalSize(memory) <= kMaxText) {
+            text = wide ? wideToUtf8(static_cast<const wchar_t*>(data)) : latin1ToUtf8(static_cast<const char*>(data));
+        }
+        GlobalUnlock(memory);
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    }
+
+    DWORD count_ = 0;
+    DWORD lastLook_ = 0;
+    std::string text_;
+    bool first_ = true;
+};
+
+/** Ends a message box when its time is over. */
+class BoxTimer {
+public:
+    /** @param timeout  The time. */
+    explicit BoxTimer(std::chrono::seconds timeout)
+        : timer_(SetTimer(nullptr, 0, static_cast<UINT>(timeout.count() * 1000), expire)) {
+        expired_ = false;
+    }
+    ~BoxTimer() {
+        KillTimer(nullptr, timer_);
+        MSG message;
+        if (expired_) PeekMessageA(&message, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+    }
+    BoxTimer(const BoxTimer&) = delete;
+    BoxTimer& operator=(const BoxTimer&) = delete;
+
+    /** Tell if the time is over. */
+    static bool expired() { return expired_; }
+
+private:
+    /** Close the message box of this thread. All versions of Windows accept this method. */
+    static void CALLBACK expire(HWND, UINT, UINT_PTR, DWORD) {
+        expired_ = true;
+        PostQuitMessage(0);
+    }
+
+    static thread_local inline bool expired_ = false;
+    UINT_PTR timer_;
+};
+
 /**
  * Get the name of a desktop or a window station.
  * @param object  The desktop or the window station.
@@ -691,6 +815,22 @@ public:
     }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WindowsWindow>(); }
+
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<WindowsClipboard>(); }
+
+    bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
+        const BoxTimer timer(timeout);
+        // The button No is the default, thus a person who types does not accept by accident.
+        constexpr UINT kStyle = MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST;
+        const int answer = isWindows9x()
+                               ? MessageBoxA(nullptr, utf8ToLatin1(text).c_str(), utf8ToLatin1(title).c_str(), kStyle)
+                               : MessageBoxW(nullptr, utf8ToWide(text).c_str(), utf8ToWide(title).c_str(), kStyle);
+        return answer == IDYES && !BoxTimer::expired();
+    }
+
+    void notify(const std::string&, const std::string&) override {
+        throw NotAvailable("The server needs the SolidVNC window to show messages.");
+    }
 
     void lock() override {
         const auto lockComputer = findFunction<BOOL WINAPI()>("user32.dll", "LockWorkStation");

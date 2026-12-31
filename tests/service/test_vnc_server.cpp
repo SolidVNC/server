@@ -72,6 +72,21 @@ public:
         });
     }
 
+    void onClipboard(const std::string& text) override {
+        const std::scoped_lock lock(mutex_);
+        clipboard_ = text;
+        changed_.notify_all();
+    }
+
+    /**
+     * Wait for a text on the clipboard.
+     * @param text  The text.
+     */
+    bool getsText(const std::string& text) {
+        std::unique_lock lock(mutex_);
+        return changed_.wait_for(lock, std::chrono::seconds(20), [&] { return clipboard_ == text; });
+    }
+
     /** Get the name that the server gave. */
     std::string name() {
         const std::scoped_lock lock(mutex_);
@@ -88,6 +103,7 @@ private:
     std::condition_variable changed_;
     std::string password_;
     std::string name_;
+    std::string clipboard_;
     std::uint32_t color_ = 0;
     solidvnc::Size size_;
     solidvnc::rfb::ClientSession session_;
@@ -131,6 +147,13 @@ private:
     std::thread thread_;
 };
 
+/** Ignores the events of a desktop. */
+class NoListener : public SharedDesktop::Listener {
+public:
+    void onProblem(const std::string&) override {}
+    void onClipboard(const std::string&, SharedDesktop::User) override {}
+};
+
 /**
  * Tell if a text has a part.
  * @param text  The text.
@@ -167,6 +190,41 @@ TEST_CASE("the server releases the keys if it stops first") {
     REQUIRE(f.platform.steps.waitFor(3));
     f.stop();
     CHECK(f.platform.steps.list() == Steps{"+key 65", "move 5,6", "+button 1", "-key 65", "-button 1"});
+}
+
+TEST_CASE("the users and the computer share the clipboard") {
+    Fixture f;
+    Client first(f.port());
+    Client second(f.port());
+    REQUIRE(first.seesDesktop());
+    REQUIRE(second.seesDesktop());
+    REQUIRE(f.platform.messages.waitFor(2));
+    f.platform.copy("from the computer");
+    CHECK(first.getsText("from the computer"));
+    CHECK(second.getsText("from the computer"));
+    first.session().sendClipboard("from a user");
+    CHECK(second.getsText("from a user"));
+    CHECK(f.platform.steps.list() == Steps{"clipboard from a user"});
+}
+
+TEST_CASE("a user without the permission cannot use the clipboard") {
+    ServerSettings settings;
+    settings.permissions = "alice:view+keyboard";
+    Fixture f(settings);
+    Client client(f.port());
+    REQUIRE(client.seesDesktop());
+    client.session().sendClipboard("secret");
+    client.session().sendKey(65, true);
+    REQUIRE(f.platform.steps.waitFor(1));
+    CHECK(f.platform.steps.list() == Steps{"+key 65"});
+}
+
+TEST_CASE("the person at the computer sees a message") {
+    Fixture f;
+    { REQUIRE(Client(f.port()).seesDesktop()); }
+    REQUIRE(f.platform.messages.waitFor(2));
+    CHECK(f.platform.messages.list() ==
+          Steps{"alice (127.0.0.1) connected.", "alice (127.0.0.1) disconnected."});
 }
 
 TEST_CASE("the server refuses a wrong password") {
@@ -238,7 +296,8 @@ TEST_CASE("a client gets the cause if the server cannot read the screen") {
     f.stop();
     FakePlatform platform;
     platform.screens = {{"gdi", false}};
-    SharedDesktop desktop(platform, {}, "fake", [](const std::string&) {});
+    NoListener listener;
+    SharedDesktop desktop(platform, {}, "fake", listener);
     CHECK_THROWS_WITH_AS(desktop.join(Permission::Normal), doctest::Contains("gdi: closed"), NotAvailable);
 }
 

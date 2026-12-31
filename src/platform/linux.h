@@ -12,6 +12,8 @@ class LinuxPlatform : public Platform {
 public:
     void lock() override;
     void logOff() override;
+    bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override;
+    void notify(const std::string& title, const std::string& text) override;
 };
 
 /** Make the platform for an X11 desktop. The variable DISPLAY selects it. */

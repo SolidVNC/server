@@ -22,7 +22,7 @@ if(APPLE)
 endif()
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xtst xdamage xrandr xi)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xtst xdamage xfixes xrandr xi)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET
   wayland-client xkbcommon gio-2.0 gio-unix-2.0 libpipewire-0.3)
 pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)

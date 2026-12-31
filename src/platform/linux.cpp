@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include "linux.h"
 
+#include <spawn.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+
 #include <cstdlib>
 #include <fstream>
-#include <sys/utsname.h>
+#include <optional>
+#include <thread>
+
+extern char** environ;
 
 namespace solidvnc::server {
 namespace {
@@ -17,7 +24,55 @@ void useLoginService(const char* command, const std::string& action) {
     if (std::system(command) != 0) throw NotAvailable("The command loginctl cannot " + action + " the session.");
 }
 
+/**
+ * Start a program without a shell, and wait for its end.
+ * @param command  The name of the program, and its arguments.
+ * @param timeout  The maximum time. Then the function stops the program.
+ * @return The exit code, or nothing if the program does not exist or did not end.
+ */
+std::optional<int> runProgram(std::vector<std::string> command, std::chrono::milliseconds timeout) {
+    std::vector<char*> arguments;
+    for (std::string& argument : command) arguments.push_back(argument.data());
+    arguments.push_back(nullptr);
+    pid_t child = 0;
+    if (posix_spawnp(&child, arguments[0], nullptr, nullptr, arguments.data(), environ) != 0) return std::nullopt;
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    int status = 0;
+    while (waitpid(child, &status, WNOHANG) == 0) {
+        if (std::chrono::steady_clock::now() >= end) {
+            kill(child, SIGTERM);
+            waitpid(child, &status, 0);
+            return std::nullopt;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    // A program that the system could not start gives the code 127.
+    if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) return std::nullopt;
+    return WEXITSTATUS(status);
+}
+
 }  // namespace
+
+bool LinuxPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
+    // The programs of GNOME, KDE and plain X11. Yes gives 0, and all other answers give a different code.
+    const std::vector<std::vector<std::string>> programs = {
+        {"zenity", "--question", "--no-markup", "--default-cancel", "--title=" + title, "--text=" + text},
+        {"kdialog", "--title", title, "--warningyesno", text},
+        {"xmessage", "-center", "-title", title, "-buttons", "No:1,Yes:0", text}};
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    for (const auto& program : programs) {
+        const auto code = runProgram(program, timeout);
+        if (code) return *code == 0;
+        if (std::chrono::steady_clock::now() >= end) return false;
+    }
+    throw NotAvailable("The server needs zenity, kdialog or xmessage to ask the person at the computer.");
+}
+
+void LinuxPlatform::notify(const std::string& title, const std::string& text) {
+    if (!runProgram({"notify-send", "--app-name=SolidVNC", "--", title, text}, std::chrono::seconds(5))) {
+        throw NotAvailable("The server needs notify-send to show messages.");
+    }
+}
 
 void LinuxPlatform::lock() { useLoginService("loginctl lock-session", "lock"); }
 

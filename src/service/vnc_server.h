@@ -23,7 +23,7 @@ namespace solidvnc::server {
  *
  * All sessions share one desktop. Each session has its own thread.
  */
-class VncServer {
+class VncServer : private SharedDesktop::Listener {
 public:
     static constexpr std::size_t kMaxConnections = 32;  ///< The limit protects the memory of the computer.
 
@@ -40,7 +40,7 @@ public:
      */
     VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
               const tls::Credentials& credentials, ActivityLog& log, const std::string& name);
-    ~VncServer();
+    ~VncServer() override;
     VncServer(const VncServer&) = delete;
     VncServer& operator=(const VncServer&) = delete;
 
@@ -56,6 +56,9 @@ public:
 private:
     class Guest;
 
+    void onProblem(const std::string& problem) override;
+    void onClipboard(const std::string& text, SharedDesktop::User author) override;
+
     /** Accept connections until stop(). */
     void acceptGuests();
 
@@ -68,7 +71,15 @@ private:
      */
     void welcome(std::unique_ptr<TcpStream> stream);
 
+    /**
+     * Show a message to the person at the computer, if the settings say so.
+     * @param visitor  The user.
+     * @param event    The event, for example "connected".
+     */
+    void tellPerson(const Visitor& visitor, const std::string& event);
+
     const ServerSettings settings_;
+    Platform& platform_;
     const tls::Credentials& credentials_;
     ActivityLog& log_;
     Gatekeeper gate_;

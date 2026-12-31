@@ -29,16 +29,34 @@ namespace solidvnc::server {
 class SharedDesktop {
 public:
     using User = InputControl::User;
-    using Report = std::function<void(const std::string& problem)>;
+
+    /** Receives the events of the desktop. Two threads can call the functions. */
+    class Listener {
+    public:
+        virtual ~Listener() = default;
+
+        /**
+         * A part of the work failed, but the server continues.
+         * @param problem  The text for the log.
+         */
+        virtual void onProblem(const std::string& problem) = 0;
+
+        /**
+         * There is new text on the clipboard.
+         * @param text    The text.
+         * @param author  The user who sent the text, or 0 for a program of the computer.
+         */
+        virtual void onClipboard(const std::string& text, User author) = 0;
+    };
 
     /**
      * Prepare the desktop.
      * @param platform  The computer. It must exist longer than this object.
      * @param settings  The settings.
      * @param name      The name of the computer for the clients.
-     * @param report    Receives a problem, for the log. Two threads can call it.
+     * @param listener  Receives the events. It must exist longer than this object.
      */
-    SharedDesktop(Platform& platform, const ServerSettings& settings, std::string name, Report report);
+    SharedDesktop(Platform& platform, const ServerSettings& settings, std::string name, Listener& listener);
     ~SharedDesktop();
     SharedDesktop(const SharedDesktop&) = delete;
     SharedDesktop& operator=(const SharedDesktop&) = delete;
@@ -83,6 +101,13 @@ public:
      */
     void pointer(User user, Point position, unsigned buttons);
 
+    /**
+     * Change the text of the clipboard. The function does not wait.
+     * @param user  The user, who has the permission for the clipboard.
+     * @param text  The UTF-8 text.
+     */
+    void setClipboard(User user, const std::string& text);
+
 private:
     using Task = std::function<void()>;
 
@@ -115,6 +140,9 @@ private:
      */
     void addUser(User& user, Permission permission);
 
+    /** Give new text on the clipboard to the listener. */
+    void lookAtClipboard();
+
     /** Read the screen while there are users. The function has its own thread. */
     void readScreen();
 
@@ -127,13 +155,14 @@ private:
     Platform& platform_;
     const ServerSettings settings_;
     const std::string name_;
-    const Report report_;
+    Listener& listener_;
     rfb::ServerScreen screen_;
 
     // Only the thread in run() uses these objects.
     SessionEffects effects_;
     std::unique_ptr<InputSender> sender_;
     std::unique_ptr<InputControl> input_;
+    std::unique_ptr<Clipboard> clipboard_;
 
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;

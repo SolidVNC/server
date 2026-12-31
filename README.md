@@ -6,9 +6,9 @@ control it from a different place. It is a part of
 
 ## Status
 
-**The first version of the server operates on Linux with X11.** You can connect
-with the SolidVNC client or with TigerVNC, and sign in with your usual user
-name and password. The connection has 256-bit encryption.
+**The first version of the server operates on Windows, macOS and Linux.** You
+can connect with the SolidVNC client or with TigerVNC, and sign in with a user
+name and a password of the computer. The connection has 256-bit encryption.
 
 **It is not ready for daily use.** It shares only the desktop of the user that
 starts it, and there is no window for the settings.

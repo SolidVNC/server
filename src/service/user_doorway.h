@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gatekeeper.h"
+#include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
 
@@ -11,6 +12,9 @@ namespace solidvnc::server {
  */
 class UserDoorway : public Doorway {
 public:
+    /** @param platform  The computer. It must exist longer than this object. */
+    explicit UserDoorway(Platform& platform) : platform_(platform) {}
+
     std::optional<Account> signIn(const SignInRequest& request) override { return server::signIn(request); }
 
     Permission defaultPermission(const Account& account) override {
@@ -19,11 +23,13 @@ public:
 
     bool someoneLoggedOn() override { return true; }
 
-    bool askPerson(const Account&, const std::string&, std::chrono::seconds) override {
-        throw std::runtime_error("This version cannot ask the person at the computer.");
+    bool askPerson(const Account& account, const std::string& address, std::chrono::seconds timeout) override {
+        return platform_.ask("SolidVNC", account.name + " (" + address + ") wants to connect to this computer. Accept?",
+                             timeout);
     }
 
 private:
+    Platform& platform_;
     const Account owner_ = currentAccount();
 };
 

@@ -11,7 +11,7 @@ include(cmake/platform.cmake)
 
 add_library(solidvnc_platform STATIC src/image.cpp src/platform/keyboard_input.cpp ${SOLIDVNC_PLATFORM_SOURCES})
 target_include_directories(solidvnc_platform PUBLIC include)
-target_link_libraries(solidvnc_platform PRIVATE ${SOLIDVNC_PLATFORM_LIBRARIES})
+target_link_libraries(solidvnc_platform PRIVATE solidvnc::base ${SOLIDVNC_PLATFORM_LIBRARIES})
 
 add_executable(sharetrial tools/sharetrial.cpp)
 target_link_libraries(sharetrial PRIVATE solidvnc_platform)

@@ -84,7 +84,7 @@ void serve(const Options& options) {
         std::fflush(stdout);
     });
     const auto platform = makePlatform();
-    UserDoorway doorway;
+    UserDoorway doorway(*platform);
     VncServer server(options.settings, *platform, doorway, credentials, log, name);
 
     const ServerIdentity identity = credentials.identity();

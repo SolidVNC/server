@@ -43,11 +43,12 @@ connect them to one thread. A slow client does not stop the other clients.
 
 ## Limits of this version
 
-- The setting `approval` refuses all users, because the server cannot ask the
-  person at the computer yet. The `admin` permission has no question.
-- The setting `notify` has no effect.
-- The server does not share the clipboard, the shape of the pointer or more
-  than one monitor.
+- On Linux, the question of the setting `approval` needs `zenity`, `kdialog` or
+  `xmessage`. The messages of the setting `notify` need `notify-send`. If the
+  server cannot ask, it refuses the user.
+- On Windows, the setting `notify` has no effect.
+- On Wayland, the server does not share the clipboard.
+- The server does not share the shape of the pointer or more than one monitor.
 - The server knows the Unicode key symbols. Some old clients send different
   symbols for Greek, Cyrillic and other letters, and those do not operate.
 - Windows 95, 98 and ME refuse all users, because they have no accounts with

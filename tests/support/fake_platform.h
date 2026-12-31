@@ -67,6 +67,19 @@ public:
         return result;
     }
     std::unique_ptr<TestWindow> testWindow() override { return nullptr; }
+    bool ask(const std::string&, const std::string&, std::chrono::seconds) override { return false; }
+    void notify(const std::string&, const std::string& text) override { messages.add(text); }
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<Memory>(*this); }
+
+    /**
+     * Change the clipboard as a program of the computer does.
+     * @param text  The text.
+     */
+    void copy(std::string text) {
+        const std::scoped_lock lock(clipboardMutex_);
+        copied_ = std::move(text);
+    }
+
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
 
@@ -87,6 +100,7 @@ public:
     }
 
     StepList steps;
+    StepList messages;
     std::vector<Screen> screens;
     int failNextGrabs = 0;
 
@@ -118,6 +132,22 @@ private:
     private:
         FakePlatform& owner_;
         std::size_t index_;
+    };
+
+    /** Keeps the text of the clipboard. */
+    class Memory : public Clipboard {
+    public:
+        /** @param owner  The computer. */
+        explicit Memory(FakePlatform& owner) : owner_(owner) {}
+
+        std::optional<std::string> take() override {
+            const std::scoped_lock lock(owner_.clipboardMutex_);
+            return std::exchange(owner_.copied_, std::nullopt);
+        }
+        void set(const std::string& text) override { owner_.steps.add("clipboard " + text); }
+
+    private:
+        FakePlatform& owner_;
     };
 
     /** Writes the input to a list. */
@@ -167,6 +197,9 @@ private:
         bool works_;
         StepList& steps_;
     };
+
+    std::mutex clipboardMutex_;
+    std::optional<std::string> copied_;
 };
 
 }  // namespace solidvnc::server

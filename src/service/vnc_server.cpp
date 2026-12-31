@@ -54,6 +54,15 @@ public:
     /** Stop the session. The function does not wait. */
     void stop() { session_.stop(); }
 
+    /**
+     * Send the text of the clipboard, if the user has the permission.
+     * @param text    The text.
+     * @param author  The user who sent the text. This user already has it.
+     */
+    void sendClipboard(const std::string& text, SharedDesktop::User author) {
+        if (connected_ && sharesClipboard() && *user_ != author) session_.sendClipboard(text);
+    }
+
     /** Tell if the session ended. */
     bool ended() const { return ended_; }
 
@@ -65,7 +74,10 @@ private:
     void operate() {
         const SessionResult result = session_.run();
         if (user_) server_.desktop_.leave(*user_);
-        if (connected_) server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
+        if (connected_) {
+            server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
+            server_.tellPerson(visitor_, "disconnected");
+        }
         ended_ = true;
         server_.changed_.notify_all();
     }
@@ -100,6 +112,7 @@ private:
         lastInput_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
+        server_.tellPerson(visitor_, "connected");
     }
 
     void onKey(std::uint32_t keysym, bool down) override {
@@ -111,6 +124,13 @@ private:
         lastInput_ = Clock::now();
         server_.desktop_.pointer(*user_, {position.x, position.y}, buttons);
     }
+
+    void onClipboard(const std::string& text) override {
+        if (sharesClipboard()) server_.desktop_.setClipboard(*user_, text);
+    }
+
+    /** Tell if the user can copy and paste. */
+    bool sharesClipboard() const { return permits(visitor_.permission, Permission::Clipboard); }
 
     VncServer& server_;
     const std::string address_;
@@ -127,15 +147,30 @@ private:
 VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
                      const tls::Credentials& credentials, ActivityLog& log, const std::string& name)
     : settings_(settings),
+      platform_(platform),
       credentials_(credentials),
       log_(log),
       gate_(settings, doorway, log),
       listener_({"", static_cast<std::uint16_t>(settings.port)}),
-      desktop_(platform, settings, name, [&log](const std::string& problem) {
-          log.add({Activity::Problem, {}, {}, problem});
-      }) {}
+      desktop_(platform, settings, name, *this) {}
 
 VncServer::~VncServer() { stop(); }
+
+void VncServer::onProblem(const std::string& problem) { log_.add({Activity::Problem, {}, {}, problem}); }
+
+void VncServer::onClipboard(const std::string& text, SharedDesktop::User author) {
+    const std::scoped_lock lock(mutex_);
+    for (const auto& guest : guests_) guest->sendClipboard(text, author);
+}
+
+void VncServer::tellPerson(const Visitor& visitor, const std::string& event) {
+    if (!settings_.notify) return;
+    try {
+        platform_.notify("SolidVNC", visitor.account.name + " (" + visitor.address + ") " + event + ".");
+    } catch (const std::exception& error) {
+        onProblem(error.what());
+    }
+}
 
 void VncServer::run() {
     log_.add({Activity::Started, {}, {}, "port " + std::to_string(port())});

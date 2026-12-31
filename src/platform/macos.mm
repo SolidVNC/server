@@ -410,6 +410,33 @@ private:
     std::chrono::steady_clock::time_point clickTime_;
 };
 
+/** Shares the general pasteboard. */
+class PasteboardClipboard : public Clipboard {
+public:
+    std::optional<std::string> take() override {
+        @autoreleasepool {
+            NSPasteboard* board = NSPasteboard.generalPasteboard;
+            const NSInteger now = board.changeCount;
+            if (now == std::exchange(count_, now)) return std::nullopt;
+            NSString* text = [board stringForType:NSPasteboardTypeString];
+            if (!text || text.length > kMaxText) return std::nullopt;
+            return std::string(text.UTF8String);
+        }
+    }
+
+    void set(const std::string& text) override {
+        @autoreleasepool {
+            NSPasteboard* board = NSPasteboard.generalPasteboard;
+            [board clearContents];
+            [board setString:[NSString stringWithUTF8String:text.c_str()] ?: @"" forType:NSPasteboardTypeString];
+            count_ = board.changeCount;
+        }
+    }
+
+private:
+    NSInteger count_ = NSPasteboard.generalPasteboard.changeCount;
+};
+
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */
 class GammaBlank : public SessionEffect {
 public:
@@ -613,6 +640,26 @@ public:
     }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<MacWindow>(); }
+
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<PasteboardClipboard>(); }
+
+    bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
+        // The system shows this window, thus any thread can use the function.
+        CFOptionFlags answer = 0;
+        const SInt32 error = CFUserNotificationDisplayAlert(
+            static_cast<CFTimeInterval>(timeout.count()), kCFUserNotificationCautionAlertLevel, nullptr, nullptr, nullptr,
+            (__bridge CFStringRef)@(title.c_str()), (__bridge CFStringRef)@(text.c_str()), CFSTR("No"), CFSTR("Yes"),
+            nullptr, &answer);
+        if (error) throw NotAvailable("macOS cannot show the question.");
+        return (answer & 3) == kCFUserNotificationAlternateResponse;
+    }
+
+    void notify(const std::string& title, const std::string& text) override {
+        constexpr CFTimeInterval kSeconds = 5;
+        CFUserNotificationDisplayNotice(kSeconds, kCFUserNotificationNoteAlertLevel, nullptr, nullptr, nullptr,
+                                        (__bridge CFStringRef)@(title.c_str()), (__bridge CFStringRef)@(text.c_str()),
+                                        CFSTR("OK"));
+    }
 
     void processEvents() override {
         @autoreleasepool {

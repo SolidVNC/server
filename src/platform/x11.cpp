@@ -10,6 +10,7 @@
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/XTest.h>
 #include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrandr.h>
 
 #include <poll.h>
@@ -296,6 +297,97 @@ private:
     std::vector<std::pair<std::uint32_t, KeyCode>> added_;
 };
 
+/** Shares the selection with the name CLIPBOARD. */
+class SelectionClipboard : public Clipboard {
+public:
+    SelectionClipboard() {
+        int error = 0;
+        if (!XFixesQueryExtension(x_.display, &firstEvent_, &error)) {
+            throw NotAvailable("The X server has no XFIXES extension.");
+        }
+        window_ = XCreateSimpleWindow(x_.display, x_.root(), 0, 0, 1, 1, 0, 0, 0);
+        XFixesSelectSelectionInput(x_.display, window_, clipboard_, XFixesSetSelectionOwnerNotifyMask);
+        XFlush(x_.display);
+    }
+
+    std::optional<std::string> take() override {
+        std::optional<std::string> text;
+        while (XPending(x_.display) > 0) {
+            XEvent event;
+            XNextEvent(x_.display, &event);
+            if (event.type == firstEvent_ + XFixesSelectionNotify) {
+                const auto& change = reinterpret_cast<const XFixesSelectionNotifyEvent&>(event);
+                // Ask the new owner for the text. The answer is an event.
+                if (change.owner != window_ && change.owner != None) {
+                    XConvertSelection(x_.display, clipboard_, utf8_, property_, window_, CurrentTime);
+                }
+            } else if (event.type == SelectionNotify && event.xselection.property == property_) {
+                text = readProperty();
+            } else if (event.type == SelectionRequest) {
+                answer(event.xselectionrequest);
+            }
+        }
+        XFlush(x_.display);
+        return text;
+    }
+
+    void set(const std::string& text) override {
+        text_ = text;
+        XSetSelectionOwner(x_.display, clipboard_, window_, CurrentTime);
+        XFlush(x_.display);
+    }
+
+private:
+    /** Read the text that a program gave. */
+    std::optional<std::string> readProperty() {
+        Atom type = None;
+        int bits = 0;
+        unsigned long count = 0;
+        unsigned long rest = 0;
+        unsigned char* data = nullptr;
+        XGetWindowProperty(x_.display, window_, property_, 0, static_cast<long>(kMaxText / 4), True, AnyPropertyType,
+                           &type, &bits, &count, &rest, &data);
+        const std::unique_ptr<unsigned char, int (*)(void*)> owner(data, XFree);
+        // A program sends a very long text in parts, with a different type.
+        if (!data || type != utf8_ || bits != 8 || rest != 0) return std::nullopt;
+        return std::string(reinterpret_cast<const char*>(data), count);
+    }
+
+    /**
+     * Give the text to a program.
+     * @param request  The question of the program.
+     */
+    void answer(const XSelectionRequestEvent& request) {
+        XEvent event{};
+        event.xselection.type = SelectionNotify;
+        event.xselection.requestor = request.requestor;
+        event.xselection.selection = request.selection;
+        event.xselection.target = request.target;
+        event.xselection.time = request.time;
+        event.xselection.property = request.property != None ? request.property : request.target;
+        if (request.target == targets_) {
+            const Atom list[] = {targets_, utf8_};
+            XChangeProperty(x_.display, request.requestor, event.xselection.property, XA_ATOM, 32, PropModeReplace,
+                            reinterpret_cast<const unsigned char*>(list), 2);
+        } else if (request.target == utf8_ && text_.size() < kMaxText / 8) {
+            XChangeProperty(x_.display, request.requestor, event.xselection.property, utf8_, 8, PropModeReplace,
+                            reinterpret_cast<const unsigned char*>(text_.data()), static_cast<int>(text_.size()));
+        } else {
+            event.xselection.property = None;
+        }
+        XSendEvent(x_.display, request.requestor, False, NoEventMask, &event);
+    }
+
+    Connection x_;
+    const Atom clipboard_ = XInternAtom(x_.display, "CLIPBOARD", False);
+    const Atom utf8_ = XInternAtom(x_.display, "UTF8_STRING", False);
+    const Atom targets_ = XInternAtom(x_.display, "TARGETS", False);
+    const Atom property_ = XInternAtom(x_.display, "SOLIDVNC_TEXT", False);
+    Window window_ = None;
+    int firstEvent_ = 0;
+    std::string text_;
+};
+
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */
 class GammaBlank : public SessionEffect, protected WithConnection {
 public:
@@ -535,6 +627,7 @@ public:
     }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<X11Window>(); }
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<SelectionClipboard>(); }
 
 private:
     Connection x_;

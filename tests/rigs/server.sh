@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, and look at the picture. The script needs Xvfb and xterm.
+# computer, type a text, and look at the picture. The script needs Xvfb, xterm
+# and xclip.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -48,6 +49,15 @@ grep -q '256-bit' "$work/probe" || fail 'The connection does not have 256-bit en
 # The terminal is white, and the rest of the desktop is black.
 [ "$(head -c 15 "$work/picture.ppm" | head -2 | tail -1)" = '800 600' ] || fail 'The picture has a wrong size.'
 tail -c +16 "$work/picture.ppm" | od -An -v -tx1 -w3 | sort -u | grep -q 'ff ff ff' || fail 'The picture is empty.'
+
+# The text must stay on the clipboard after the user left.
+"$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"
+[ "$(timeout 5 xclip -o -selection clipboard -t UTF8_STRING)" = 'from the client' ] || fail 'The desktop did not get the clipboard.'
+"$probe" -q 2000 127.0.0.1::$port >"$work/probe" & client=$!
+sleep 1
+printf 'from the desktop' | xclip -i -selection clipboard
+wait "$client"
+grep -q 'clipboard: from the desktop' "$work/probe" || fail 'The client did not get the clipboard.'
 
 if VNC_PASSWORD=wrong "$probe" 127.0.0.1::$port >"$work/probe"; then fail 'A wrong password works.'; fi
 grep -q ' sign-in-failed ' "$work/log" || fail 'The log does not have the wrong password.'
