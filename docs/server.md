@@ -112,8 +112,8 @@ keyboard, the server also uses this sign-in for the computer:
 
 - If a different user locked the computer, the sign-in has no effect.
 - On Windows, the library `solidvnc-logon.dll` does this work. Its type must
-  agree with Windows: the 64-bit library for 64-bit Windows. There is no
-  library for Windows on ARM yet, thus the user types the password there.
+  agree with Windows: use the 64-bit library for 64-bit Windows, and the ARM64
+  library for Windows on ARM.
 - The server keeps the password only until this work is complete, for a maximum
   of 20 seconds. It never writes the password to a file.
 

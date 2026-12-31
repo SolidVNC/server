@@ -260,6 +260,7 @@ jobs:
           - { target: win95, sysroot: win9x-msvcrt }
           - { target: winxp, sysroot: win2k-xp }
           - { target: win7-x64, sysroot: win-vista-x64 }
+          - { target: win10-arm64, sysroot: win-arm64 }
           - { target: macos11-arm64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
           - { target: macos11-x86_64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
     steps:
@@ -358,13 +359,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025, windows-11-arm]
+        include:
+          - { os: windows-2022, native: win7-x64 }
+          - { os: windows-2025, native: win7-x64 }
+          - { os: windows-11-arm, native: win10-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: programs
+      - name: Remove the programs for ARM
+        if: matrix.native != 'win10-arm64'
+        shell: bash
+        run: rm -r programs/sharetrial-win10-arm64
       # The build machine shows the first-run page, which covers all windows.
       - name: Close the first-run page of Windows 11
         if: matrix.os == 'windows-11-arm'
@@ -386,19 +394,19 @@ jobs:
       - name: Connect to the server
         shell: bash
         run: |
-          for target in winxp win7-x64; do
+          for target in winxp ${{ matrix.native }}; do
             echo "== $target"
             tests/rigs/connect.sh "programs/sharetrial-$target"
           done
       - name: Install the service
         shell: pwsh
-        run: tests/windows/service.ps1 -Programs programs/sharetrial-win7-x64 -Pictures pictures
+        run: tests/windows/service.ps1 -Programs programs/sharetrial-${{ matrix.native }} -Pictures pictures
       - name: Share the desktop
         shell: pwsh
         run: |
           # Permit a service to press Ctrl+Alt+Delete.
           Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System SoftwareSASGeneration 1 -Type DWord
-          tests/windows/run.ps1 -Programs programs -Pictures pictures
+          tests/windows/run.ps1 -Programs programs -Native ${{ matrix.native }} -Pictures pictures
       - uses: actions/upload-artifact@v7
         if: always()
         with:
