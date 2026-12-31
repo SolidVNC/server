@@ -25,7 +25,7 @@ SharedDesktop::SharedDesktop(Platform& platform, const ServerSettings& settings,
       listener_(listener),
       screen_({1, 1}, name_),
       queue_(
-          platform, [this](const std::string& problem) { report(problem); }, [this] { lookAtClipboard(); }),
+          platform, [this](const std::string& problem) { report(problem); }, [this] { lookAtDesktop(); }),
       effects_(platform),
       reader_([this] { readScreen(); }) {}
 
@@ -83,6 +83,7 @@ void SharedDesktop::addUser(User& user, Permission permission) {
     screen_.setName(name_ + warning);
     queue_.attempt([&] { user = input().add(permission); });
     if (permits(permission, Permission::Clipboard) && !clipboard_) queue_.attempt([this] { clipboard_ = platform_.clipboard(); });
+    if (!pointer_) queue_.attempt([this] { pointer_ = platform_.pointerWatch(); });
     selectPace();
 }
 
@@ -120,6 +121,7 @@ void SharedDesktop::leave(User user) {
     queue_.post([this, user] {
         if (input_) queue_.attempt([&] { input_->remove(user); });
         for (const std::string& message : effects_.userDisconnected(settings_)) report(message);
+        if (effects_.users() == 0) pointer_.reset();
         selectPace();
     });
 }
@@ -144,9 +146,15 @@ void SharedDesktop::setClipboard(User user, const std::string& text) {
     });
 }
 
-void SharedDesktop::lookAtClipboard() {
-    if (!clipboard_) return;
-    if (const auto text = clipboard_->take()) listener_.onClipboard(*text, 0);
+void SharedDesktop::lookAtDesktop() {
+    if (clipboard_) {
+        if (const auto text = clipboard_->take()) listener_.onClipboard(*text, 0);
+    }
+    if (pointer_) {
+        if (auto shape = pointer_->take()) {
+            screen_.setCursor({{shape->width, shape->height}, {shape->hotspot.x, shape->hotspot.y}, std::move(shape->pixels)});
+        }
+    }
 }
 
 void SharedDesktop::readScreen() {

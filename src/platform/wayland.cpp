@@ -531,6 +531,20 @@ private:
     bool ready_ = false;
 };
 
+/** Watches the pointer that the picture stream describes. */
+class StreamPointer : public PointerWatch {
+public:
+    /** @param store  Gets the shapes from the picture stream. */
+    explicit StreamPointer(std::shared_ptr<const PointerStore> store) : store_(std::move(store)) {}
+
+protected:
+    std::optional<PointerShape> read() override { return store_->get(version_); }
+
+private:
+    std::shared_ptr<const PointerStore> store_;
+    unsigned version_ = 0;
+};
+
 /** Makes the parts for Wayland. */
 class WaylandPlatform : public LinuxPlatform {
 public:
@@ -538,8 +552,8 @@ public:
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
         std::vector<std::unique_ptr<ScreenCapture>> result;
-        result.push_back(makeStreamCapture("portal", portal_));
-        result.push_back(makeStreamCapture("mutter", mutter_));
+        result.push_back(makeStreamCapture("portal", portal_, pointer_));
+        result.push_back(makeStreamCapture("mutter", mutter_, pointer_));
         result.push_back(std::make_unique<ScreencopyCapture>());
         return result;
     }
@@ -557,6 +571,8 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WaylandWindow>(); }
 
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<StreamPointer>(pointer_); }
+
     void requestPermission() override {
         if (hasPortalPermission()) return;
         try {
@@ -570,6 +586,7 @@ public:
 private:
     std::shared_ptr<DesktopSession> portal_ = makePortalSession();
     std::shared_ptr<DesktopSession> mutter_ = makeMutterSession();
+    std::shared_ptr<PointerStore> pointer_ = std::make_shared<PointerStore>();
 };
 
 }  // namespace

@@ -11,6 +11,8 @@ namespace solidvnc::server {
 struct Point {
     int x = 0;
     int y = 0;
+
+    bool operator==(const Point&) const = default;
 };
 
 /** A rectangle on the screen, in pixels. */

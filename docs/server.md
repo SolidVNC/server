@@ -169,6 +169,23 @@ Only administrators can open the directory of the service.
 The input and the changes must be in the main thread, because macOS and Windows
 connect them to one thread. A slow client does not stop the other clients.
 
+## The pointer
+
+The picture has no pointer. The server sends the shape of the pointer, and each
+client draws it at the position of its own mouse. Thus the pointer moves without
+a delay.
+
+| System | Source of the shape |
+| --- | --- |
+| Windows 98 and later | `GetCursorInfo` |
+| macOS | `NSCursor.currentSystemCursor` |
+| Linux with X11 | The extension XFIXES |
+| Linux with Wayland | The data of the PipeWire stream |
+
+A client can show only pixels that are fully visible or fully transparent. Thus
+the server removes shadows. If Windows inverts the screen below the pointer, the
+server uses black with a white edge.
+
 ## Limits of this version
 
 - On Linux, the question of the setting `approval` needs `zenity`, `kdialog` or
@@ -178,7 +195,9 @@ connect them to one thread. A slow client does not stop the other clients.
   `notify`. The window can be in the notification area.
 - The settings window cannot connect to the server on Windows 95, 98 and ME.
 - On Wayland, the server does not share the clipboard.
-- The server does not share the shape of the pointer or more than one monitor.
+- The server shares only the main monitor.
+- The server does not tell the shape of the pointer on Wayland desktops without
+  a portal for it, such as sway, and on Windows 95.
 - The server knows the Unicode key symbols. Some old clients send different
   symbols for Greek, Cyrillic and other letters, and those do not operate.
 - Windows 95, 98 and ME refuse all users, because they have no accounts with

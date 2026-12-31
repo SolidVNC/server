@@ -50,6 +50,12 @@ grep -q '256-bit' "$work/probe" || fail 'The connection does not have 256-bit en
 [ "$(head -c 15 "$work/picture.ppm" | head -2 | tail -1)" = '800 600' ] || fail 'The picture has a wrong size.'
 tail -c +16 "$work/picture.ppm" | od -An -v -tx1 -w3 | sort -u | grep -q 'ff ff ff' || fail 'The picture is empty.'
 
+# The terminal has a different pointer than the desktop.
+"$build/sendkeys" 127.0.0.1::$port move=100,100 wait=500 pointer | tee "$work/terminal"
+"$build/sendkeys" 127.0.0.1::$port move=700,500 wait=500 pointer | tee "$work/desktop"
+grep -q '#' "$work/terminal" && grep -q '#' "$work/desktop" || fail 'The client did not get the shape of the pointer.'
+if cmp -s "$work/terminal" "$work/desktop"; then fail 'The shape of the pointer did not change.'; fi
+
 # The text must stay on the clipboard after the user left.
 "$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"
 [ "$(timeout 5 xclip -o -selection clipboard -t UTF8_STRING)" = 'from the client' ] || fail 'The desktop did not get the clipboard.'

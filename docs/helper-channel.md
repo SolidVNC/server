@@ -47,8 +47,12 @@ The buttons are 1 (left), 2 (middle), 4 (right), 8 (wheel up) and 16 (wheel down
 | 66 | Clipboard text | text |
 | 67 | Reply | number `u32`, result `u8`, cause |
 | 68 | Problem | cause |
+| 69 | Pointer | width `u32`, height `u32`, hotspot x `s32`, hotspot y `s32`, pixels |
 
-A pixel has the bytes blue, green, red and one byte without a function.
+A pixel has the bytes blue, green, red and one byte without a function. In the
+shape of the pointer, the last byte is 255 for a visible pixel and 0 for a
+transparent one. If the width is 0, the pointer is not visible. The maximum
+width and height are 512.
 
 The results are 0 (yes), 1 (no), 2 (not available), 3 (not permitted) and 4 (failed).
 
@@ -78,6 +82,8 @@ Reply. Then it sends Problem if the work failed.
 | 7 | Lock the computer | None |
 | 8 | Log off | None |
 | 9 | Unlock the computer | password |
+| 10 | Start to send the shape of the pointer | None |
+| 11 | Stop to send the shape of the pointer | None |
 
 The effects are 0 (black screen), 1 (block the local input), 2 (no desktop
 picture) and 3 (no visual effects).

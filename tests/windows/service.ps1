@@ -131,6 +131,9 @@ Write-Host $rights
 Confirm-That (($rights -split "`n" | Select-String ':\(').Count -eq 2) 'Other users can read the secret key.'
 
 $desktop = Get-Picture desktop
+$pointer = & "$programs\sendkeys.exe" "127.0.0.1::$port" move=500,400 wait=1000 pointer
+$pointer | Out-Host
+Confirm-That (($pointer -join '') -match '#|o\.') 'The client did not get the shape of the pointer.'
 Confirm-That (Wait-HelperOwner $env:USERNAME) 'The helper on the desktop has the wrong account.'
 
 rundll32.exe user32.dll,LockWorkStation
@@ -153,10 +156,18 @@ if (-not $unlocked) {
     # Find out if the logon screen or the capture has the problem.
     Get-Process LogonUI, winlogon, dwm, solidvnc-server -ErrorAction SilentlyContinue |
         Format-Table Name, Id, SessionId, Responding, CPU, StartTime | Out-Host
-    Get-WinEvent -LogName Application -MaxEvents 30 | Format-Table TimeCreated, ProviderName, Id, Message -Wrap | Out-Host
-    & "$programs\solidvnc-server.exe" --change --directx=off
+    $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+    $logon = (Get-Process LogonUI -ErrorAction SilentlyContinue | Select-Object -First 1).Id
+    if ($logon -and (Test-Path $debugger)) { & $debugger -pv -p $logon -c '~*k 24; q' | Out-Host }
+    # Try again without the logon library of SolidVNC. Windows starts its logon screen again.
+    $providers = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers'
+    Get-ChildItem $providers | Where-Object { $_.GetValue('') -like '*SolidVNC*' } |
+        ForEach-Object { New-ItemProperty -Path $_.PSPath -Name Disabled -Value 1 -PropertyType DWord -Force | Out-Host }
+    Stop-Process -Name LogonUI -Force -ErrorAction SilentlyContinue
     Start-Sleep 5
-    $null = Get-Picture without-directx -PermitOneColor
+    $null = Get-Picture without-library -PermitOneColor
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000 "text=$password"
+    $null = Get-Picture without-library-password -PermitOneColor
 }
 $null = Get-Picture unlocked -PermitOneColor
 Confirm-That $unlocked 'The computer is still locked.'

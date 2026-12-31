@@ -145,7 +145,7 @@ protected:
 
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
         g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(1));  // monitors
-        g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(1));
+        g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(cursorMode()));
         request(kCast, "SelectSources", session_.c_str(), &options);
 
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
@@ -169,6 +169,21 @@ protected:
     }
 
 private:
+    /** Select how the stream has the pointer: with its shape apart from the picture, or not at all. */
+    std::uint32_t cursorMode() {
+        constexpr std::uint32_t kHidden = 1, kMetadata = 4;
+        try {
+            const VariantPointer answer = call(kPortal, kPortalPath, "org.freedesktop.DBus.Properties", "Get",
+                                               g_variant_new("(ss)", kCast, "AvailableCursorModes"));
+            GVariant* value = nullptr;
+            g_variant_get(answer.get(), "(v)", &value);
+            const VariantPointer modes(value);
+            return g_variant_get_uint32(value) & kMetadata ? kMetadata : kHidden;
+        } catch (const std::exception&) {
+            return kHidden;  // An old portal does not have the property.
+        }
+    }
+
     /**
      * Keep a token for the next start.
      * @param path   The file.
@@ -266,8 +281,10 @@ protected:
         const VariantPointer cast = call(kMutterCast, "/org/gnome/Mutter/ScreenCast", kMutterCast, "CreateSession",
                                          g_variant_new("(a{sv})", &options));
         g_variant_get(cast.get(), "(&o)", &path);
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "cursor-mode", g_variant_new_uint32(2));  // apart from the picture
         const VariantPointer stream = call(kMutterCast, path, "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor",
-                                           g_variant_new("(sa{sv})", "", nullptr));
+                                           g_variant_new("(sa{sv})", "", &options));
         g_variant_get(stream.get(), "(&o)", &path);
         stream_ = path;
 

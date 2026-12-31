@@ -297,6 +297,43 @@ private:
     std::vector<std::pair<std::uint32_t, KeyCode>> added_;
 };
 
+/** Watches the pointer with the extension XFIXES. */
+class FixesPointer : public PointerWatch {
+public:
+    FixesPointer() {
+        int error = 0;
+        if (!XFixesQueryExtension(x_.display, &firstEvent_, &error)) {
+            throw NotAvailable("The X server has no XFIXES extension.");
+        }
+        XFixesSelectCursorInput(x_.display, x_.root(), XFixesDisplayCursorNotifyMask);
+        XFlush(x_.display);
+    }
+
+protected:
+    std::optional<PointerShape> read() override {
+        bool changed = std::exchange(first_, false);
+        while (XPending(x_.display) > 0) {
+            XEvent event;
+            XNextEvent(x_.display, &event);
+            if (event.type == firstEvent_ + XFixesCursorNotify) changed = true;
+        }
+        if (!changed) return std::nullopt;
+        const std::unique_ptr<XFixesCursorImage, int (*)(void*)> image(XFixesGetCursorImage(x_.display), XFree);
+        if (!image) return std::nullopt;
+        PointerShape shape{image->width, image->height, {image->xhot, image->yhot}, {}};
+        shape.pixels.resize(static_cast<std::size_t>(shape.width) * shape.height);
+        // Each pixel uses a "long", which can have 64 bits.
+        std::transform(image->pixels, image->pixels + shape.pixels.size(), shape.pixels.begin(),
+                       [](unsigned long pixel) { return solidPixel(static_cast<std::uint32_t>(pixel)); });
+        return shape;
+    }
+
+private:
+    Connection x_;
+    int firstEvent_ = 0;
+    bool first_ = true;
+};
+
 /** Shares the selection with the name CLIPBOARD. */
 class SelectionClipboard : public Clipboard {
 public:
@@ -628,6 +665,7 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<X11Window>(); }
     std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<SelectionClipboard>(); }
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<FixesPointer>(); }
 
 private:
     Connection x_;

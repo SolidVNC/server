@@ -92,8 +92,10 @@ std::shared_ptr<DesktopSession> makeMutterSession();
  * Make a capture method that reads the stream of a session.
  * @param name     The name for the report.
  * @param session  The session.
+ * @param pointer  Gets the shape of the pointer.
  */
-std::unique_ptr<ScreenCapture> makeStreamCapture(std::string name, std::shared_ptr<DesktopSession> session);
+std::unique_ptr<ScreenCapture> makeStreamCapture(std::string name, std::shared_ptr<DesktopSession> session,
+                                                 std::shared_ptr<PointerStore> pointer);
 
 /**
  * Make an input method that uses a session.

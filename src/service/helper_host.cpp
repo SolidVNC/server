@@ -17,7 +17,7 @@ HelperHost::HelperHost(Platform& platform, std::unique_ptr<Stream> stream)
       channel_(std::move(stream)),
       queue_(
           platform, [this](const std::string& problem) { channel_.send(Message::Problem, ByteWriter().text(problem)); },
-          [this] { lookAtClipboard(); }),
+          [this] { lookAtDesktop(); }),
       screenThread_([this] { readScreen(); }),
       receiveThread_([this] { receive(); }) {}
 
@@ -124,6 +124,14 @@ bool HelperHost::perform(Action action, Frame& frame) {
             if (!clipboard_) clipboard_ = platform_.clipboard();
             selectPace();
             break;
+        case Action::OpenPointer:
+            pointer_ = platform_.pointerWatch();
+            selectPace();
+            break;
+        case Action::ClosePointer:
+            pointer_.reset();
+            selectPace();
+            break;
         case Action::StartEffect: {
             const auto kind = static_cast<EffectEntry::Kind>(frame.u8());
             if (!effects_.contains(kind)) effects_[kind] = startEffect(platform_, kind);
@@ -185,12 +193,22 @@ InputControl& HelperHost::input() {
 }
 
 void HelperHost::selectPace() {
-    queue_.setPace(!effects_.empty() ? WorkQueue::Pace::Fast : clipboard_ ? WorkQueue::Pace::Slow : WorkQueue::Pace::Sleep);
+    queue_.setPace(!effects_.empty() || pointer_ ? WorkQueue::Pace::Fast : clipboard_ ? WorkQueue::Pace::Slow : WorkQueue::Pace::Sleep);
 }
 
-void HelperHost::lookAtClipboard() {
-    if (!clipboard_) return;
-    if (const auto text = clipboard_->take()) channel_.send(Message::ClipboardText, ByteWriter().text(*text));
+void HelperHost::lookAtDesktop() {
+    if (clipboard_) {
+        if (const auto text = clipboard_->take()) channel_.send(Message::ClipboardText, ByteWriter().text(*text));
+    }
+    if (pointer_) {
+        if (const auto shape = pointer_->take()) {
+            ByteWriter contents;
+            contents.u32(static_cast<std::uint32_t>(shape->width)).u32(static_cast<std::uint32_t>(shape->height));
+            contents.s32(shape->hotspot.x).s32(shape->hotspot.y);
+            channel_.send(Message::Pointer, contents,
+                          {reinterpret_cast<const std::uint8_t*>(shape->pixels.data()), shape->pixels.size() * 4});
+        }
+    }
 }
 
 void HelperHost::readScreen() {

@@ -125,8 +125,8 @@ private:
      */
     void addUser(User& user, Permission permission);
 
-    /** Give new text on the clipboard to the listener. */
-    void lookAtClipboard();
+    /** Give new text on the clipboard to the listener, and a new shape of the pointer to the sessions. */
+    void lookAtDesktop();
 
     /** Select how frequently the queue looks at the events of the system. */
     void selectPace();
@@ -153,6 +153,7 @@ private:
     std::unique_ptr<InputSender> sender_;
     std::unique_ptr<InputControl> input_;
     std::unique_ptr<Clipboard> clipboard_;
+    std::unique_ptr<PointerWatch> pointer_;  ///< It exists only while there are users.
 
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;

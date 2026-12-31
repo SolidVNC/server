@@ -46,6 +46,7 @@ public:
     std::vector<EffectEntry> effects() override;
     std::unique_ptr<TestWindow> testWindow() override { return nullptr; }
     std::unique_ptr<Clipboard> clipboard() override;
+    std::unique_ptr<PointerWatch> pointerWatch() override;
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override;
     void notify(const std::string& title, const std::string& text) override;
     void lock() override;
@@ -58,6 +59,7 @@ private:
     class RemoteInput;
     class RemoteEffect;
     class RemoteClipboard;
+    class RemotePointer;
 
     /**
      * Get the connection to the helper.
@@ -75,6 +77,7 @@ private:
     std::shared_ptr<Link> link_;
     std::set<EffectEntry::Kind> effects_;  ///< A new helper must start these effects again.
     bool usesClipboard_ = false;
+    bool usesPointer_ = false;
 };
 
 }  // namespace solidvnc::server

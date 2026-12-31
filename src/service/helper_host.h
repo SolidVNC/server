@@ -82,8 +82,8 @@ private:
      */
     void sendRows(const Image& image);
 
-    /** Send new text of the clipboard to the service. */
-    void lookAtClipboard();
+    /** Send new text of the clipboard and a new shape of the pointer to the service. */
+    void lookAtDesktop();
 
     /** Select how frequently the queue looks at the events of the system. */
     void selectPace();
@@ -99,6 +99,7 @@ private:
     Point position_;
     unsigned buttons_ = 0;
     std::unique_ptr<Clipboard> clipboard_;
+    std::unique_ptr<PointerWatch> pointer_;
     std::map<EffectEntry::Kind, std::unique_ptr<SessionEffect>> effects_;
 
     // Only the screen thread uses this picture.

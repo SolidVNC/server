@@ -10,6 +10,7 @@ add_executable(test_service
   tests/service/test_control.cpp
   tests/service/test_gatekeeper.cpp
   tests/service/test_helper.cpp
+  tests/service/test_pointer_shape.cpp
   tests/service/test_input_control.cpp
   tests/service/test_keyboard_input.cpp
   tests/service/test_local_addresses.cpp

@@ -143,6 +143,28 @@ TEST_CASE("the clipboard goes through the helper") {
     service.attach(nullptr);
 }
 
+TEST_CASE("the shape of the pointer goes through the helper, and also through the next one") {
+    HelperPlatform service(true);
+    const PointerShape arrow{2, 1, {1, 0}, {0xFF102030, 0}};
+    const PointerShape beam{1, 1, {0, 0}, {0xFFFFFFFF}};
+    Helper first(service);
+    first.platform.pointer.set(arrow);
+    const auto watch = service.pointerWatch();
+    const auto next = [&] {
+        std::optional<PointerShape> shape;
+        for (int i = 0; i < 200 && !shape; ++i) {
+            std::this_thread::sleep_for(10ms);
+            shape = watch->take();
+        }
+        return shape;
+    };
+    CHECK(next() == arrow);
+    Helper second(service);
+    second.platform.pointer.set(beam);
+    CHECK(next() == beam);
+    service.attach(nullptr);
+}
+
 TEST_CASE("the service has no desktop without a helper") {
     HelperPlatform service(true);
     const auto capture = std::move(service.captures()[0]);

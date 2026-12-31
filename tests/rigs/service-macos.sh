@@ -49,6 +49,7 @@ pgrep -u "$(id -u)" -f 'solidvnc-server --helper' >/dev/null || fail 'There is n
 sleep 2
 "$build/vncprobe" -b 256 -m 100,100 -o "$picture" 127.0.0.1::$port || fail 'The client cannot connect.'
 [ "$(tail -c +20 "$picture" | xxd -p -c 3 | sort -u | wc -l)" -gt 1 ] || fail 'The picture has only one color.'
+"$build/sendkeys" 127.0.0.1::$port move=300,300 wait=1000 pointer || fail 'The client cannot move the pointer.'
 
 sudo cat "$settings/activity.log"
 sudo "$program" --uninstall

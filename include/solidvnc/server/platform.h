@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "solidvnc/server/image.h"
+#include "solidvnc/server/pointer_shape.h"
 
 namespace solidvnc::server {
 
@@ -199,6 +200,9 @@ public:
 
     /** Open the clipboard. The exceptions are the same as in ScreenCapture::open(). */
     virtual std::unique_ptr<Clipboard> clipboard() { throw NotAvailable("This desktop has no clipboard for the server."); }
+
+    /** Watch the shape of the mouse pointer. The result is null if the desktop does not tell the shape. */
+    virtual std::unique_ptr<PointerWatch> pointerWatch() { return nullptr; }
 
     /**
      * Ask the person at the computer a question. Any thread can call this function.

@@ -119,6 +119,12 @@ public:
         return std::exchange(clipboard_, std::nullopt);
     }
 
+    /** Get the new shape of the pointer, one time. */
+    std::optional<PointerShape> takePointer() {
+        const std::scoped_lock lock(mutex_);
+        return std::exchange(pointer_, std::nullopt);
+    }
+
 private:
     /** The result of some work. */
     struct Answer {
@@ -163,6 +169,7 @@ private:
                     break;
                 }
                 case Message::ClipboardText: clipboard_ = frame.text(); break;
+                case Message::Pointer: pointer_ = readPointer(frame); break;
                 default: throw ProtocolError("The helper sent an unknown message.");
             }
         }
@@ -176,6 +183,26 @@ private:
     static Answer readAnswer(Frame& frame) {
         const auto outcome = static_cast<Outcome>(frame.u8());
         return {outcome, frame.text()};
+    }
+
+    /**
+     * Read the shape of the pointer.
+     * @param frame  The message.
+     */
+    static PointerShape readPointer(Frame& frame) {
+        const std::uint32_t width = frame.u32();
+        const std::uint32_t height = frame.u32();
+        if (width > PointerWatch::kMaxSide || height > PointerWatch::kMaxSide) {
+            throw ProtocolError("The size of the pointer is not correct.");
+        }
+        PointerShape shape{static_cast<int>(width), static_cast<int>(height), {}, {}};
+        shape.hotspot.x = frame.s32();
+        shape.hotspot.y = frame.s32();
+        shape.pixels.resize(std::size_t{width} * height);
+        if (frame.left() != shape.pixels.size() * 4) throw ProtocolError("The pixels of the pointer are not correct.");
+        const auto pixels = frame.take(frame.left());
+        if (!pixels.empty()) std::memcpy(shape.pixels.data(), pixels.data(), pixels.size());
+        return shape;
     }
 
     /**
@@ -211,6 +238,7 @@ private:
     std::optional<Answer> grabbed_;
     Image picture_;
     std::optional<std::string> clipboard_;
+    std::optional<PointerShape> pointer_;
     bool ended_ = false;
     std::thread thread_;  ///< The last member, because it uses all of the others.
 };
@@ -361,6 +389,33 @@ private:
     HelperPlatform& platform_;
 };
 
+/** Watches the pointer through the helper. */
+class HelperPlatform::RemotePointer : public PointerWatch {
+public:
+    /** @param platform  The computer. */
+    explicit RemotePointer(HelperPlatform& platform) : platform_(platform) { select(true); }
+    ~RemotePointer() override { select(false); }
+
+protected:
+    std::optional<PointerShape> read() override {
+        const auto link = platform_.linkIfAny();
+        return link ? link->takePointer() : std::nullopt;
+    }
+
+private:
+    /**
+     * Start or stop the work of this helper and of the next helpers.
+     * @param active  True to start.
+     */
+    void select(bool active) {
+        const std::scoped_lock lock(platform_.mutex_);
+        platform_.usesPointer_ = active;
+        if (platform_.link_) platform_.link_->order(0, active ? Action::OpenPointer : Action::ClosePointer);
+    }
+
+    HelperPlatform& platform_;
+};
+
 HelperPlatform::HelperPlatform(bool directX, Problem problem, std::function<void()> secureAttention)
     : directX_(directX), problem_(std::move(problem)), secureAttention_(std::move(secureAttention)) {}
 
@@ -375,6 +430,7 @@ void HelperPlatform::attach(std::unique_ptr<Stream> stream) {
             // The new desktop must have the same protection from its first picture.
             for (const auto kind : effects_) next->order(0, Action::StartEffect, ByteWriter().u8(static_cast<std::uint8_t>(kind)));
             if (usesClipboard_) next->order(0, Action::OpenClipboard);
+            if (usesPointer_) next->order(0, Action::OpenPointer);
         }
         old = std::exchange(link_, std::move(next));
     }
@@ -415,6 +471,8 @@ std::vector<EffectEntry> HelperPlatform::effects() {
 }
 
 std::unique_ptr<Clipboard> HelperPlatform::clipboard() { return std::make_unique<RemoteClipboard>(*this); }
+
+std::unique_ptr<PointerWatch> HelperPlatform::pointerWatch() { return std::make_unique<RemotePointer>(*this); }
 
 bool HelperPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
     ByteWriter contents;

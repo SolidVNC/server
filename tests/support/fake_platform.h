@@ -81,6 +81,8 @@ public:
         copied_ = std::move(text);
     }
 
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<StoreWatch>(pointer); }
+
     bool screenLocked() override { return locked; }
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
@@ -101,6 +103,7 @@ public:
         return result;
     }
 
+    PointerStore pointer;  ///< The shape of the mouse pointer.
     StepList steps;
     std::atomic<bool> locked{false};
     StepList messages;
@@ -151,6 +154,20 @@ private:
 
     private:
         FakePlatform& owner_;
+    };
+
+    /** Tells the shape from the variable "pointer". */
+    class StoreWatch : public PointerWatch {
+    public:
+        /** @param store  The variable. */
+        explicit StoreWatch(const PointerStore& store) : store_(store) {}
+
+    protected:
+        std::optional<PointerShape> read() override { return store_.get(version_); }
+
+    private:
+        const PointerStore& store_;
+        unsigned version_ = 0;
     };
 
     /** Writes the input to a list. */

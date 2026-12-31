@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <map>
 #include <mutex>
@@ -438,6 +439,49 @@ private:
     NSInteger count_ = NSPasteboard.generalPasteboard.changeCount;
 };
 
+/** Watches the pointer of the program that has the focus. */
+class SystemPointer : public PointerWatch {
+protected:
+    std::optional<PointerShape> read() override {
+        // The system does not count the changes, and it uses some time to supply the picture.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastLook_ < milliseconds(50)) return std::nullopt;
+        lastLook_ = now;
+        @autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            // Newer functions tell only the pointer of this program.
+            NSCursor* const cursor = NSCursor.currentSystemCursor;
+#pragma clang diagnostic pop
+            if (!cursor) return std::nullopt;
+            NSImage* const image = cursor.image;
+            // One pixel for each point agrees with the picture of the screen.
+            const int width = static_cast<int>(std::ceil(image.size.width));
+            const int height = static_cast<int>(std::ceil(image.size.height));
+            if (width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide) return std::nullopt;
+            PointerShape shape{width, height, {static_cast<int>(cursor.hotSpot.x), static_cast<int>(cursor.hotSpot.y)}, {}};
+            shape.pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+            CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+            CGContextRef context = CGBitmapContextCreate(
+                shape.pixels.data(), static_cast<std::size_t>(width), static_cast<std::size_t>(height), 8,
+                static_cast<std::size_t>(width) * 4, colors,
+                static_cast<std::uint32_t>(kCGImageAlphaPremultipliedFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
+            CGColorSpaceRelease(colors);
+            if (!context) return std::nullopt;
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+            [image drawInRect:NSMakeRect(0, 0, width, height)];
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(context);
+            std::ranges::transform(shape.pixels, shape.pixels.begin(), solidPixel);
+            return shape;
+        }
+    }
+
+private:
+    std::chrono::steady_clock::time_point lastLook_;
+};
+
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */
 class GammaBlank : public SessionEffect {
 public:
@@ -666,6 +710,8 @@ public:
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<MacWindow>(); }
 
     std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<PasteboardClipboard>(); }
+
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<SystemPointer>(); }
 
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
         // The system shows this window, thus any thread can use the function.

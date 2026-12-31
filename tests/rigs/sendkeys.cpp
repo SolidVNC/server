@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
+// It can also move the pointer, and show the shape of the pointer as text.
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,6 +35,30 @@ public:
     }
 
     void onUpdate(const Framebuffer&, const std::vector<Rect>&) override { set(ready_); }
+
+    void onCursor(const CursorImage& cursor) override {
+        const std::scoped_lock lock(mutex_);
+        cursor_ = cursor;
+    }
+
+    /** Write the shape of the pointer, with one character for each pixel. */
+    void showPointer() {
+        const std::scoped_lock lock(mutex_);
+        if (!cursor_) {
+            std::puts("pointer: the server did not tell the shape");
+            return;
+        }
+        std::printf("pointer: %d x %d, selects at %d, %d\n", cursor_->size.width, cursor_->size.height,
+                    cursor_->hotspot.x, cursor_->hotspot.y);
+        for (int y = 0; y < cursor_->size.height; ++y) {
+            std::string row;
+            for (int x = 0; x < cursor_->size.width; ++x) {
+                const Pixel pixel = cursor_->pixels[static_cast<std::size_t>(y * cursor_->size.width + x)];
+                row += pixel >> 24 == 0 ? '.' : (pixel >> 8 & 255) < 128 ? '#' : 'o';
+            }
+            if (row.find_first_not_of('.') != row.npos) std::puts(row.c_str());
+        }
+    }
 
     void onStateChanged(SessionState state) override {
         if (state == SessionState::Ended) set(ended_);
@@ -63,6 +89,7 @@ private:
     std::condition_variable changed_;
     bool ready_ = false;
     bool ended_ = false;
+    std::optional<CursorImage> cursor_;
 };
 
 /**
@@ -77,10 +104,19 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
 
 /**
  * Do one argument of the command line.
- * @param session  The session.
- * @param step     "wait=MILLISECONDS", "text=TEXT", or hexadecimal key symbols with "+" between them.
+ * @param session   The session.
+ * @param listener  The listener of the session.
+ * @param step      "wait=MILLISECONDS", "text=TEXT", "move=X,Y", "pointer" to show its shape, or hexadecimal key
+ *                  symbols with "+" between them.
  */
-void perform(rfb::ClientSession& session, std::string_view step) {
+void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
+    if (step == "pointer") return listener.showPointer();
+    if (step.starts_with("move=")) {
+        const auto comma = step.find(',');
+        if (comma == step.npos) throw std::invalid_argument("A position has two numbers.");
+        session.sendPointer({std::stoi(std::string(step.substr(5, comma - 5))), std::stoi(std::string(step.substr(comma + 1)))}, 0);
+        return;
+    }
     if (step.starts_with("wait=")) {
         std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(std::string(step.substr(5)))));
         return;
@@ -117,7 +153,7 @@ int main(int count, char** arguments) {
         SessionResult result;
         std::thread thread([&] { result = session.run(); });
         const bool ready = listener.waitReady();
-        for (int i = 2; ready && i < count; ++i) perform(session, arguments[i]);
+        for (int i = 2; ready && i < count; ++i) perform(session, listener, arguments[i]);
         // Give the last keys the time to arrive.
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         session.stop();

@@ -92,6 +92,24 @@ public:
         return changed_.wait_for(lock, std::chrono::seconds(20), [&] { return clipboard_ == text; });
     }
 
+    void onCursor(const solidvnc::CursorImage& cursor) override {
+        const std::scoped_lock lock(mutex_);
+        cursor_ = cursor;
+        changed_.notify_all();
+    }
+
+    /**
+     * Wait for a shape of the pointer.
+     * @param shape  The shape.
+     */
+    bool getsPointer(const PointerShape& shape) {
+        std::unique_lock lock(mutex_);
+        return changed_.wait_for(lock, std::chrono::seconds(20), [&] {
+            return cursor_.pixels == shape.pixels && cursor_.size == solidvnc::Size{shape.width, shape.height} &&
+                   cursor_.hotspot == solidvnc::Point{shape.hotspot.x, shape.hotspot.y};
+        });
+    }
+
     /** Get the name that the server gave. */
     std::string name() {
         const std::scoped_lock lock(mutex_);
@@ -109,6 +127,7 @@ private:
     std::string password_;
     std::string name_;
     std::string clipboard_;
+    solidvnc::CursorImage cursor_;
     std::uint32_t color_ = 0;
     solidvnc::Size size_;
     solidvnc::rfb::ClientSession session_;
@@ -268,6 +287,19 @@ TEST_CASE("a user without the permission cannot use the clipboard") {
     client.session().sendKey(65, true);
     REQUIRE(f.platform.steps.waitFor(1));
     CHECK(f.platform.steps.list() == Steps{"+key 65"});
+}
+
+TEST_CASE("each user gets the shape of the pointer") {
+    Fixture f;
+    const PointerShape arrow{2, 2, {1, 1}, {0xFF000000, 0, 0, 0xFFFFFFFF}};
+    const PointerShape beam{1, 2, {0, 1}, {0xFF102030, 0xFF405060}};
+    f.platform.pointer.set(arrow);
+    Client first(f.port());
+    CHECK(first.getsPointer(arrow));
+    f.platform.pointer.set(beam);
+    CHECK(first.getsPointer(beam));
+    Client second(f.port());
+    CHECK(second.getsPointer(beam));
 }
 
 TEST_CASE("the person at the computer sees a message") {

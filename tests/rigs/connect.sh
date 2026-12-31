@@ -41,6 +41,9 @@ cd "$work"
 [ -z "$picture" ] || cp picture.ppm "$OLDPWD/$picture"
 grep -q '256-bit' probe || fail 'The connection does not have 256-bit encryption.'
 [ "$(tail -c +20 picture.ppm | xxd -p -c 3 | sort -u | wc -l)" -gt 1 ] || fail 'The picture has only one color.'
+if [ -x "$OLDPWD/$programs/sendkeys" ]; then
+  "$OLDPWD/$programs/sendkeys" 127.0.0.1::$port move=300,300 wait=1000 pointer || fail 'The client cannot move the pointer.'
+fi
 if VNC_PASSWORD=wrong "$OLDPWD/$programs/vncprobe" 127.0.0.1::$port >probe 2>&1; then fail 'A wrong password works.'; fi
 grep -q ' sign-in-failed ' log || fail 'The log does not have the wrong password.'
 cat log

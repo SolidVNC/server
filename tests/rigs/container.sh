@@ -24,7 +24,7 @@ apt-get install -y -qq --no-install-recommends ca-certificates git g++ cmake nin
 setcap -r /usr/bin/kwin_wayland || true
 
 cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_RIGS=ON -DSOLIDVNC_TESTS=ON >/dev/null
-cmake --build "$build" --target sharetrial press solidvnc-server vncprobe | tail -n 1
+cmake --build "$build" --target sharetrial press solidvnc-server vncprobe sendkeys | tail -n 1
 
 export SOLIDVNC_TEST_USER=svtest SOLIDVNC_TEST_PASSWORD=Tr1al-pass-95
 useradd -M "$SOLIDVNC_TEST_USER"

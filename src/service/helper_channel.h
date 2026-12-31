@@ -35,6 +35,7 @@ enum class Message : std::uint8_t {
     ClipboardText = 66,///< The clipboard has new text.
     Reply = 67,        ///< The answer to a request: number (u32), result (u8), cause.
     Problem = 68,      ///< Some work without an answer failed: cause.
+    Pointer = 69,      ///< The new shape of the pointer: width, height (u32), hotspot x, y (s32), pixels.
 };
 
 /** The work of a request. */
@@ -48,6 +49,8 @@ enum class Action : std::uint8_t {
     Lock = 7,
     LogOff = 8,
     Unlock = 9,       ///< The password that the helper types on the lock screen.
+    OpenPointer = 10, ///< Send Message::Pointer for each new shape.
+    ClosePointer = 11,
 };
 
 /** The result of a request or a grab. */

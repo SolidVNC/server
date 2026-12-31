@@ -2,8 +2,10 @@
 //
 // Reads the picture stream of a Wayland desktop session from PipeWire.
 #include <pipewire/pipewire.h>
+#include <spa/buffer/meta.h>
 #include <spa/param/video/format-utils.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 
@@ -15,8 +17,14 @@ namespace {
 /** Reads the stream of one session. PipeWire supplies the pictures from its own thread. */
 class StreamCapture : public ScreenCapture {
 public:
-    StreamCapture(std::string name, std::shared_ptr<DesktopSession> session)
-        : ScreenCapture(std::move(name)), session_(std::move(session)) {}
+    /**
+     * Prepare the capture.
+     * @param name     The name for the report.
+     * @param session  The session.
+     * @param pointer  Gets the shape of the pointer.
+     */
+    StreamCapture(std::string name, std::shared_ptr<DesktopSession> session, std::shared_ptr<PointerStore> pointer)
+        : ScreenCapture(std::move(name)), session_(std::move(session)), pointer_(std::move(pointer)) {}
     ~StreamCapture() override { close(); }
 
     void open() override {
@@ -91,23 +99,34 @@ private:
         spa_format_video_raw_parse(param, &format_);
         std::uint8_t buffer[256];
         spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
-        const spa_pod* parameters[] = {static_cast<const spa_pod*>(spa_pod_builder_add_object(
-            &builder, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_dataType,
-            SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr))))};
-        pw_stream_update_params(stream_, parameters, 1);
+        const auto pointerSize = [](int side) {
+            return static_cast<int>(sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap)) + side * side * 4;
+        };
+        const spa_pod* parameters[] = {
+            static_cast<const spa_pod*>(spa_pod_builder_add_object(
+                &builder, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_dataType,
+                SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)))),
+            static_cast<const spa_pod*>(spa_pod_builder_add_object(
+                &builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+                SPA_PARAM_META_size,
+                SPA_POD_CHOICE_RANGE_Int(pointerSize(64), pointerSize(1), pointerSize(PointerWatch::kMaxSide))))};
+        pw_stream_update_params(stream_, parameters, 2);
     }
 
-    /** Copy the newest picture. */
+    /** Copy the newest picture, and the newest shape of the pointer. */
     void receive() {
         pw_buffer* newest = nullptr;
         while (pw_buffer* buffer = pw_stream_dequeue_buffer(stream_)) {
-            if (newest) pw_stream_queue_buffer(stream_, newest);
-            newest = buffer;
+            readPointer(*buffer->buffer);
+            // A buffer without data has only a new pointer position.
+            const spa_data& data = buffer->buffer->datas[0];
+            const bool hasPicture = data.data && data.chunk->size > 0;
+            if (hasPicture) std::swap(newest, buffer);
+            if (buffer) pw_stream_queue_buffer(stream_, buffer);
         }
         if (!newest) return;
         const spa_data& data = newest->buffer->datas[0];
-        // A buffer without data has only a new pointer position.
-        if (data.data && data.chunk->size > 0) {
+        {
             const std::lock_guard lock(mutex_);
             const bool redFirst = format_.format == SPA_VIDEO_FORMAT_RGBx || format_.format == SPA_VIDEO_FORMAT_RGBA;
             latest_.copyFrom(static_cast<const char*>(data.data) + data.chunk->offset, data.chunk->stride,
@@ -116,6 +135,42 @@ private:
             changed_.notify_one();
         }
         pw_stream_queue_buffer(stream_, newest);
+    }
+
+    /**
+     * Keep the shape of the pointer, if the buffer has a new one.
+     * @param buffer  The buffer.
+     */
+    void readPointer(const spa_buffer& buffer) {
+        const spa_meta* meta = spa_buffer_find_meta(&buffer, SPA_META_Cursor);
+        if (!meta || meta->size < sizeof(spa_meta_cursor)) return;
+        const auto* bytes = static_cast<const std::uint8_t*>(meta->data);
+        const auto& cursor = *static_cast<const spa_meta_cursor*>(meta->data);
+        const std::size_t start = cursor.bitmap_offset;
+        if (cursor.id == 0 || start < sizeof cursor || start + sizeof(spa_meta_bitmap) > meta->size) return;
+        const auto& bitmap = *reinterpret_cast<const spa_meta_bitmap*>(bytes + start);
+        PointerShape shape{static_cast<int>(bitmap.size.width), static_cast<int>(bitmap.size.height),
+                           {cursor.hotspot.x, cursor.hotspot.y}, {}};
+        if (shape.width < 0 || shape.height < 0 || shape.width > PointerWatch::kMaxSide || shape.height > PointerWatch::kMaxSide) return;
+        const std::size_t rowBytes = std::size_t{bitmap.size.width} * 4;
+        const auto stride = static_cast<std::size_t>(std::max(bitmap.stride, 0));
+        const bool redFirst = bitmap.format == SPA_VIDEO_FORMAT_RGBA;
+        const bool readable = (redFirst || bitmap.format == SPA_VIDEO_FORMAT_BGRA) && stride >= rowBytes &&
+                              start + bitmap.offset + stride * bitmap.size.height <= meta->size;
+        if (bitmap.offset == 0 || shape.width == 0 || shape.height == 0) {
+            shape = PointerShape{};  // The pointer is not visible.
+        } else if (!readable) {
+            return;
+        }
+        for (int y = 0; y < shape.height; ++y) {
+            const std::uint8_t* row = bytes + start + bitmap.offset + stride * static_cast<std::size_t>(y);
+            for (int x = 0; x < shape.width; ++x) {
+                const std::uint8_t* p = row + x * 4;
+                const std::uint32_t red = p[redFirst ? 0 : 2], blue = p[redFirst ? 2 : 0];
+                shape.pixels.push_back(solidPixel(std::uint32_t{p[3]} << 24 | red << 16 | std::uint32_t{p[1]} << 8 | blue));
+            }
+        }
+        pointer_->set(std::move(shape));
     }
 
     /**
@@ -144,6 +199,7 @@ private:
     }
 
     std::shared_ptr<DesktopSession> session_;
+    std::shared_ptr<PointerStore> pointer_;
     pw_thread_loop* loop_ = nullptr;
     pw_context* context_ = nullptr;
     pw_core* core_ = nullptr;
@@ -160,8 +216,9 @@ private:
 
 }  // namespace
 
-std::unique_ptr<ScreenCapture> makeStreamCapture(std::string name, std::shared_ptr<DesktopSession> session) {
-    return std::make_unique<StreamCapture>(std::move(name), std::move(session));
+std::unique_ptr<ScreenCapture> makeStreamCapture(std::string name, std::shared_ptr<DesktopSession> session,
+                                                 std::shared_ptr<PointerStore> pointer) {
+    return std::make_unique<StreamCapture>(std::move(name), std::move(session), std::move(pointer));
 }
 
 }  // namespace solidvnc::server

@@ -704,6 +704,92 @@ private:
     bool first_ = true;
 };
 
+/** Watches the pointer with a function that Windows 98 and later have. */
+class WindowsPointer : public PointerWatch {
+public:
+    using GetInfo = BOOL WINAPI(CURSORINFO*);
+
+    /** @param getInfo  The function GetCursorInfo(). */
+    explicit WindowsPointer(GetInfo* getInfo) : getInfo_(getInfo) {}
+
+protected:
+    std::optional<PointerShape> read() override {
+        CURSORINFO info{};
+        info.cbSize = sizeof info;
+        // The function fails while a different desktop has the monitor.
+        if (!getInfo_(&info)) return std::nullopt;
+        const HCURSOR handle = info.flags & CURSOR_SHOWING ? info.hCursor : nullptr;
+        if (known_ && handle == handle_) return std::nullopt;
+        auto shape = handle ? readCursor(handle) : PointerShape{};
+        if (!shape) return std::nullopt;  // Its program removed the cursor. Look again later.
+        known_ = true;
+        handle_ = handle;
+        return shape;
+    }
+
+private:
+    /** Deletes a bitmap. */
+    struct BitmapDelete {
+        using pointer = HBITMAP;
+        void operator()(HBITMAP bitmap) const { DeleteObject(bitmap); }
+    };
+    using Bitmap = std::unique_ptr<HBITMAP, BitmapDelete>;
+
+    /**
+     * Read the pixels of a cursor.
+     * @param cursor  The cursor.
+     */
+    static std::optional<PointerShape> readCursor(HCURSOR cursor) {
+        ICONINFO info{};
+        if (!GetIconInfo(cursor, &info)) return std::nullopt;
+        const Bitmap mask(info.hbmMask), color(info.hbmColor);
+        const Point hotspot{static_cast<int>(info.xHotspot), static_cast<int>(info.yHotspot)};
+        BITMAP size{};
+        if (!GetObjectA(mask.get(), sizeof size, &size)) return std::nullopt;
+        const int width = size.bmWidth;
+        std::vector<std::uint32_t> maskPixels = readPixels(mask.get(), width, size.bmHeight);
+        if (!color) {
+            // The lower half of the mask has the colors.
+            const auto half = maskPixels.begin() + static_cast<std::ptrdiff_t>(maskPixels.size() / 2);
+            const std::vector<std::uint32_t> colors(half, maskPixels.end());
+            maskPixels.erase(half, maskPixels.end());
+            return shapeFromMask(width, size.bmHeight / 2, hotspot, maskPixels, colors);
+        }
+        std::vector<std::uint32_t> colors = readPixels(color.get(), width, size.bmHeight);
+        const auto isVisible = [](std::uint32_t pixel) { return pixel >> 24 != 0; };
+        if (!std::any_of(colors.begin(), colors.end(), isVisible)) {
+            return shapeFromMask(width, size.bmHeight, hotspot, maskPixels, colors);
+        }
+        // This cursor has partial transparency, and its colors are not multiplied.
+        for (std::uint32_t& pixel : colors) pixel = pixel >> 24 < 128 ? 0 : pixel | 0xFF000000;
+        return PointerShape{width, size.bmHeight, hotspot, std::move(colors)};
+    }
+
+    /**
+     * Read a bitmap with 32 bits for each pixel.
+     * @param bitmap  The bitmap.
+     * @param width   The width.
+     * @param height  The height.
+     */
+    static std::vector<std::uint32_t> readPixels(HBITMAP bitmap, int width, int height) {
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+        BITMAPINFO format{};
+        format.bmiHeader.biSize = sizeof format.bmiHeader;
+        format.bmiHeader.biWidth = width;
+        format.bmiHeader.biHeight = -height;  // the first row is at the top
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        const HDC screen = GetDC(nullptr);
+        GetDIBits(screen, bitmap, 0, static_cast<UINT>(height), pixels.data(), &format, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, screen);
+        return pixels;
+    }
+
+    GetInfo* const getInfo_;
+    HCURSOR handle_ = nullptr;
+    bool known_ = false;
+};
+
 /** Ends a message box when its time is over. */
 class BoxTimer {
 public:
@@ -820,6 +906,11 @@ public:
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WindowsWindow>(); }
 
     std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<WindowsClipboard>(); }
+
+    std::unique_ptr<PointerWatch> pointerWatch() override {
+        const auto getInfo = findFunction<WindowsPointer::GetInfo>("user32.dll", "GetCursorInfo");
+        return getInfo ? std::make_unique<WindowsPointer>(getInfo) : nullptr;
+    }
 
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
         const BoxTimer timer(timeout);
