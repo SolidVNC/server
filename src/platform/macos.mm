@@ -18,6 +18,7 @@
 #include <mutex>
 #include <utility>
 
+#include "icon_bytes.h"
 #include "keyboard_input.h"
 #include "solidvnc/server/platform.h"
 
@@ -599,6 +600,23 @@ private:
 
 namespace {
 
+/**
+ * Write the icon of the approval question to a file, because the system reads the icon from a file.
+ * @return The file, or nil when the program cannot write it. Then the question has the icon of the system.
+ */
+NSURL* questionIcon() {
+    NSURL* const folder = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory
+                                                               inDomains:NSUserDomainMask].firstObject;
+    NSURL* const own = [folder URLByAppendingPathComponent:@"SolidVNC" isDirectory:YES];
+    if (!own || ![NSFileManager.defaultManager createDirectoryAtURL:own withIntermediateDirectories:YES attributes:nil
+                                                              error:nil]) {
+        return nil;
+    }
+    NSURL* const file = [own URLByAppendingPathComponent:@"question.png"];
+    NSData* const bytes = [NSData dataWithBytes:icons::kQuestionBytes length:sizeof icons::kQuestionBytes];
+    return [bytes writeToURL:file atomically:YES] ? file : nil;
+}
+
 /** Makes the parts for macOS. */
 class MacPlatform : public Platform {
 public:
@@ -646,8 +664,9 @@ public:
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
         // The system shows this window, thus any thread can use the function.
         CFOptionFlags answer = 0;
+        NSURL* const icon = questionIcon();
         const SInt32 error = CFUserNotificationDisplayAlert(
-            static_cast<CFTimeInterval>(timeout.count()), kCFUserNotificationCautionAlertLevel, nullptr, nullptr, nullptr,
+            static_cast<CFTimeInterval>(timeout.count()), kCFUserNotificationNoteAlertLevel, (__bridge CFURLRef)icon, nullptr, nullptr,
             (__bridge CFStringRef)@(title.c_str()), (__bridge CFStringRef)@(text.c_str()), CFSTR("No"), CFSTR("Yes"),
             nullptr, &answer);
         if (error) throw NotAvailable("macOS cannot show the question.");

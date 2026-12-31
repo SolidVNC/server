@@ -16,6 +16,11 @@ if(APPLE)
   enable_language(OBJCXX)
   set(SOLIDVNC_PLATFORM_SOURCES src/platform/macos.mm)
   set_source_files_properties(src/platform/macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  # The program has the icon of the approval question as an array of bytes.
+  file(READ packaging/icons/solidvnc-question.png icon HEX)
+  string(REGEX REPLACE "(..)" "0x\\1," SOLIDVNC_QUESTION_BYTES "${icon}")
+  configure_file(src/platform/icon_bytes.h.in icon_bytes.h @ONLY)
+  include_directories(${CMAKE_CURRENT_BINARY_DIR})
   set(SOLIDVNC_PLATFORM_LIBRARIES "-framework AppKit" "-framework QuartzCore" "-framework ApplicationServices"
     "-framework Carbon" "-framework CoreMedia" "-framework CoreVideo" "-weak_framework ScreenCaptureKit")
   return()

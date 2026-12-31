@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The icon for macOS, as a PNG file. CMake copies it from packaging/icons.
+#pragma once
+
+namespace solidvnc::server::icons {
+
+inline constexpr unsigned char kQuestionBytes[] = {@SOLIDVNC_QUESTION_BYTES@};
+
+}  // namespace solidvnc::server::icons

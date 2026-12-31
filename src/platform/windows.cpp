@@ -744,6 +744,9 @@ std::string objectName(HANDLE object) {
     return GetUserObjectInformationA(object, UOI_NAME, name, sizeof name, &size) ? name : "no name";
 }
 
+/** The number of the icon in solidvnc-server.rc. The type 14 is RT_GROUP_ICON. */
+constexpr int kQuestionIcon = 2;
+
 /** Makes the parts for Windows. */
 class WindowsPlatform : public Platform {
 public:
@@ -821,10 +824,24 @@ public:
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
         const BoxTimer timer(timeout);
         // The button No is the default, thus a person who types does not accept by accident.
-        constexpr UINT kStyle = MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST;
-        const int answer = isWindows9x()
-                               ? MessageBoxA(nullptr, utf8ToLatin1(text).c_str(), utf8ToLatin1(title).c_str(), kStyle)
-                               : MessageBoxW(nullptr, utf8ToWide(text).c_str(), utf8ToWide(title).c_str(), kStyle);
+        constexpr UINT kStyle = MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
+        const auto show = findFunction<int WINAPI(const MSGBOXPARAMSW*)>("user32.dll", "MessageBoxIndirectW");
+        int answer = 0;
+        if (show && !isWindows9x() && FindResourceA(nullptr, MAKEINTRESOURCEA(kQuestionIcon), MAKEINTRESOURCEA(14))) {
+            const std::wstring wideText = utf8ToWide(text);
+            const std::wstring wideTitle = utf8ToWide(title);
+            MSGBOXPARAMSW box{};
+            box.cbSize = sizeof box;
+            box.hInstance = GetModuleHandleA(nullptr);
+            box.lpszText = wideText.c_str();
+            box.lpszCaption = wideTitle.c_str();
+            box.dwStyle = kStyle | MB_USERICON;
+            box.lpszIcon = MAKEINTRESOURCEW(kQuestionIcon);
+            answer = show(&box);
+        } else {
+            answer = MessageBoxA(nullptr, wideToSystem(utf8ToWide(text)).c_str(), wideToSystem(utf8ToWide(title)).c_str(),
+                                 kStyle | MB_ICONQUESTION);
+        }
         return answer == IDYES && !BoxTimer::expired();
     }
 
