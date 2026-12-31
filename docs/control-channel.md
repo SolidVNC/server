@@ -83,9 +83,13 @@ those of [the settings](settings.md).
 | `catchphrase` | The words that agree with the signature |
 | `address` | An address of the computer. The first one is the best. |
 | `tailscale-address` | An address in a Tailscale network |
+| `internet-address` | The address and the open port of the router, with a space between them |
+| `router-problem` | The cause why there is no open port of the router |
 | `guest` | A connected user: the number, the address and the user name, with spaces between them |
 
-The last three names can occur zero or more times. A user name can contain
+The names `address`, `tailscale-address` and `guest` can occur zero or more
+times. The two names for the router occur only if the setting `router-port` is
+`on`. A user name can contain
 spaces.
 
 ## The message `event`

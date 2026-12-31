@@ -87,6 +87,7 @@ BEGIN
   EDITTEXT IDC_IDLE_MINUTES, 80, 120, 40, 13, ES_NUMBER | ES_AUTOHSCROLL
   LTEXT "minutes without input (0 is off)", -1, 125, 122, 118, 10
   AUTOCHECKBOX "&Show a message when a user connects or disconnects", IDC_NOTIFY, 7, 142, 236, 10
+  AUTOCHECKBOX "&Open a port of the router, for connections from the internet", IDC_ROUTER_PORT, 7, 157, 236, 10
 END
 
 IDD_USERS_PAGE DIALOGEX 0, 0, 250, 176

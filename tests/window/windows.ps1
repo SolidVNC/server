@@ -53,7 +53,7 @@ function Wait-For([scriptblock] $Condition, [string] $Message) {
   The name of the file.
 #>
 function Save-Window([string] $Title, [string] $Name) {
-    $window = [Native.Window]::FindWindowW($null, $Title)
+    $window = [Native.Window]::FindWindowW([NullString]::Value, $Title)
     if ($window -eq 0) { Write-Host "There is no window with the title $Title."; return }
     # Put the window before all others. Keep its position and its size.
     $null = [Native.Window]::SetWindowPos($window, [IntPtr] -1, 0, 0, 0, 0, 3)
@@ -76,14 +76,14 @@ Start-Sleep 3
 Save-Window 'SolidVNC Server' summary
 
 # 32772 is the menu item for the settings. 0x111 is WM_COMMAND, and 0x10 is WM_CLOSE.
-$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW($null, 'SolidVNC Server'), 0x111, 32772, 0)
-Wait-For { [Native.Window]::FindWindowW($null, 'SolidVNC Server settings') -ne 0 } 'The settings did not open.'
+$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW([NullString]::Value, 'SolidVNC Server'), 0x111, 32772, 0)
+Wait-For { [Native.Window]::FindWindowW([NullString]::Value, 'SolidVNC Server settings') -ne 0 } 'The settings did not open.'
 Save-Window 'SolidVNC Server settings' settings
-$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW($null, 'SolidVNC Server settings'), 0x10, 0, 0)
+$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW([NullString]::Value, 'SolidVNC Server settings'), 0x10, 0, 0)
 Start-Sleep 1
 
 # The window goes to the taskbar, and continues to operate.
-$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW($null, 'SolidVNC Server'), 0x10, 0, 0)
+$null = [Native.Window]::PostMessageW([Native.Window]::FindWindowW([NullString]::Value, 'SolidVNC Server'), 0x10, 0, 0)
 Start-Sleep 2
 Wait-For { -not $process.HasExited } 'The window ended.'
 Stop-Process $process

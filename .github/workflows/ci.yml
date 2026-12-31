@@ -52,7 +52,7 @@ jobs:
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
           # The files of the server for all systems.
-          server='cmake/(platform|tests)|src/(service|server)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
+          server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
           select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|service-macos)'
@@ -80,7 +80,8 @@ jobs:
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
-            lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy
+            lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
+            miniupnpd-nftables nftables iproute2
           sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
@@ -92,6 +93,8 @@ jobs:
         run: xvfb-run -s '-screen 0 1280x720x24' build/sharetrial
       - name: Install the service
         run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-service
+      - name: Connect through a router
+        run: sudo -E tests/rigs/router.sh build
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME

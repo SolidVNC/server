@@ -8,6 +8,7 @@
 #include <string>
 
 #include "control/control_server.h"
+#include "router/port_keeper.h"
 #include "service/activity_log.h"
 #include "service/gatekeeper.h"
 #include "service/seat.h"
@@ -93,6 +94,12 @@ private:
      */
     void setProblem(const std::string& problem);
 
+    /**
+     * Add the result of the router to the state.
+     * @param values  The values of the state.
+     */
+    void addRouter(std::vector<std::pair<std::string, std::string>>& values) const;
+
     /** Tell if the server must stop now. */
     bool mustEnd() const { return mustStop() || again_; }
 
@@ -112,6 +119,7 @@ private:
     ServerSettings current_;
     std::string problem_ = "The server starts.";
     VncServer* server_ = nullptr;
+    std::unique_ptr<PortKeeper> router_;  ///< Null if the settings do not open the port of the router.
     std::unique_ptr<ControlServer> control_;  ///< The last member, because its threads use the others.
 };
 

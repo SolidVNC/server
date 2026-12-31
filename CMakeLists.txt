@@ -40,6 +40,12 @@ add_executable(sharetrial tools/sharetrial.cpp)
 target_link_libraries(sharetrial PRIVATE solidvnc_platform)
 
 add_library(solidvnc_service STATIC
+  src/router/find_router.cpp
+  src/router/http.cpp
+  src/router/port_control.cpp
+  src/router/port_keeper.cpp
+  src/router/udp_socket.cpp
+  src/router/upnp.cpp
   src/service/access_list.cpp
   src/service/accounts_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp
   src/service/activity_log.cpp

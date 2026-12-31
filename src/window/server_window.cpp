@@ -142,8 +142,7 @@ void ServerWindow::changeIcon(std::size_t index, int control, gui::Icon icon) {
     icons_[index].Invalidate();
 }
 
-std::string ServerWindow::withPort(const std::string& address) const {
-    const std::string port = state_.value("port");
+std::string ServerWindow::withPort(const std::string& address, const std::string& port) {
     return port == kUsualPort ? address : address + "::" + port;
 }
 
@@ -181,14 +180,21 @@ void ServerWindow::showConnectivity(bool working) {
     }
     const std::vector<std::string> addresses = state_.all("address");
     const std::string computer = state_.value("computer");
-    SetDlgItemText(IDC_ADDRESS, toCString(withPort(addresses.empty() ? computer : addresses.front())));
+    const std::string port = state_.value("port");
+    SetDlgItemText(IDC_ADDRESS, toCString(withPort(addresses.empty() ? computer : addresses.front(), port)));
     SetDlgItemText(IDC_ADDRESS_TEXT, _T("Type this address in the SolidVNC client on the other computer."));
     setLink(IDC_OTHER, expanded_ ? _T("&Hide the other ways to connect") : _T("&Other ways to connect"));
-    std::vector<std::string> others{withPort(computer) + " (in the same network)"};
+    std::vector<std::string> others{withPort(computer, port) + " (in the same network)"};
     for (const std::string& address : state_.all("tailscale-address")) {
-        others.push_back(withPort(address) + " (Tailscale)");
+        others.push_back(withPort(address, port) + " (Tailscale)");
     }
-    for (std::size_t i = 1; i < addresses.size(); ++i) others.push_back(withPort(addresses[i]));
+    if (const std::string internet = state_.value("internet-address"); !internet.empty()) {
+        // The value is the address and the port, with a space between them.
+        const std::size_t space = internet.find(' ');
+        others.push_back(withPort(internet.substr(0, space), internet.substr(space + 1)) + " (from the internet)");
+    }
+    if (const std::string problem = state_.value("router-problem"); !problem.empty()) others.push_back(problem);
+    for (std::size_t i = 1; i < addresses.size(); ++i) others.push_back(withPort(addresses[i], port));
     SetDlgItemText(IDC_OTHER_LIST, joined(others));
 }
 

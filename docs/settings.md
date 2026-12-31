@@ -21,6 +21,7 @@ access rules.
 | `last-user` | `nothing` | After the last user: nothing, lock or log-off. |
 | `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
 | `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
+| `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
 
 `require-256` accepts only connections with 256-bit keys. `require` accepts each
 encrypted connection. `optional` also accepts connections without encryption.

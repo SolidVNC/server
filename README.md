@@ -30,6 +30,7 @@ Windows.
 
 - [What each system permits](docs/screen-sharing.md)
 - [Who can connect](docs/access.md)
+- [How to connect from the internet](docs/router.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
 - [The settings window](docs/window.md)

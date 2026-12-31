@@ -39,6 +39,7 @@ struct ServerSettings {
     LastUserAction lastUser = LastUserAction::Nothing;
     bool directX = true;
     bool passSignIn = true;
+    bool routerPort = false;
 
     bool operator==(const ServerSettings&) const = default;
 };

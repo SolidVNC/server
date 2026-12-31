@@ -70,6 +70,11 @@ void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorw
         const std::scoped_lock lock(mutex_);
         server_ = &server;
     }
+    if (settings.routerPort && settings.encryption != Encryption::Optional) {
+        auto router = std::make_unique<PortKeeper>(static_cast<std::uint16_t>(port()), [this] { onGuestsChanged(); });
+        const std::scoped_lock lock(mutex_);
+        router_ = std::move(router);
+    }
     setProblem({});
     onStarted();
     std::atomic<bool> ended{false};
@@ -80,8 +85,13 @@ void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorw
     server.run();
     ended = true;
     watcher.join();
-    const std::scoped_lock lock(mutex_);
-    server_ = nullptr;
+    std::unique_ptr<PortKeeper> router;
+    {
+        const std::scoped_lock lock(mutex_);
+        server_ = nullptr;
+        router = std::move(router_);
+    }
+    // The end of the router object can use some time, thus the state must stay available.
 }
 
 void ServerHost::setProblem(const std::string& problem) {
@@ -113,10 +123,24 @@ ControlMessage ServerHost::state() {
     for (const std::string& address : localAddresses()) {
         values.emplace_back(isTailscale(address) ? "tailscale-address" : "address", address);
     }
+    addRouter(values);
     for (const GuestInfo& guest : guests) {
         values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
     }
     return message;
+}
+
+void ServerHost::addRouter(std::vector<std::pair<std::string, std::string>>& values) const {
+    if (!current_.routerPort) return;
+    if (current_.encryption == Encryption::Optional) {
+        values.emplace_back("router-problem", "The server opens no router port, because the encryption is optional.");
+    } else if (router_) {
+        const PortKeeper::Status status = router_->status();
+        if (!status.internet.host.empty()) {
+            values.emplace_back("internet-address", status.internet.host + " " + std::to_string(status.internet.port));
+        }
+        if (!status.problem.empty()) values.emplace_back("router-problem", status.problem);
+    }
 }
 
 ControlMessage ServerHost::settings() {

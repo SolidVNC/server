@@ -86,6 +86,7 @@ const std::vector<SettingInfo>& settingTable() {
         {"last-user", &S::lastUser, "After the last user: nothing, lock or log-off."},
         {"directx", &S::directX, "Use DirectX to read the screen, where Windows supports it."},
         {"pass-sign-in", &S::passSignIn, "In service mode, unlock the computer with the sign-in of the user."},
+        {"router-port", &S::routerPort, "Ask the router to open a port, for connections from the internet."},
     };
     return table;
 }

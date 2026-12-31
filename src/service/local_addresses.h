@@ -19,4 +19,10 @@ std::vector<std::string> localAddresses();
  */
 bool isTailscale(const std::string& address);
 
+/**
+ * Tell if a computer on the internet can use an address.
+ * @param address  The address. The addresses of home networks and of the networks inside a provider are not public.
+ */
+bool isPublic(const std::string& address);
+
 }  // namespace solidvnc::server

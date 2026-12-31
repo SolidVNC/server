@@ -166,7 +166,8 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
            {"when-logged-on", "Ask only when a user is logged on"}}},
          {IDC_APPROVAL_SECONDS, "approval-seconds"},
          {IDC_IDLE_MINUTES, "idle-minutes"},
-         {IDC_NOTIFY, "notify"}});
+         {IDC_NOTIFY, "notify"},
+         {IDC_ROUTER_PORT, "router-port"}});
     UsersPage users(values);
     SettingsPage privacy(IDD_PRIVACY_PAGE, values,
                          {{IDC_BLANK_SCREEN, "blank-screen"},

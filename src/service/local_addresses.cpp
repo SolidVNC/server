@@ -17,25 +17,16 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
-#include <unistd.h>
 #endif
 
 #include <algorithm>
 #include <cstring>
-#include <optional>
 
 #include "address_rules.h"
+#include "router/udp_socket.h"
 
 namespace solidvnc::server {
 namespace {
-
-#ifdef _WIN32
-/** Closes a socket. */
-int close(SOCKET socket) { return closesocket(socket); }
-constexpr SOCKET kNoSocket = INVALID_SOCKET;
-#else
-constexpr int kNoSocket = -1;
-#endif
 
 /**
  * Tell if an address is in a network.
@@ -77,22 +68,6 @@ std::string toText(const sockaddr* address) {
     inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(address)->sin6_addr, text, sizeof text);
 #endif
     return text;
-}
-
-/** Get the address that the computer uses for the internet. The function sends no data. */
-std::string mainAddress() {
-    const auto handle = socket(AF_INET, SOCK_DGRAM, 0);
-    if (handle == kNoSocket) return {};
-    // This address is only for documents. UDP selects a route, but it makes no connection.
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(9);
-    address.sin_addr.s_addr = inet_addr("192.0.2.1");
-    socklen_t size = sizeof address;
-    const bool found = connect(handle, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0 &&
-                       getsockname(handle, reinterpret_cast<sockaddr*>(&address), &size) == 0;
-    close(handle);
-    return found ? toText(reinterpret_cast<const sockaddr*>(&address)) : std::string();
 }
 
 #ifdef _WIN32
@@ -150,17 +125,18 @@ std::vector<std::string> allAddresses() {
 }  // namespace
 
 std::vector<std::string> localAddresses() {
-#ifdef _WIN32
-    static const int started = [] {
-        WSADATA data;
-        return WSAStartup(MAKEWORD(1, 1), &data);
-    }();
-    if (started != 0) return {};
-#endif
+    // This address is only for documents, thus it selects the route to the internet.
+    // The first use of a socket also starts the network functions of Windows.
+    std::string best;
+    try {
+        best = UdpSocket::localAddressFor("192.0.2.1");
+    } catch (const std::exception&) {
+        return {};
+    }
     std::vector<std::string> found = allAddresses();
     // An IPv4 address is easier to type, thus these are before the IPv6 addresses.
     std::ranges::stable_partition(found, [](const std::string& text) { return text.find(':') == text.npos; });
-    found.insert(found.begin(), mainAddress());
+    found.insert(found.begin(), std::move(best));
     std::vector<std::string> result;
     for (std::string& text : found) {
         const auto address = IpAddress::parse(text);
@@ -173,6 +149,15 @@ std::vector<std::string> localAddresses() {
 bool isTailscale(const std::string& address) {
     const auto parsed = IpAddress::parse(address);
     return parsed && (isIn(*parsed, "100.64.0.0", 106) || isIn(*parsed, "fd7a:115c:a1e0::", 48));
+}
+
+bool isPublic(const std::string& address) {
+    const auto parsed = IpAddress::parse(address);
+    if (!parsed || !isUseful(*parsed)) return false;
+    if (!parsed->isV4()) return isIn(*parsed, "2000::", 3);
+    constexpr std::pair<const char*, int> kNotPublic[] = {
+        {"0.0.0.0", 104}, {"10.0.0.0", 104}, {"100.64.0.0", 106}, {"172.16.0.0", 108}, {"192.168.0.0", 112}, {"224.0.0.0", 99}};
+    return std::ranges::none_of(kNotPublic, [&](const auto& network) { return isIn(*parsed, network.first, network.second); });
 }
 
 }  // namespace solidvnc::server

@@ -113,8 +113,9 @@ private:
     /**
      * Get an address as a person types it in the client.
      * @param address  The address or the name.
+     * @param port     The port.
      */
-    std::string withPort(const std::string& address) const;
+    static std::string withPort(const std::string& address, const std::string& port);
 
     std::optional<ServerMode> mode_;  ///< Empty if no server operates.
     ControlMessage state_;

@@ -78,6 +78,11 @@ disconnects the users. If you edit the file `server.conf`, start the command
 `--install` again. If the setting `permissions` is empty, only
 the administrators of the computer can connect.
 
+## Connect from a different network
+
+Use Tailscale, or let the server open a port of the router. Refer to
+[Connections from the internet](router.md).
+
 ## Examine and control a server that operates
 
 | Command | Result |
