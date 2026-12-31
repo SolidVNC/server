@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 
 namespace solidvnc::server {
@@ -152,7 +153,12 @@ protected:
         g_variant_lookup(answer.get(), "devices", "u", &devices);
         const char* next = nullptr;
         g_variant_lookup(answer.get(), "restore_token", "&s", &next);
-        if (path && next) std::ofstream(path) << next;
+        if (path && next) {
+            // The token lets a program control the desktop, thus only the owner can read it.
+            std::ofstream file(path);
+            std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+            file << next;
+        }
         permission_ = "permission after " + std::to_string(time.count()) + " ms, " +
                       (token.empty() ? "no old token" : "old token sent") + ", " +
                       (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices);
