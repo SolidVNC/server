@@ -162,11 +162,11 @@ public:
         *text = nullptr;
         *icon = CPSI_NONE;
         *response = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        const std::scoped_lock lock(mutex_);
         // Use a sign-in only one time, because repeated errors can lock an account.
         if (data_.user.empty()) return E_UNEXPECTED;
         const HRESULT outcome = serialize(data_, unlock_, *result);
-        data_.user.clear();
-        wipe(data_.password);
+        clear();
         if (SUCCEEDED(outcome)) *response = CPGSR_RETURN_CREDENTIAL_FINISHED;
         return outcome;
     }
@@ -176,6 +176,18 @@ public:
         *text = nullptr;
         *icon = CPSI_NONE;
         return S_OK;
+    }
+
+    /** Tell if Windows did not get the sign-in yet. */
+    bool waiting() {
+        const std::scoped_lock lock(mutex_);
+        return !data_.user.empty();
+    }
+
+    /** Remove the sign-in from the memory. */
+    void discard() {
+        const std::scoped_lock lock(mutex_);
+        clear();
     }
 
     // The entry does not have these fields.
@@ -190,9 +202,27 @@ public:
     HRESULT STDMETHODCALLTYPE CommandLinkClicked(DWORD) override { return E_NOTIMPL; }
 
 private:
+    /** Remove the sign-in. The caller has the lock. */
+    void clear() {
+        data_.user.clear();
+        wipe(data_.password);
+    }
+
+    std::mutex mutex_;  ///< Protects the sign-in.
     LogonData data_;
     bool unlock_;
 };
+
+/** Press the Escape key on the logon screen. It closes a message, for example about an incorrect password. */
+void closeMessage() {
+    INPUT keys[2] = {};
+    for (INPUT& key : keys) {
+        key.type = INPUT_KEYBOARD;
+        key.ki.wVk = VK_ESCAPE;
+    }
+    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, keys, sizeof keys[0]);
+}
 
 /** Waits for a sign-in from the service while the logon screen operates. */
 class Provider : public ComObject<ICredentialProvider> {
@@ -265,17 +295,42 @@ private:
      */
     void wait(UINT_PTR context) {
         while (!stopped_) {
-            if (auto data = takeLogon()) {
-                {
-                    const std::scoped_lock lock(mutex_);
-                    credential_.reset(new (std::nothrow) Credential(std::move(*data), unlock_));
-                    automatic_ = credential_ != nullptr;
-                }
-                events_->CredentialsChanged(context);
-            }
+            if (auto data = takeLogon()) use(std::move(*data), context);
             Sleep(200);
         }
     }
+
+    /**
+     * Give a sign-in to the logon screen. If a message is open there, Windows ignores the sign-in. Thus try again.
+     * @param data     The sign-in.
+     * @param context  The number from Advise().
+     */
+    void use(LogonData data, UINT_PTR context) {
+        auto* credential = new (std::nothrow) Credential(std::move(data), unlock_);
+        if (!credential) return;
+        {
+            const std::scoped_lock lock(mutex_);
+            credential_.reset(credential);
+        }
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            if (attempt > 0) closeMessage();
+            {
+                const std::scoped_lock lock(mutex_);
+                automatic_ = true;
+            }
+            events_->CredentialsChanged(context);
+            for (int i = 0; i < kAttemptTime / 100; ++i) {
+                if (stopped_ || !credential->waiting()) break;
+                Sleep(100);
+            }
+            if (stopped_ || !credential->waiting()) return;
+        }
+        // Do not keep a password that Windows does not use.
+        credential->discard();
+    }
+
+    static constexpr int kAttempts = 5;
+    static constexpr int kAttemptTime = 3000;  ///< In milliseconds.
 
     bool unlock_ = false;
     std::atomic<bool> stopped_{true};

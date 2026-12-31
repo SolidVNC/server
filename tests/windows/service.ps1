@@ -137,6 +137,12 @@ function Show-RefusedLogon {
 # Record the sign-ins that Windows refuses. The number is the subcategory "Logon", in all languages.
 auditpol /set '/subcategory:{0CCE9215-69AE-11D9-BED3-505054503030}' /failure:enable
 
+# The build machine signs in automatically. This test changes the password, and then Windows would use the old one
+# on the logon screen and show an error.
+$winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+Write-Host "Windows signs in automatically: $((Get-ItemProperty $winlogon).AutoAdminLogon)"
+Set-ItemProperty $winlogon AutoAdminLogon '0'
+
 # The first installation makes the directory, and the second one replaces the service.
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The first installation does not work.'
@@ -191,9 +197,12 @@ if (Test-Path "$programs\solidvnc-logon.dll") {
     if ((Get-HelperOwner) -eq $env:USERNAME) { rundll32.exe user32.dll,LockWorkStation }
     Confirm-That (Wait-HelperOwner SYSTEM) 'The computer is not locked.'
     Start-Sleep 3
+    # Leave a message about an incorrect password on the screen. The service must continue in spite of it.
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=5000 text=incorrect ff0d wait=3000
+    $null = Get-Picture refused -PermitOneColor
     $env:VNC_USER = $env:USERNAME
     $env:VNC_PASSWORD = $password
-    & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=15000
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=20000
     $unlocked = Wait-HelperOwner $env:USERNAME
     $null = Get-Picture signed-in -PermitOneColor
     if (-not $unlocked) { Show-RefusedLogon }

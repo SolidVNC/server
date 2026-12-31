@@ -114,8 +114,12 @@ keyboard, the server also uses this sign-in for the computer:
 - On Windows, the library `solidvnc-logon.dll` does this work. Its type must
   agree with Windows: use the 64-bit library for 64-bit Windows, and the ARM64
   library for Windows on ARM.
+- A message on the logon screen of Windows, for example about an incorrect
+  password, stops the sign-in. If Windows does not use the sign-in in 3 seconds,
+  the library closes the message and tries again. After 15 seconds, it stops
+  and removes the password from the memory.
 - The server keeps the password only until this work is complete, for a maximum
-  of 20 seconds. It never writes the password to a file.
+  of 35 seconds. It never writes the password to a file.
 
 ## The helper of the service
 
