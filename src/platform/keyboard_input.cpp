@@ -5,6 +5,8 @@
 #include <iterator>
 #include <utility>
 
+#include "key_characters.h"
+
 namespace solidvnc::server {
 namespace {
 
@@ -100,6 +102,8 @@ constexpr SpecialKey kSpecialKeys[] = {
 static_assert(std::is_sorted(std::begin(kSpecialKeys), std::end(kSpecialKeys),
                              [](const SpecialKey& a, const SpecialKey& b) { return a.keysym < b.keysym; }));
 
+static_assert(std::ranges::is_sorted(kKeyCharacters, {}, &KeyCharacter::keysym));
+
 }  // namespace
 
 const SpecialKey* findSpecialKey(std::uint32_t keysym) {
@@ -111,8 +115,8 @@ const SpecialKey* findSpecialKey(std::uint32_t keysym) {
 char32_t characterOf(std::uint32_t keysym) {
     if (keysym >= 0x20 && keysym <= 0xFF) return keysym;
     if (keysym >= 0x01000020 && keysym <= 0x0110FFFF) return keysym - 0x01000000;
-    if (keysym == 0x20AC) return keysym;  // The euro sign has its own symbol, with the same number.
-    return 0;
+    const auto found = std::ranges::lower_bound(kKeyCharacters, keysym, {}, &KeyCharacter::keysym);
+    return found != std::end(kKeyCharacters) && found->keysym == keysym ? found->character : 0;
 }
 
 void KeyboardInput::key(std::uint32_t keysym, bool down) {

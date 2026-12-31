@@ -83,4 +83,9 @@ TEST_CASE("characterOf gives the Unicode character") {
     CHECK(characterOf(0x0101F600) == U'\U0001F600');
     CHECK(characterOf(0x20AC) == U'\u20AC');
     CHECK(characterOf(0xFF0D) == 0);
+    // The symbols from before Unicode.
+    CHECK(characterOf(0x07E1) == U'\u03B1');
+    CHECK(characterOf(0x06C1) == U'\u0430');
+    CHECK(characterOf(0x01A3) == U'\u0141');
+    CHECK(characterOf(0x0100) == 0);
 }

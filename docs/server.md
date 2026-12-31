@@ -207,8 +207,6 @@ server uses black with a white edge.
 - On Wayland, the server shares only one monitor.
 - The server does not tell the shape of the pointer on Wayland desktops without
   a portal for it, such as sway, and on Windows 95.
-- The server knows the Unicode key symbols. Some old clients send different
-  symbols for Greek, Cyrillic and other letters, and those do not operate.
 - Windows 95, 98 and ME refuse all users, because they have no accounts with
   passwords.
 - If a client asks to disconnect the other users, the server ignores this.
