@@ -56,7 +56,7 @@ jobs:
           server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
           select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
-          select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|service-macos)'
+          select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
           select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
 
@@ -438,9 +438,12 @@ jobs:
           sudo -E build/test_service
       - name: Connect to the server
         run: tests/rigs/connect.sh build
-      - name: Install the service
+      - name: Show the approval question
         run: |
           mkdir -p pictures
+          tests/rigs/question-macos.sh build pictures/question.png
+      - name: Install the service
+        run: |
           tests/rigs/service-macos.sh build pictures/service.ppm
       - name: Share the desktop
         run: |
