@@ -3,19 +3,13 @@
 // The accounts of Windows NT 4.0 and later, also from a domain.
 #include "accounts.h"
 
-#include "platform/windows.h"
+#include "pipe_windows.h"
 #include "solidvnc/base/unicode.h"
 
 #include <memory>
 
 namespace solidvnc::server {
 namespace {
-
-/** Closes a Windows handle. */
-struct HandleCloser {
-    void operator()(HANDLE handle) const { CloseHandle(handle); }
-};
-using Handle = std::unique_ptr<void, HandleCloser>;
 
 /**
  * Read data from an access token.
@@ -45,10 +39,7 @@ Function* accountFunction(const char* name) {
 std::wstring computerName() {
     char name[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD size = sizeof(name);
-    if (!GetComputerNameA(name, &size)) return {};
-    wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1];
-    const int length = MultiByteToWideChar(CP_ACP, 0, name, static_cast<int>(size), wide, MAX_COMPUTERNAME_LENGTH);
-    return std::wstring(wide, static_cast<std::size_t>(length));
+    return GetComputerNameA(name, &size) ? systemToWide(std::string(name, size)) : std::wstring();
 }
 
 /**
@@ -86,6 +77,15 @@ bool isGuest(PSID sid) {
 }
 
 /**
+ * Tell if a group is the administrators of this computer. Its name is a translation, thus look at the number.
+ * @param sid  The number of the group.
+ */
+bool isAdministrators(PSID sid) {
+    return *GetSidSubAuthorityCount(sid) == 2 && *GetSidSubAuthority(sid, 0) == SECURITY_BUILTIN_DOMAIN_RID &&
+           *GetSidSubAuthority(sid, 1) == DOMAIN_ALIAS_RID_ADMINS;
+}
+
+/**
  * Get the user of an access token.
  * @param token  The token.
  * @return The user, or nothing for the guest account.
@@ -94,10 +94,11 @@ std::optional<Account> accountOf(HANDLE token) {
     const auto userData = tokenData(token, TokenUser);
     const PSID user = reinterpret_cast<const TOKEN_USER*>(userData.data())->User.Sid;
     if (isGuest(user)) return std::nullopt;
-    Account account{nameOf(user), {}};
+    Account account{nameOf(user), {}, false};
     const auto groupData = tokenData(token, TokenGroups);
     const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(groupData.data());
     for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if (isAdministrators(groups->Groups[i].Sid)) account.administrator = true;
         const std::string name = nameOf(groups->Groups[i].Sid);
         if (!name.empty()) account.groups.push_back(name);
     }

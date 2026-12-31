@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
-// The server in user mode. It shares the desktop of the user that starts it.
+// The server program. Without a command, it operates in user mode.
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
-#include <thread>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-#ifndef _WIN32
-#include <unistd.h>
-#endif
-
+#include "run_server.h"
+#include "service.h"
 #include "service/credentials.h"
 #include "service/user_doorway.h"
-#include "service/vnc_server.h"
 #include "solidvnc/base/files.h"
 
 using namespace solidvnc;
@@ -22,85 +23,94 @@ namespace {
 
 std::atomic<bool> g_stop{false};
 
+/** The work of the program. */
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper };
+
 /** The values from the command line. */
 struct Options {
-    std::string directory;
-    solidvnc::server::ServerSettings settings;
-    bool help = false;
+    Command command = Command::ShareDesktop;
+    std::vector<std::pair<std::string, std::string>> settings;
+    std::string connection;  ///< For the helper.
+    bool system = false;     ///< For the helper.
 };
 
 /**
- * Read the settings file and the command line.
+ * Read the command line.
  * @param count      The number of arguments.
  * @param arguments  The arguments.
- * @throws SettingError  A setting is not correct.
+ * @throws SettingError  An argument is not correct.
  */
 Options readOptions(int count, char** arguments) {
+    static constexpr std::pair<std::string_view, Command> kCommands[] = {{"--help", Command::Help},
+                                                                         {"--install", Command::Install},
+                                                                         {"--uninstall", Command::Uninstall},
+                                                                         {"--service", Command::Service}};
     Options options;
-    options.directory = settingsDirectory();
-    if (const auto text = readFile(joinPath(options.directory, "server.conf"))) options.settings = parseSettings(*text);
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
+        const auto command = std::ranges::find(kCommands, argument, &std::pair<std::string_view, Command>::first);
         const auto equals = argument.find('=');
-        if (argument == "--help") {
-            options.help = true;
+        if (command != std::end(kCommands)) {
+            options.command = command->second;
+        } else if (argument == "--system") {
+            options.system = true;
+        } else if (argument.starts_with("--helper=")) {
+            options.command = Command::Helper;
+            options.connection = argument.substr(equals + 1);
         } else if (argument.starts_with("--") && equals != argument.npos) {
-            setSetting(options.settings, argument.substr(2, equals - 2), argument.substr(equals + 1));
+            options.settings.emplace_back(argument.substr(2, equals - 2), argument.substr(equals + 1));
         } else {
             throw SettingError("The option \"" + std::string(argument) + "\" is not correct. Use --name=value.");
         }
+    }
+    if (options.command != Command::ShareDesktop && !options.settings.empty()) {
+        throw SettingError("The service reads its settings only from the file server.conf.");
     }
     return options;
 }
 
 /** Write the options to the terminal. */
 void showHelp() {
-    std::puts("solidvnc-server shares the desktop of the current user.\n\nUsage: solidvnc-server [--name=value ...]\n");
+    std::puts("solidvnc-server shares the desktop of the current user.\n\nUsage: solidvnc-server [--name=value ...]\n\n"
+              "  --install            Install the service, which operates without a user\n"
+              "  --uninstall          Remove the service\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
-/** Get the name of this computer. */
-std::string computerName() {
-    for (const char* variable : {"COMPUTERNAME", "HOSTNAME"}) {
-        if (std::string value = environment(variable); !value.empty()) return value;
-    }
-    std::string name;
-#ifndef _WIN32
-    char text[256] = {};
-    if (gethostname(text, sizeof text - 1) == 0) name = text;
-#endif
-    return name.empty() ? "SolidVNC server" : name;
-}
-
 /**
- * Operate the server until the user stops it.
+ * Share the desktop of the current user until the user stops the program.
  * @param options  The values from the command line.
  */
-void serve(const Options& options) {
-    const std::string name = computerName();
-    const tls::Credentials credentials = loadCredentials(options.directory, name);
+void shareDesktop(const Options& options) {
+    const std::string directory = settingsDirectory();
+    ServerSettings settings = loadSettings(directory);
+    for (const auto& [name, value] : options.settings) setSetting(settings, name, value);
+    const tls::Credentials credentials = loadCredentials(directory, computerName());
     ActivityLog log([](std::string_view line) {
         std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
         std::fflush(stdout);
     });
     const auto platform = makePlatform();
     UserDoorway doorway(*platform);
-    VncServer server(options.settings, *platform, doorway, credentials, log, name);
+    runServer({settings, *platform, doorway, credentials, log, [&](int port) { showIdentity(credentials, port); }},
+              g_stop);
+}
 
-    const ServerIdentity identity = credentials.identity();
-    std::printf("Computer:    %s\nPort:        %d\nSignature:   %s\nCatchphrase: %s\n", name.c_str(), server.port(),
-                identity.fingerprint.c_str(), identity.catchphrase.c_str());
-    std::fflush(stdout);
-
-    // A signal handler can only change a value, thus a thread looks at it.
-    std::atomic<bool> ended{false};
-    std::thread watcher([&] {
-        while (!g_stop && !ended) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        server.stop();
-    });
-    server.run();
-    ended = true;
-    watcher.join();
+/**
+ * Do the work of the command line.
+ * @param options  The values from the command line.
+ * @return The exit code.
+ */
+int perform(const Options& options) {
+    switch (options.command) {
+        case Command::Help: showHelp(); break;
+        case Command::Install: installService(); break;
+        case Command::Uninstall: removeService(); break;
+        case Command::Service: return runService();
+        case Command::Helper: return runHelper(options.connection, options.system);
+        case Command::ShareDesktop: shareDesktop(options); break;
+    }
+    return 0;
 }
 
 }  // namespace
@@ -115,10 +125,7 @@ int main(int count, char** arguments) {
     std::signal(SIGINT, [](int) { g_stop = true; });
     std::signal(SIGTERM, [](int) { g_stop = true; });
     try {
-        const Options options = readOptions(count, arguments);
-        if (options.help) showHelp();
-        else serve(options);
-        return 0;
+        return perform(readOptions(count, arguments));
     } catch (const SettingError& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 2;

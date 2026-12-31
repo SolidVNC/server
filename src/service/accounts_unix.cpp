@@ -116,7 +116,12 @@ std::optional<Account> lookUp(Find find) {
     passwd* found = nullptr;
     std::vector<char> buffer(65536);
     if (find(&entry, buffer.data(), buffer.size(), &found) != 0 || !found) return std::nullopt;
-    return Account{found->pw_name, groupsOf(*found)};
+    Account account{found->pw_name, groupsOf(*found), found->pw_uid == 0};
+    // The members of these groups can use sudo. macOS and old Ubuntu have "admin".
+    for (const char* group : {"sudo", "wheel", "admin"}) {
+        if (std::ranges::find(account.groups, group) != account.groups.end()) account.administrator = true;
+    }
+    return account;
 }
 
 }  // namespace

@@ -886,6 +886,22 @@ private:
 
 }  // namespace
 
+std::wstring systemToWide(const std::string& text) {
+    std::wstring result(text.size(), L'\0');  // One byte gives a maximum of one character.
+    const int length = MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), result.data(),
+                                           static_cast<int>(result.size()));
+    result.resize(static_cast<std::size_t>(length));
+    return result;
+}
+
+std::string wideToSystem(const std::wstring& text) {
+    std::string result(text.size() * 2, '\0');  // One character gives a maximum of two bytes.
+    const int length = WideCharToMultiByte(CP_ACP, 0, text.data(), static_cast<int>(text.size()), result.data(),
+                                           static_cast<int>(result.size()), nullptr, nullptr);
+    result.resize(static_cast<std::size_t>(length));
+    return result;
+}
+
 std::unique_ptr<Platform> makePlatform() { return std::make_unique<WindowsPlatform>(); }
 
 }  // namespace solidvnc::server

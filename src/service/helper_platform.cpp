@@ -37,9 +37,13 @@ ByteWriter titleAndText(const std::string& title, const std::string& text) {
 /** The connection to one helper. All threads can use it. */
 class HelperPlatform::Link {
 public:
-    /** @param stream  The connection. */
-    explicit Link(std::unique_ptr<Stream> stream)
-        : channel_(std::move(stream)), thread_([this] { receive(); }) {}
+    /**
+     * Start to receive.
+     * @param stream   The connection.
+     * @param problem  Receives the problems of the helper.
+     */
+    Link(std::unique_ptr<Stream> stream, const Problem& problem)
+        : channel_(std::move(stream)), problem_(problem), thread_([this] { receive(); }) {}
 
     ~Link() {
         close();
@@ -142,6 +146,10 @@ private:
      * @throws ProtocolError  The message is not correct.
      */
     void use(Frame& frame) {
+        if (frame.type() == Message::Problem) {
+            if (problem_) problem_(frame.text());
+            return;
+        }
         {
             const std::scoped_lock lock(mutex_);
             switch (frame.type()) {
@@ -154,7 +162,6 @@ private:
                     break;
                 }
                 case Message::ClipboardText: clipboard_ = frame.text(); break;
-                case Message::Problem: break;
                 default: throw ProtocolError("The helper sent an unknown message.");
             }
         }
@@ -195,6 +202,7 @@ private:
     }
 
     Channel channel_;
+    const Problem problem_;
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;
     std::uint32_t lastRequest_ = 0;
@@ -244,9 +252,22 @@ public:
     /** @param platform  The computer. */
     explicit RemoteInput(HelperPlatform& platform) : InputSender("helper"), platform_(platform) {}
 
-    void open() override { platform_.link()->request(Action::OpenInput); }
+    /** Prepare the input. Without a helper, there is no desktop, and the input has no effect. */
+    void open() override {
+        if (const auto link = platform_.linkIfAny()) link->request(Action::OpenInput);
+    }
 
-    void key(std::uint32_t keysym, bool down) override { send(Message::Key, ByteWriter().u32(keysym).u8(down)); }
+    void key(std::uint32_t keysym, bool down) override {
+        if (down) held_.insert(keysym);
+        else held_.erase(keysym);
+        // Windows keeps Ctrl+Alt+Delete from all programs.
+        const auto holds = [&](std::uint32_t left, std::uint32_t right) { return held_.contains(left) || held_.contains(right); };
+        if (down && keysym == kDelete && platform_.secureAttention_ && holds(kControlLeft, kControlRight) &&
+            holds(kAltLeft, kAltRight)) {
+            platform_.secureAttention_();
+        }
+        send(Message::Key, ByteWriter().u32(keysym).u8(down));
+    }
     void move(Point position) override { send(Message::Move, ByteWriter().s32(position.x).s32(position.y)); }
     void button(Button button, bool down) override {
         send(Message::PointerButton, ByteWriter().u8(static_cast<std::uint8_t>(button)).u8(down));
@@ -258,9 +279,16 @@ private:
      * @param type      The type.
      * @param contents  The contents.
      */
-    void send(Message type, const ByteWriter& contents) { platform_.link()->channel().send(type, contents); }
+    void send(Message type, const ByteWriter& contents) {
+        if (const auto link = platform_.linkIfAny()) link->channel().send(type, contents);
+    }
+
+    // The X11 key symbols.
+    static constexpr std::uint32_t kControlLeft = 0xFFE3, kControlRight = 0xFFE4;
+    static constexpr std::uint32_t kAltLeft = 0xFFE9, kAltRight = 0xFFEA, kDelete = 0xFFFF;
 
     HelperPlatform& platform_;
+    std::set<std::uint32_t> held_;
 };
 
 /** Makes a temporary change through the helper. */
@@ -274,8 +302,9 @@ public:
     RemoteEffect(HelperPlatform& platform, EffectEntry::Kind kind)
         : SessionEffect("helper"), platform_(platform), kind_(kind) {}
 
+    /** Start the change. Without a helper, the next helper starts it. */
     void apply() override {
-        platform_.link()->request(Action::StartEffect, contents());
+        if (const auto link = platform_.linkIfAny()) link->request(Action::StartEffect, contents());
         const std::scoped_lock lock(platform_.mutex_);
         platform_.effects_.insert(kind_);
     }
@@ -285,7 +314,7 @@ public:
             const std::scoped_lock lock(platform_.mutex_);
             platform_.effects_.erase(kind_);
         }
-        platform_.link()->request(Action::EndEffect, contents());
+        if (const auto link = platform_.linkIfAny()) link->request(Action::EndEffect, contents());
     }
 
     std::string evidence() override { return {}; }
@@ -307,34 +336,31 @@ class HelperPlatform::RemoteClipboard : public Clipboard {
 public:
     /** @param platform  The computer. */
     explicit RemoteClipboard(HelperPlatform& platform) : platform_(platform) {
-        platform_.link()->request(Action::OpenClipboard);
+        if (const auto link = platform_.linkIfAny()) link->request(Action::OpenClipboard);
         const std::scoped_lock lock(platform_.mutex_);
-        platform_.usesClipboard_ = true;
+        platform_.usesClipboard_ = true;  // The next helpers open it again.
     }
 
     std::optional<std::string> take() override {
-        std::shared_ptr<Link> link;
-        {
-            const std::scoped_lock lock(platform_.mutex_);
-            link = platform_.link_;
-        }
+        const auto link = platform_.linkIfAny();
         return link ? link->takeClipboard() : std::nullopt;
     }
 
     void set(const std::string& text) override {
-        platform_.link()->channel().send(Message::SetClipboard, ByteWriter().text(text));
+        if (const auto link = platform_.linkIfAny()) link->channel().send(Message::SetClipboard, ByteWriter().text(text));
     }
 
 private:
     HelperPlatform& platform_;
 };
 
-HelperPlatform::HelperPlatform(bool directX) : directX_(directX) {}
+HelperPlatform::HelperPlatform(bool directX, Problem problem, std::function<void()> secureAttention)
+    : directX_(directX), problem_(std::move(problem)), secureAttention_(std::move(secureAttention)) {}
 
 HelperPlatform::~HelperPlatform() { attach(nullptr); }
 
 void HelperPlatform::attach(std::unique_ptr<Stream> stream) {
-    auto next = stream ? std::make_shared<Link>(std::move(stream)) : nullptr;
+    auto next = stream ? std::make_shared<Link>(std::move(stream), problem_) : nullptr;
     std::shared_ptr<Link> old;
     {
         const std::scoped_lock lock(mutex_);
@@ -350,8 +376,13 @@ void HelperPlatform::attach(std::unique_ptr<Stream> stream) {
 }
 
 std::shared_ptr<HelperPlatform::Link> HelperPlatform::link() {
+    auto link = linkIfAny();
+    if (!link) throw NotAvailable("The server has no access to a desktop now.");
+    return link;
+}
+
+std::shared_ptr<HelperPlatform::Link> HelperPlatform::linkIfAny() {
     const std::scoped_lock lock(mutex_);
-    if (!link_) throw NotAvailable("The server has no access to a desktop now.");
     return link_;
 }
 

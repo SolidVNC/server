@@ -36,6 +36,9 @@ public:
     /** Work until the service ends the connection. On macOS, this must be the main thread. */
     void run();
 
+    /** Make run() end. Any thread can call this function. */
+    void stop() { channel_.close(); }
+
 private:
     /** Receive the messages until the end. The function has its own thread. */
     void receive();

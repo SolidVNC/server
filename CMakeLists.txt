@@ -25,8 +25,10 @@ add_library(solidvnc_service STATIC
   src/service/gatekeeper.cpp
   src/service/helper_channel.cpp
   src/service/helper_host.cpp
+  src/service/helper_keeper.cpp
   src/service/helper_platform.cpp
   src/service/input_control.cpp
+  src/service/log_file.cpp
   src/service/screen_reader.cpp
   src/service/session_effects.cpp
   src/service/settings.cpp
@@ -38,12 +40,15 @@ add_library(solidvnc_service STATIC
 target_include_directories(solidvnc_service PUBLIC include src)
 target_link_libraries(solidvnc_service PUBLIC solidvnc_platform solidvnc::rfb)
 if(WIN32)
+  target_sources(solidvnc_service PRIVATE src/service/pipe_windows.cpp src/service/seat_windows.cpp)
   target_link_libraries(solidvnc_service PRIVATE advapi32)
 else()
   target_link_libraries(solidvnc_service PRIVATE pam)
 endif()
 
-add_executable(solidvnc-server src/server/main.cpp)
+add_executable(solidvnc-server src/server/main.cpp src/server/run_server.cpp
+  src/server/service_$<IF:$<BOOL:${WIN32}>,windows,none>.cpp)
+target_include_directories(solidvnc-server PRIVATE src/server)
 target_link_libraries(solidvnc-server PRIVATE solidvnc_service)
 
 set(targets solidvnc_platform sharetrial solidvnc_service solidvnc-server)

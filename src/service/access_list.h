@@ -46,6 +46,7 @@ constexpr bool permits(Permission set, Permission item) {
 struct Account {
     std::string name;
     std::vector<std::string> groups;
+    bool administrator = false;  ///< The user can change the full computer.
 };
 
 /**

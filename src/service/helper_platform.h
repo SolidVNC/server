@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,8 +23,15 @@ namespace solidvnc::server {
  */
 class HelperPlatform : public Platform {
 public:
-    /** @param directX  False to ignore the DirectX method of Windows. */
-    explicit HelperPlatform(bool directX);
+    using Problem = std::function<void(const std::string&)>;
+
+    /**
+     * Prepare the computer without a helper.
+     * @param directX          False to ignore the DirectX method of Windows.
+     * @param problem          Receives a problem that no function can report.
+     * @param secureAttention  Does the work of Ctrl+Alt+Delete. If it is empty, the helper gets the keys.
+     */
+    explicit HelperPlatform(bool directX, Problem problem = {}, std::function<void()> secureAttention = {});
     ~HelperPlatform() override;
 
     /**
@@ -56,7 +64,12 @@ private:
      */
     std::shared_ptr<Link> link();
 
+    /** Get the connection to the helper, or null. */
+    std::shared_ptr<Link> linkIfAny();
+
     const bool directX_;
+    const Problem problem_;
+    const std::function<void()> secureAttention_;
     std::mutex mutex_;  ///< Protects all of the values below.
     std::shared_ptr<Link> link_;
     std::set<EffectEntry::Kind> effects_;  ///< A new helper must start these effects again.

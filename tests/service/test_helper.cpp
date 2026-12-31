@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <thread>
 
 #include "service/helper_host.h"
+#include "service/helper_keeper.h"
 #include "service/helper_platform.h"
 #include "service/session_effects.h"
 #include "solidvnc/base/tcp_listener.h"
@@ -157,6 +159,122 @@ TEST_CASE("the service has no desktop without a helper") {
         service.attach(nullptr);
         CHECK_THROWS_AS(grab(*capture, image), NotAvailable);
     }
+    CHECK_THROWS_AS(service.lock(), NotAvailable);
+}
+
+TEST_CASE("work without a desktop waits for the next helper") {
+    StepList attention;
+    HelperPlatform service(true, {}, [&] { attention.add("secure attention"); });
+    const auto effect = startEffect(service, EffectEntry::Kind::Blank);
+    const auto sender = std::move(service.senders()[0]);
+    sender->open();
+    sender->key(65, true);
+    CHECK_FALSE(service.clipboard()->take());
+
+    Helper helper(service);
+    REQUIRE(helper.platform.steps.waitFor(1));
+    CHECK(helper.platform.steps.list() == Steps{"+blank"});
+
+    // Ctrl+Alt+Delete.
+    for (const std::uint32_t key : {0xFFE3U, 0xFFE9U}) sender->key(key, true);
+    CHECK(attention.list().empty());
+    sender->key(0xFFFF, true);
+    CHECK(attention.list() == Steps{"secure attention"});
+    service.attach(nullptr);
+}
+
+TEST_CASE("the service gets the problems that belong to no request") {
+    StepList problems;
+    HelperPlatform service(true, [&](const std::string& text) { problems.add(text); });
+    const auto effect = startEffect(service, EffectEntry::Kind::Background);
+    Helper helper(service);
+    REQUIRE(problems.waitFor(1));
+    CHECK(problems.list() == Steps{"This system has no method for it."});
+    service.attach(nullptr);
+}
+
+namespace {
+
+/** A monitor for tests. Its helpers operate in this process. */
+class FakeSeat : public Seat {
+public:
+    /** The helper of the seat. */
+    class Process : public HelperProcess {
+    public:
+        /**
+         * Start the helper.
+         * @param seat    The seat.
+         * @param stream  The connection to the service.
+         */
+        Process(FakeSeat& seat, std::unique_ptr<solidvnc::Stream> stream)
+            : seat_(seat), host_(platform_, std::move(stream)), thread_([this] { host_.run(); }) {}
+        ~Process() override { thread_.join(); }
+        bool running() override {
+            if (seat_.failure.exchange(false)) {
+                ended_ = true;
+                host_.stop();
+            }
+            return !ended_;
+        }
+
+    private:
+        FakeSeat& seat_;
+        bool ended_ = false;
+        FakePlatform platform_;
+        HelperHost host_;
+        std::thread thread_;
+    };
+
+    std::string desktop() override {
+        const std::scoped_lock lock(mutex_);
+        return desktop_;
+    }
+    StartedHelper startHelper() override {
+        const std::string name = desktop();
+        starts.add(name);
+        if (name == "bad") throw std::runtime_error("The system refused.");
+        Pair pair = connectPair();
+        return {std::make_unique<Process>(*this, std::move(pair.helper)), std::move(pair.service)};
+    }
+    bool someoneLoggedOn() override { return !desktop().empty(); }
+
+    /**
+     * Show a different desktop.
+     * @param name  The name.
+     */
+    void show(std::string name) {
+        const std::scoped_lock lock(mutex_);
+        desktop_ = std::move(name);
+    }
+
+    StepList starts;
+    std::atomic<bool> failure{false};
+
+private:
+    std::mutex mutex_;
+    std::string desktop_;
+};
+
+}  // namespace
+
+TEST_CASE("the keeper starts a helper on each new desktop, and after a failure") {
+    StepList problems;
+    FakeSeat seat;
+    HelperPlatform service(true);
+    {
+        const HelperKeeper keeper(seat, service, [&](const std::string& text) { problems.add(text); });
+        seat.show("alice");
+        REQUIRE(seat.starts.waitFor(1));
+        seat.show("bob");
+        REQUIRE(seat.starts.waitFor(2));
+        seat.failure = true;
+        REQUIRE(seat.starts.waitFor(3));
+        seat.show("bad");
+        // The keeper tries again, but it reports the cause one time.
+        REQUIRE(seat.starts.waitFor(5));
+        CHECK(problems.list() == Steps{"The system refused."});
+    }
+    CHECK(seat.starts.list() == Steps{"alice", "bob", "bob", "bad", "bad"});
     CHECK_THROWS_AS(service.lock(), NotAvailable);
 }
 

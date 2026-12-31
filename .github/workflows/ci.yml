@@ -249,6 +249,9 @@ jobs:
             echo "== $target"
             tests/rigs/connect.sh "programs/sharetrial-$target"
           done
+      - name: Install the service
+        shell: pwsh
+        run: tests/windows/service.ps1 -Programs programs/sharetrial-win7-x64 -Pictures pictures
       - name: Share the desktop
         shell: pwsh
         run: |
