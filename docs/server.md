@@ -207,7 +207,6 @@ server uses black with a white edge.
 - On Windows, only the open settings window shows the messages of the setting
   `notify`. The window can be in the notification area.
 - The settings window cannot connect to the server on Windows 95, 98 and ME.
-- On Wayland, the server does not share the clipboard.
 - On GNOME and KDE with Wayland, the user selects the monitors in the prompt of
   the desktop. To share a monitor that you add later, delete the file
   `~/.local/share/solidvnc/desktop-permission` and start the server again.

@@ -143,6 +143,9 @@ int perform(const Options& options) {
 int main(int count, char** arguments) {
     std::signal(SIGINT, [](int) { g_stop = true; });
     std::signal(SIGTERM, [](int) { g_stop = true; });
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);  // A program that closes its pipe must not stop the server.
+#endif
     try {
         return perform(readOptions(count, arguments));
     } catch (const SettingError& error) {

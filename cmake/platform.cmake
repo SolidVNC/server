@@ -34,6 +34,7 @@ pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 set(SOLIDVNC_PLATFORM_SOURCES src/platform/linux.cpp src/platform/x11.cpp src/platform/wayland.cpp
+  src/platform/wayland_clipboard.cpp
   src/platform/desktop_session.cpp src/platform/pipewire.cpp)
 set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND)
 
@@ -64,6 +65,7 @@ endfunction()
 foreach(protocol ${WAYLAND_PROTOCOLS}/stable/xdg-shell/xdg-shell.xml
     ${WAYLAND_PROTOCOLS}/unstable/xdg-output/xdg-output-unstable-v1.xml
     protocols/virtual-keyboard-unstable-v1.xml protocols/wlr-screencopy-unstable-v1.xml
+    protocols/wlr-data-control-unstable-v1.xml
     protocols/wlr-virtual-pointer-unstable-v1.xml)
   solidvnc_protocol(${protocol} SOLIDVNC_PLATFORM_SOURCES)
 endforeach()

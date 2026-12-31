@@ -195,6 +195,7 @@ Rules for the server:
 - In the GNOME prompt, "Allow Remote Interaction" is off by default. If the
   person does not set it to on, the server gets a picture but no input. Tell
   the user about this.
+- "Allow Clipboard Access" is in the same prompt, and it is on by default.
 - KDE Plasma 6.3 and later let an administrator give the approval with a
   command, without a prompt
   ([instructions](https://develop.kde.org/docs/administration/portal-permissions/)).

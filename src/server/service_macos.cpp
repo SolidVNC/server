@@ -4,7 +4,6 @@
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
 
-#include <csignal>
 #include <filesystem>
 #include <thread>
 
@@ -71,7 +70,6 @@ bool start(const std::string& domain, const std::string& file) {
 
 int runService() {
     needRoot();
-    std::signal(SIGPIPE, SIG_IGN);
     makeRootDirectory(kDirectory);
     LogFile file(joinPath(kDirectory, "activity.log"));
     ActivityLog log([&](std::string_view line) { file.add(line); });

@@ -11,7 +11,6 @@
 #include <unistd.h>
 
 #include <chrono>
-#include <csignal>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -135,7 +134,6 @@ StartedHelper MacSeat::startHelper() {
 }
 
 void runMacHelper(const std::string& path, const std::atomic<bool>& stop) {
-    std::signal(SIGPIPE, SIG_IGN);
     const auto platform = makePlatform();
     while (!stop) {
         std::this_thread::sleep_for(200ms);

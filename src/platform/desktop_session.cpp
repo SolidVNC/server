@@ -100,34 +100,90 @@ constexpr char kPortal[] = "org.freedesktop.portal.Desktop";
 constexpr char kPortalPath[] = "/org/freedesktop/portal/desktop";
 constexpr char kRemote[] = "org.freedesktop.portal.RemoteDesktop";
 constexpr char kCast[] = "org.freedesktop.portal.ScreenCast";
+constexpr char kClipboard[] = "org.freedesktop.portal.Clipboard";
 
 /** Uses the portal, which all Wayland desktops can supply. */
-class PortalSession final : public DesktopSession {
+class PortalDesktop final : public PortalSession {
 public:
-    ~PortalSession() override { close(); }
+    ~PortalDesktop() override {
+        listenToClipboard(nullptr);
+        close();
+    }
 
     int pipewire() override {
-        GError* error = nullptr;
-        GUnixFDList* list = nullptr;
-        const VariantPointer answer(g_dbus_connection_call_with_unix_fd_list_sync(
-            bus_.get(), kPortal, kPortalPath, kCast, "OpenPipeWireRemote",
-            g_variant_new("(oa{sv})", session_.c_str(), nullptr), nullptr, G_DBUS_CALL_FLAGS_NONE, -1,
-            nullptr, &list, nullptr, &error));
-        if (!answer) fail(error);
-        const int descriptor = g_unix_fd_list_get(list, 0, nullptr);
-        g_object_unref(list);
-        return descriptor;
+        return callForDescriptor(kPortal, kPortalPath, kCast, "OpenPipeWireRemote",
+                                 g_variant_new("(oa{sv})", session_.c_str(), nullptr));
     }
 
     std::string permission() const override { return permission_; }
+    bool hasClipboard() const override { return clipboard_; }
 
-    void key(std::uint32_t keysym, bool down) override {
+    void listenToClipboard(ClipboardListener listener) override {
+        const bool active = static_cast<bool>(listener);
+        {
+            const std::lock_guard lock(listenerMutex_);
+            listener_ = std::move(listener);
+        }
+        for (const guint id : subscriptions_) g_dbus_connection_signal_unsubscribe(bus_.get(), id);
+        subscriptions_.clear();
+        if (!active) return;
+        subscribe("SelectionOwnerChanged", [](GDBusConnection*, const char*, const char*, const char*, const char*,
+                                              GVariant* data, gpointer self) {
+            GVariant* options = nullptr;
+            g_variant_get(data, "(o@a{sv})", nullptr, &options);
+            const VariantPointer owner(options);
+            gboolean own = FALSE;
+            g_variant_lookup(options, "session_is_owner", "b", &own);
+            if (!own) static_cast<PortalDesktop*>(self)->tell({readTypes(options), std::nullopt});
+        });
+        subscribe("SelectionTransfer", [](GDBusConnection*, const char*, const char*, const char*, const char*,
+                                          GVariant* data, gpointer self) {
+            std::uint32_t request = 0;
+            g_variant_get(data, "(osu)", nullptr, nullptr, &request);
+            static_cast<PortalDesktop*>(self)->tell({{}, request});
+        });
+    }
+
+    void processSignals() override {
+        while (g_main_context_iteration(nullptr, FALSE)) {}
+    }
+
+    void offerClipboard(const std::vector<std::string>& types) override {
+        GVariantBuilder names;
+        g_variant_builder_init(&names, G_VARIANT_TYPE_STRING_ARRAY);
+        for (const std::string& type : types) g_variant_builder_add(&names, "s", type.c_str());
+        GVariantBuilder options;
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "mime_types", g_variant_builder_end(&names));
+        const std::lock_guard lock(mutex_);
+        call(kPortal, kPortalPath, kClipboard, "SetSelection", g_variant_new("(oa{sv})", session_.c_str(), &options));
+    }
+
+    int readClipboard(const char* type) override {
+        const std::lock_guard lock(mutex_);
+        return callForDescriptor(kPortal, kPortalPath, kClipboard, "SelectionRead",
+                                 g_variant_new("(os)", session_.c_str(), type));
+    }
+
+    int writeClipboard(std::uint32_t request) override {
+        const std::lock_guard lock(mutex_);
+        return callForDescriptor(kPortal, kPortalPath, kClipboard, "SelectionWrite",
+                                 g_variant_new("(ou)", session_.c_str(), request));
+    }
+
+    void finishClipboard(std::uint32_t request, bool success) override {
+        const std::lock_guard lock(mutex_);
+        call(kPortal, kPortalPath, kClipboard, "SelectionWriteDone",
+             g_variant_new("(oub)", session_.c_str(), request, success));
+    }
+
+    void sendKey(std::uint32_t keysym, bool down) override {
         notify("NotifyKeyboardKeysym", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, keysym, down));
     }
-    void button(int code, bool down) override {
+    void sendButton(int code, bool down) override {
         notify("NotifyPointerButton", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, code, down));
     }
-    void wheel(int steps) override {
+    void sendWheel(int steps) override {
         notify("NotifyPointerAxisDiscrete", g_variant_new("(oa{sv}ui)", session_.c_str(), nullptr, 0u, steps));
     }
 
@@ -160,6 +216,13 @@ protected:
         g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(cursorMode()));
         request(kCast, "SelectSources", session_.c_str(), &options);
 
+        try {
+            call(kPortal, kPortalPath, kClipboard, "RequestClipboard",
+                 g_variant_new("(oa{sv})", session_.c_str(), nullptr));
+        } catch (const std::exception&) {
+            // An old portal does not share the clipboard.
+        }
+
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
         const auto begin = Clock::now();
         answer = request(kRemote, "Start", session_.c_str(), &options, true);
@@ -174,6 +237,9 @@ protected:
             streams_.push_back(stream);
         }
         if (streams_.empty()) throw NotPermitted("The user did not select a screen.");
+        gboolean clipboard = FALSE;
+        g_variant_lookup(answer.get(), "clipboard_enabled", "b", &clipboard);
+        clipboard_ = clipboard;
         std::uint32_t devices = 0;
         g_variant_lookup(answer.get(), "devices", "u", &devices);
         const char* next = nullptr;
@@ -182,7 +248,7 @@ protected:
         permission_ = "permission after " + std::to_string(time.count()) + " ms, " +
                       (token.empty() ? "no old token" : "old token sent") + ", " +
                       (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices) +
-                      ", monitors " + std::to_string(streams_.size());
+                      ", monitors " + std::to_string(streams_.size()) + (clipboard_ ? ", clipboard" : "");
     }
 
     void stop() override { call(kPortal, session_, "org.freedesktop.portal.Session", "Close", nullptr); }
@@ -193,6 +259,45 @@ protected:
     }
 
 private:
+    /**
+     * Listen to a signal of the clipboard.
+     * @param signal    The name of the signal.
+     * @param callback  The function for the signal. Its last parameter is this object.
+     */
+    void subscribe(const char* signal, GDBusSignalCallback callback) {
+        subscriptions_.push_back(g_dbus_connection_signal_subscribe(bus_.get(), kPortal, kClipboard, signal, kPortalPath,
+                                                                    nullptr, G_DBUS_SIGNAL_FLAGS_NONE, callback, this,
+                                                                    nullptr));
+    }
+
+    /**
+     * Give an event to the listener.
+     * @param event  The event.
+     */
+    void tell(ClipboardEvent event) {
+        const std::lock_guard lock(listenerMutex_);
+        if (listener_) listener_(std::move(event));
+    }
+
+    /**
+     * Read the types of the text.
+     * @param options  The options of the signal, with the type a{sv}.
+     */
+    static std::vector<std::string> readTypes(GVariant* options) {
+        VariantPointer value(g_variant_lookup_value(options, "mime_types", nullptr));
+        // Some desktops put the list in a structure.
+        if (value && g_variant_is_of_type(value.get(), G_VARIANT_TYPE("(as)"))) {
+            value.reset(g_variant_get_child_value(value.get(), 0));
+        }
+        std::vector<std::string> types;
+        if (!value || !g_variant_is_of_type(value.get(), G_VARIANT_TYPE_STRING_ARRAY)) return types;
+        for (gsize i = 0; i < g_variant_n_children(value.get()); ++i) {
+            const VariantPointer type(g_variant_get_child_value(value.get(), i));
+            types.emplace_back(g_variant_get_string(type.get(), nullptr));
+        }
+        return types;
+    }
+
     /** Make a name for a request or a session. All sessions of the program use one connection, thus it is unique. */
     static std::string newToken() {
         static std::atomic<unsigned> number{0};
@@ -267,6 +372,10 @@ private:
 
     std::string session_;
     std::string permission_;
+    std::atomic<bool> clipboard_{false};
+    std::vector<guint> subscriptions_;
+    std::mutex listenerMutex_;  ///< Protects the listener.
+    ClipboardListener listener_;
 };
 
 constexpr char kMutterRemote[] = "org.gnome.Mutter.RemoteDesktop";
@@ -279,11 +388,11 @@ public:
 
     std::string permission() const override { return "no prompt"; }
 
-    void key(std::uint32_t keysym, bool down) override {
+    void sendKey(std::uint32_t keysym, bool down) override {
         notify("NotifyKeyboardKeysym", g_variant_new("(ub)", keysym, down));
     }
-    void button(int code, bool down) override { notify("NotifyPointerButton", g_variant_new("(ib)", code, down)); }
-    void wheel(int steps) override { notify("NotifyPointerAxisDiscrete", g_variant_new("(ui)", 0u, steps)); }
+    void sendButton(int code, bool down) override { notify("NotifyPointerButton", g_variant_new("(ib)", code, down)); }
+    void sendWheel(int steps) override { notify("NotifyPointerAxisDiscrete", g_variant_new("(ui)", 0u, steps)); }
 
 protected:
     void start() override {
@@ -391,14 +500,16 @@ DesktopSession::DesktopSession() {
 }
 
 void DesktopSession::open() {
+    const std::lock_guard lock(mutex_);
     if (open_) return;
     streams_.clear();
     start();
-    arrange(std::vector<Point>(streams_.size()));
+    layOut(std::vector<Point>(streams_.size()));
     open_ = true;
 }
 
 void DesktopSession::close() {
+    const std::lock_guard lock(mutex_);
     if (!std::exchange(open_, false)) return;
     try {
         stop();
@@ -408,20 +519,51 @@ void DesktopSession::close() {
 }
 
 std::vector<Rect> DesktopSession::arrange(const std::vector<Point>& sizes) {
-    std::vector<MonitorPlace> places;
-    for (std::size_t i = 0; i < streams_.size(); ++i) places.push_back({streams_[i].area, sizes[i].x, sizes[i].y});
     const std::lock_guard lock(mutex_);
-    layout_ = MonitorLayout(std::move(places));
+    layOut(sizes);
     return layout_.areas();
 }
 
+void DesktopSession::layOut(const std::vector<Point>& sizes) {
+    std::vector<MonitorPlace> places;
+    for (std::size_t i = 0; i < streams_.size(); ++i) places.push_back({streams_[i].area, sizes[i].x, sizes[i].y});
+    layout_ = MonitorLayout(std::move(places));
+}
+
 void DesktopSession::move(Point position) {
-    MonitorLayout::Spot spot;
-    {
-        const std::lock_guard lock(mutex_);
-        spot = layout_.find(position);
-    }
+    const std::lock_guard lock(mutex_);
+    if (!open_) return;
+    const MonitorLayout::Spot spot = layout_.find(position);
     moveOn(spot.monitor, spot.x, spot.y);
+}
+
+void DesktopSession::key(std::uint32_t keysym, bool down) {
+    const std::lock_guard lock(mutex_);
+    if (open_) sendKey(keysym, down);
+}
+
+void DesktopSession::button(int code, bool down) {
+    const std::lock_guard lock(mutex_);
+    if (open_) sendButton(code, down);
+}
+
+void DesktopSession::wheel(int steps) {
+    const std::lock_guard lock(mutex_);
+    if (open_) sendWheel(steps);
+}
+
+int DesktopSession::callForDescriptor(const char* service, const std::string& path, const char* interface,
+                                      const char* method, GVariant* parameters) {
+    GError* error = nullptr;
+    GUnixFDList* list = nullptr;
+    const VariantPointer answer(g_dbus_connection_call_with_unix_fd_list_sync(
+        bus_.get(), service, path.c_str(), interface, method, parameters, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr,
+        &list, nullptr, &error));
+    if (!answer) fail(error);
+    const int descriptor = list ? g_unix_fd_list_get(list, 0, nullptr) : -1;
+    if (list) g_object_unref(list);
+    if (descriptor < 0) throw std::runtime_error(std::string(method) + " gives no file.");
+    return descriptor;
 }
 
 VariantPointer DesktopSession::property(const char* service, const std::string& path, const char* interface,
@@ -448,7 +590,7 @@ bool hasPortalPermission() {
     return !token.empty();
 }
 
-std::shared_ptr<DesktopSession> makePortalSession() { return std::make_shared<PortalSession>(); }
+std::shared_ptr<PortalSession> makePortalSession() { return std::make_shared<PortalDesktop>(); }
 std::shared_ptr<DesktopSession> makeMutterSession() { return std::make_shared<MutterSession>(); }
 
 std::unique_ptr<InputSender> makeSessionInput(std::string name, std::shared_ptr<DesktopSession> session) {

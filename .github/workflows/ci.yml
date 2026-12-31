@@ -54,7 +54,7 @@ jobs:
           }
           # The files of the server for all systems.
           server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
-          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
+          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
@@ -78,7 +78,7 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway \
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway wl-clipboard \
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
@@ -129,7 +129,9 @@ jobs:
           for desktop in sway gnome; do
             sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh $desktop tests/rigs/connect.sh build
           done
-          sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh sway tests/rigs/monitors.sh build
+          for test in monitors clipboard; do
+            sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh sway tests/rigs/$test.sh build
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
