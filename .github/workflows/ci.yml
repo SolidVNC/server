@@ -78,7 +78,7 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway wl-clipboard \
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway wl-clipboard zenity \
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \

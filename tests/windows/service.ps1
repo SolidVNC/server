@@ -179,9 +179,7 @@ if (Test-Path "$programs\solidvnc-logon.dll") {
     & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=15000
     $unlocked = Wait-HelperOwner $env:USERNAME
     $null = Get-Picture signed-in -PermitOneColor
-    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
-        Confirm-That $unlocked 'The service did not unlock the computer.'
-    }
+    Confirm-That $unlocked 'The service did not unlock the computer.'
 }
 Confirm-That $typed 'The keyboard of the client did not unlock the computer.'
 
