@@ -175,13 +175,6 @@ jobs:
           # Permit a service to press Ctrl+Alt+Delete.
           Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System SoftwareSASGeneration 1 -Type DWord
           tests/windows/run.ps1 -Programs programs -Pictures pictures
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: pictures-${{ matrix.os }}
-          path: pictures
-          if-no-files-found: ignore
-          retention-days: 7
 
   macos:
     needs: changes
@@ -198,16 +191,7 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           cmake --build build --parallel
       - name: Share the desktop
-        run: |
-          mkdir -p pictures
-          build/sharetrial --save pictures/ --lock
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: pictures-${{ matrix.os }}
-          path: pictures
-          if-no-files-found: ignore
-          retention-days: 7
+        run: build/sharetrial --lock
 
   # One result for the branch rules. A job that did not run is not a failure.
   result:
