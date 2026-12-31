@@ -6,6 +6,7 @@
 
 #include <csignal>
 #include <filesystem>
+#include <thread>
 
 #include "run_server.h"
 #include "service/credentials.h"
@@ -42,12 +43,27 @@ std::vector<std::string> desktopDomains() {
     return result;
 }
 
-/** Stop the service and its helpers. */
+/** Stop the service and its helpers, if they are installed. */
 void stopAll() {
+    if (!std::filesystem::exists(kServiceFile)) return;
     runCommand({"launchctl", "bootout", "system/com.solidvnc.server"});
     for (const std::string& domain : desktopDomains()) {
         runCommand({"launchctl", "bootout", domain + "/com.solidvnc.server.helper"});
     }
+}
+
+/**
+ * Give a file to launchd, which then starts the program. After a stop, launchd refuses this for a short time.
+ * @param domain  The launchd domain.
+ * @param file    The file.
+ * @return False if launchd did not accept the file.
+ */
+bool start(const std::string& domain, const std::string& file) {
+    for (int i = 0; i < 20; ++i) {
+        if (runCommand({"launchctl", "bootstrap", domain, file})) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    return false;
 }
 
 }  // namespace
@@ -75,10 +91,10 @@ void installService() {
     stopAll();
     writeFile(kServiceFile, withProgram(files::kDaemon, programPath()));
     writeFile(kHelperFile, withProgram(files::kAgent, programPath()));
-    if (!runCommand({"launchctl", "bootstrap", "system", kServiceFile})) {
+    if (!start("system", kServiceFile)) {
         throw std::runtime_error("launchd did not start the service.");
     }
-    for (const std::string& domain : desktopDomains()) runCommand({"launchctl", "bootstrap", domain, kHelperFile});
+    for (const std::string& domain : desktopDomains()) start(domain, kHelperFile);
     showIdentity(credentials, settings.port);
 }
 
