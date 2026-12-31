@@ -7,6 +7,8 @@
 
 #include "screen_reader.h"
 #include "session_effects.h"
+#include "solidvnc/base/text.h"
+#include "solidvnc/base/unicode.h"
 
 namespace solidvnc::server {
 
@@ -146,9 +148,31 @@ bool HelperHost::perform(Action action, Frame& frame) {
         }
         case Action::Lock: platform_.lock(); break;
         case Action::LogOff: platform_.logOff(); break;
+        case Action::Unlock: return unlock(frame.text());
         default: throw NotAvailable("This helper is too old for the service.");
     }
     return true;
+}
+
+bool HelperHost::unlock(std::string password) {
+    // The text must never go to a program of the user.
+    const bool locked = platform_.screenLocked();
+    if (locked) {
+        constexpr std::uint32_t kReturn = 0xFF0D;
+        const auto press = [&](std::uint32_t keysym) {
+            input().key(user_, keysym, true);
+            input().key(user_, keysym, false);
+        };
+        std::wstring characters = utf8ToWide(password);
+        for (const wchar_t character : characters) {
+            const auto code = static_cast<std::uint32_t>(character);
+            press(code < 0x100 ? code : code | 0x01000000);  // The X11 key symbol of the character.
+        }
+        press(kReturn);
+        std::ranges::fill(characters, L'\0');
+    }
+    wipe(password);
+    return locked;
 }
 
 InputControl& HelperHost::input() {

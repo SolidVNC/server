@@ -32,9 +32,11 @@ The installation makes these changes:
 - It adds a rule for the program to the firewall of Windows.
 - It sets the policy `SoftwareSASGeneration` to 1, if there is no value. This
   permits a service to press Ctrl+Alt+Delete.
+- If `solidvnc-logon.dll` is in the directory of the program, the installation
+  adds it to the logon screen. Refer to [The logon screen](#the-logon-screen).
 
-`solidvnc-server --uninstall` removes the service and the firewall rule. The
-settings and the policy stay.
+`solidvnc-server --uninstall` removes the service, the firewall rule and
+the library. The settings and the policy stay.
 
 ## Install the service on Linux
 
@@ -70,6 +72,25 @@ The installation adds the service `com.solidvnc.server`, and the helper
 The service reads its settings only from `server.conf`. Start the command
 `--install` again after a change. If the setting `permissions` is empty, only
 the administrators of the computer can connect.
+
+## The logon screen
+
+The user signs in to the server with the name and the password of the
+computer. If the setting `pass-sign-in` is `on` and the user can use the
+keyboard, the server also uses this sign-in for the computer:
+
+| System | The lock screen of the same user | The logon screen |
+| --- | --- | --- |
+| Windows Vista and later | Unlocks | Logs on |
+| Linux | Unlocks, if the desktop obeys `loginctl` | The user types the password |
+| macOS | The helper types the password | The user types the password |
+
+- If a different user locked the computer, the sign-in has no effect.
+- On Windows, the library `solidvnc-logon.dll` does this work. Its type must
+  agree with Windows: the 64-bit library for 64-bit Windows. There is no
+  library for Windows on ARM yet, thus the user types the password there.
+- The server keeps the password only until this work is complete, for a maximum
+  of 20 seconds. It never writes the password to a file.
 
 ## The helper of the service
 

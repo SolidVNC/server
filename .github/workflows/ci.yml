@@ -87,7 +87,7 @@ jobs:
       - name: X11
         run: xvfb-run -s '-screen 0 1280x720x24' build/sharetrial
       - name: Install the service
-        run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-rig/service
+        run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-service
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
@@ -96,7 +96,9 @@ jobs:
         if: always()
         with:
           name: logs-linux
-          path: /tmp/solidvnc-rig
+          path: |
+            /tmp/solidvnc-rig
+            /tmp/solidvnc-service
           if-no-files-found: ignore
           retention-days: 7
 
@@ -216,6 +218,7 @@ jobs:
             build/solidvnc-server.exe
             build/vncprobe.exe
             build/sendkeys.exe
+            build/solidvnc-logon.dll
           retention-days: 30
 
   windows:

@@ -216,6 +216,15 @@ public:
     /** Log off the current user. Programs with unsaved work can stop this. */
     virtual void logOff() = 0;
 
+    /** Tell if the lock screen waits for the password of the user of this program. */
+    virtual bool screenLocked() { return false; }
+
+    /**
+     * Type a password on the lock screen. Without a lock screen, the function has no effect.
+     * @param password  The UTF-8 text.
+     */
+    virtual void unlock(const std::string& password) { static_cast<void>(password); }
+
     /**
      * Process the events of the system for this thread. Some effects need this
      * in the main thread of the program. The function does not wait.

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <mutex>
+#include <thread>
 
 #include "pipe_windows.h"
 #include "seat.h"
@@ -22,7 +23,9 @@ class WindowsSeat : public Seat {
 public:
     std::string desktop() override;
     StartedHelper startHelper() override;
+    ~WindowsSeat() override;
     bool someoneLoggedOn() override;
+    bool logOn(const SignInRequest& request, const Account& account) override;
     void pressSecureAttention() override;
 
 private:
@@ -42,6 +45,13 @@ private:
      * @param exitCode  The result of the helper that ended.
      */
     void helperEnded(DWORD exitCode);
+
+    /** Stop the thread that waits for the logon screen. */
+    void stopLogon();
+
+    std::mutex logonMutex_;  ///< Protects the two values below.
+    Handle logonStop_;       ///< An event that stops the thread.
+    std::thread logon_;      ///< Offers a sign-in to the logon screen.
 
     DWORD lastSession_ = 0xFFFFFFFF;
     bool needsSystem_ = false;  ///< The monitor shows a desktop that only SYSTEM can open.

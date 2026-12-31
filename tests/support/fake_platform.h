@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <utility>
@@ -80,6 +81,7 @@ public:
         copied_ = std::move(text);
     }
 
+    bool screenLocked() override { return locked; }
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
 
@@ -100,6 +102,7 @@ public:
     }
 
     StepList steps;
+    std::atomic<bool> locked{false};
     StepList messages;
     std::vector<Screen> screens;
     int failNextGrabs = 0;

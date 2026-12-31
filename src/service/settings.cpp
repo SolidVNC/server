@@ -85,6 +85,7 @@ const std::vector<SettingInfo>& settingTable() {
         {"disable-effects", &S::disableEffects, "Stop the visual effects while a user is connected."},
         {"last-user", &S::lastUser, "After the last user: nothing, lock or log-off."},
         {"directx", &S::directX, "Use DirectX to read the screen, where Windows supports it."},
+        {"pass-sign-in", &S::passSignIn, "In service mode, unlock the computer with the sign-in of the user."},
     };
     return table;
 }

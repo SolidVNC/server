@@ -28,6 +28,10 @@ public:
                              timeout);
     }
 
+protected:
+    /** Get the computer. */
+    Platform& platform() { return platform_; }
+
 private:
     Platform& platform_;
     const Account owner_ = currentAccount();

@@ -63,6 +63,13 @@ private:
      */
     bool perform(Action action, Frame& frame);
 
+    /**
+     * Type a password and Enter, if the computer is locked.
+     * @param password  The UTF-8 text.
+     * @return False if the computer is not locked.
+     */
+    bool unlock(std::string password);
+
     /** Get the input of the system, and open it the first time. */
     InputControl& input();
 

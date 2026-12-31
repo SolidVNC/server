@@ -27,6 +27,11 @@ public:
     Permission defaultPermission(const Account&) override { return Permission::Normal; }
     bool someoneLoggedOn() override { return true; }
     bool askPerson(const Account&, const std::string&, std::chrono::seconds) override { return false; }
+    void passSignIn(const SignInRequest& request, const Account& account) override {
+        passed.add(account.name + " " + request.password);
+    }
+
+    StepList passed;
 };
 
 /** Get the certificate for all of the tests. */

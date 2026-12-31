@@ -77,9 +77,13 @@ Reply. Then it sends Problem if the work failed.
 | 6 | Show a message | title length `u32`, title, text |
 | 7 | Lock the computer | None |
 | 8 | Log off | None |
+| 9 | Unlock the computer | password |
 
 The effects are 0 (black screen), 1 (block the local input), 2 (no desktop
 picture) and 3 (no visual effects).
+
+For Unlock, the helper types the password and Enter only if the lock screen is
+active. If not, the reply has the result 1.
 
 The helper can send the reply to Ask much later than the other replies.
 

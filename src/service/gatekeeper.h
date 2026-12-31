@@ -44,6 +44,16 @@ public:
      * @return True only if the person accepted.
      */
     virtual bool askPerson(const Account& account, const std::string& address, std::chrono::seconds timeout) = 0;
+
+    /**
+     * Use the sign-in of a connected user for the logon screen or the lock screen.
+     * @param request  The correct sign-in. The function must not keep the password after its work.
+     * @param account  The user.
+     */
+    virtual void passSignIn(const SignInRequest& request, const Account& account) {
+        static_cast<void>(request);
+        static_cast<void>(account);
+    }
 };
 
 /** A user that the server accepted. */

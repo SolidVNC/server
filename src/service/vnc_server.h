@@ -80,6 +80,7 @@ private:
 
     const ServerSettings settings_;
     Platform& platform_;
+    Doorway& doorway_;
     const tls::Credentials& credentials_;
     ActivityLog& log_;
     Gatekeeper gate_;

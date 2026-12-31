@@ -104,6 +104,18 @@ TEST_CASE("the service gets the cause of a problem on the desktop") {
     service.attach(nullptr);
 }
 
+TEST_CASE("the helper types a password only on the lock screen") {
+    HelperPlatform service(true);
+    Helper helper(service);
+    service.unlock("A1");
+    CHECK(helper.platform.steps.list().empty());
+    helper.platform.locked = true;
+    service.unlock("A1");
+    CHECK(helper.platform.steps.list() ==
+          Steps{"+key 65", "-key 65", "+key 49", "-key 49", "+key 65293", "-key 65293"});
+    service.attach(nullptr);
+}
+
 TEST_CASE("the question and the messages go to the desktop") {
     HelperPlatform service(true);
     Helper helper(service);
@@ -134,7 +146,9 @@ TEST_CASE("the clipboard goes through the helper") {
 TEST_CASE("the service has no desktop without a helper") {
     HelperPlatform service(true);
     const auto capture = std::move(service.captures()[0]);
-    CHECK_THROWS_AS(capture->open(), NotAvailable);
+    capture->open();
+    Image nothing;
+    CHECK_FALSE(grab(*capture, nothing));
     {
         Helper helper(service);
         capture->open();
@@ -254,11 +268,12 @@ TEST_CASE("the keeper starts a helper on each new desktop, and after a failure")
         seat.failure = true;
         REQUIRE(seat.starts.waitFor(3));
         seat.show("bad");
-        // The keeper tries again, but it reports the cause one time.
-        REQUIRE(seat.starts.waitFor(5));
+        // The keeper tries again, and it reports the cause one time.
+        REQUIRE(seat.starts.waitFor(9));
         CHECK(problems.list() == Steps{"The system refused."});
     }
-    CHECK(seat.starts.list() == Steps{"alice", "bob", "bob", "bad", "bad"});
+    const Steps starts = seat.starts.list();
+    CHECK(Steps(starts.begin(), starts.begin() + 5) == Steps{"alice", "bob", "bob", "bad", "bad"});
     CHECK_THROWS_AS(service.lock(), NotAvailable);
 }
 

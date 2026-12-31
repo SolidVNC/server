@@ -47,6 +47,7 @@ enum class Action : std::uint8_t {
     Notify = 6,       ///< Title length (u32), title, text.
     Lock = 7,
     LogOff = 8,
+    Unlock = 9,       ///< The password that the helper types on the lock screen.
 };
 
 /** The result of a request or a grab. */

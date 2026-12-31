@@ -38,6 +38,7 @@ struct ServerSettings {
     bool disableEffects = false;
     LastUserAction lastUser = LastUserAction::Nothing;
     bool directX = true;
+    bool passSignIn = true;
 
     bool operator==(const ServerSettings&) const = default;
 };

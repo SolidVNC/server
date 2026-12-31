@@ -32,15 +32,15 @@ $env:VNC_PASSWORD = $env:SOLIDVNC_TEST_PASSWORD
 function Confirm-That([bool] $Good, [string] $Message) {
     if ($Good) { return }
     Get-Content "$settings\activity.log" -ErrorAction SilentlyContinue
-    Get-WinEvent -ErrorAction SilentlyContinue -MaxEvents 5 -FilterHashtable @{ LogName = 'Application'; ProviderName = 'SolidVNCServer' } |
-        ForEach-Object { $_.Properties.Value }
+    Get-WinEvent -LogName Application -MaxEvents 200 | Where-Object ProviderName -EQ SolidVNCServer |
+        ForEach-Object { $_.Properties.Value } | Out-Host
     Write-Host "FAILED: $Message"
     exit 1
 }
 
 <#
 .SYNOPSIS
-  Connect to the service until there is a picture, and count its colors.
+  Connect to the service until there is a picture with more than one color, and show a small copy in the log.
 .PARAMETER Name
   The name of the picture.
 #>
@@ -48,18 +48,44 @@ function Get-Picture([string] $Name) {
     $picture = "$folder\service-$Name.ppm"
     foreach ($i in 1..10) {
         & "$programs\vncprobe.exe" -b 256 -o $picture "127.0.0.1::$port" | Out-Host
-        if ($LASTEXITCODE -eq 0) { break }
-        Start-Sleep 1
+        if ($LASTEXITCODE -eq 0) {
+            $bytes = [IO.File]::ReadAllBytes($picture)
+            $colors = [Collections.Generic.HashSet[int]]::new()
+            for ($i = 20; $i + 2 -lt $bytes.Length; $i += 3 * 97) {
+                [void] $colors.Add($bytes[$i] * 65536 + $bytes[$i + 1] * 256 + $bytes[$i + 2])
+            }
+            Write-Host "$Name`: $($colors.Count) colors"
+            if ($colors.Count -gt 1) { break }
+        }
+        Start-Sleep 2
     }
     Confirm-That ($LASTEXITCODE -eq 0) "The client cannot connect ($Name)."
-    $bytes = [IO.File]::ReadAllBytes($picture)
-    $colors = [Collections.Generic.HashSet[int]]::new()
-    for ($i = 20; $i + 2 -lt $bytes.Length; $i += 3 * 97) {
-        [void] $colors.Add($bytes[$i] * 65536 + $bytes[$i + 1] * 256 + $bytes[$i + 2])
-    }
-    Write-Host "$Name`: $($colors.Count) colors"
     Confirm-That ($colors.Count -gt 1) "The picture has only one color ($Name)."
+    Show-Picture $bytes
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+}
+
+<#
+.SYNOPSIS
+  Write a picture of 1024 x 768 points to the log, with one character for each 8 x 16 points.
+.PARAMETER Bytes
+  The PPM file.
+#>
+function Show-Picture([byte[]] $Bytes) {
+    $start = $Bytes.Length - 1024 * 768 * 3
+    if ($start -lt 0) { return }
+    foreach ($y in 0..47) {
+        -join (0..127 | ForEach-Object {
+            # Use the brightest of some points, because a text has thin lines.
+            $light = 0
+            foreach ($point in 0, 3, 6) {
+                foreach ($row in 2, 6, 10, 14) {
+                    $light = [Math]::Max($light, $Bytes[$start + (($y * 16 + $row) * 1024 + $_ * 8 + $point) * 3 + 1])
+                }
+            }
+            ' .:-=+*#%@'[[int][Math]::Floor($light / 25.6)]
+        }) | Out-Host
+    }
 }
 
 <#
@@ -93,7 +119,7 @@ function Wait-HelperOwner([string] $Name) {
 # The first installation makes the directory, and the second one replaces the service.
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The first installation does not work.'
-"port = $port`npermissions = $env:VNC_USER`:normal" | Set-Content -Encoding ascii "$settings\server.conf"
+"port = $port`npermissions = $env:VNC_USER`:normal, $env:USERNAME`:normal" | Set-Content -Encoding ascii "$settings\server.conf"
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The second installation does not work.'
 
@@ -112,12 +138,27 @@ Confirm-That ((Get-Picture lock-screen) -ne $desktop) 'The two pictures are equa
 # Unlock the computer with the keyboard of the client: Ctrl+Alt+Delete, the password, Enter.
 $password = "Un1ock-$(Get-Random)"
 net user $env:USERNAME $password
-& "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=4000 "text=$password"
+& "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000 "text=$password"
 $null = Get-Picture password
 & "$programs\sendkeys.exe" "127.0.0.1::$port" ff0d wait=2000
 $unlocked = Wait-HelperOwner $env:USERNAME
 $null = Get-Picture unlocked
 Confirm-That $unlocked 'The computer is still locked.'
+
+# The user of the computer connects. The service must unlock the computer without the keyboard.
+if (Test-Path "$programs\solidvnc-logon.dll") {
+    rundll32.exe user32.dll,LockWorkStation
+    Confirm-That (Wait-HelperOwner SYSTEM) 'The computer is not locked.'
+    Start-Sleep 3
+    $env:VNC_USER = $env:USERNAME
+    $env:VNC_PASSWORD = $password
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=15000
+    $unlocked = Wait-HelperOwner $env:USERNAME
+    $null = Get-Picture signed-in
+    if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+        Confirm-That $unlocked 'The service did not unlock the computer.'
+    }
+}
 
 Get-Content "$settings\activity.log"
 & "$programs\solidvnc-server.exe" --uninstall

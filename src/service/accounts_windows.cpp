@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // The accounts of Windows NT 4.0 and later, also from a domain.
-#include "accounts.h"
+#include "accounts_windows.h"
 
 #include "pipe_windows.h"
 #include "solidvnc/base/unicode.h"
@@ -35,13 +35,6 @@ Function* accountFunction(const char* name) {
     return function;
 }
 
-/** Get the name of this computer, as Windows uses it for the local accounts. */
-std::wstring computerName() {
-    char name[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD size = sizeof(name);
-    return GetComputerNameA(name, &size) ? systemToWide(std::string(name, size)) : std::wstring();
-}
-
 /**
  * Get the name of a user or a group.
  *
@@ -63,7 +56,7 @@ std::string nameOf(PSID sid) {
     const bool builtIn = use == SidTypeWellKnownGroup || (*GetSidSubAuthorityCount(sid) > 0 &&
                                                          *GetSidSubAuthority(sid, 0) == SECURITY_BUILTIN_DOMAIN_RID);
     const std::string plain = wideToUtf8(std::wstring(name, nameSize));
-    return builtIn || owner.empty() || owner == computerName() ? plain : wideToUtf8(owner) + "\\" + plain;
+    return builtIn || owner.empty() || owner == localDomain() ? plain : wideToUtf8(owner) + "\\" + plain;
 }
 
 /**
@@ -85,11 +78,17 @@ bool isAdministrators(PSID sid) {
            *GetSidSubAuthority(sid, 1) == DOMAIN_ALIAS_RID_ADMINS;
 }
 
-/**
- * Get the user of an access token.
- * @param token  The token.
- * @return The user, or nothing for the guest account.
- */
+/** Tell if this is Windows 95, 98 or ME. */
+bool hasNoAccounts() { return (GetVersion() & 0x80000000) != 0; }
+
+}  // namespace
+
+std::wstring localDomain() {
+    char name[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = sizeof(name);
+    return GetComputerNameA(name, &size) ? systemToWide(std::string(name, size)) : std::wstring();
+}
+
 std::optional<Account> accountOf(HANDLE token) {
     const auto userData = tokenData(token, TokenUser);
     const PSID user = reinterpret_cast<const TOKEN_USER*>(userData.data())->User.Sid;
@@ -104,11 +103,6 @@ std::optional<Account> accountOf(HANDLE token) {
     }
     return account;
 }
-
-/** Tell if this is Windows 95, 98 or ME. */
-bool hasNoAccounts() { return (GetVersion() & 0x80000000) != 0; }
-
-}  // namespace
 
 std::optional<Account> signIn(const SignInRequest& request) {
     if (hasNoAccounts()) throw NotAvailable("This Windows has no accounts with passwords.");

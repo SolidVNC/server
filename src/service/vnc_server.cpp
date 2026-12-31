@@ -73,6 +73,7 @@ private:
     /** Operate the session until it ends. */
     void operate() {
         const SessionResult result = session_.run();
+        forgetSignIn();
         if (user_) server_.desktop_.leave(*user_);
         if (connected_) {
             server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
@@ -85,6 +86,9 @@ private:
     rfb::Decision onSignIn(const rfb::SignInAttempt& attempt) override {
         SignInRequest request{attempt.userName(), attempt.password(), address_};
         const auto visitor = server_.gate_.signIn(request);
+        if (visitor && server_.settings_.passSignIn && permits(visitor->permission, Permission::Keyboard)) {
+            signIn_ = std::move(request);
+        }
         wipe(request.password);
         // The text is the same for each cause. A stranger must not learn which names exist.
         if (!visitor) return rfb::Decision::refuse("The server did not accept the user name and the password.");
@@ -113,6 +117,7 @@ private:
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
         server_.tellPerson(visitor_, "connected");
+        passSignIn();
     }
 
     void onKey(std::uint32_t keysym, bool down) override {
@@ -129,6 +134,23 @@ private:
         if (sharesClipboard()) server_.desktop_.setClipboard(*user_, text);
     }
 
+    /** Use the password for the logon screen, and then remove it from the memory. */
+    void passSignIn() {
+        if (!signIn_) return;
+        try {
+            server_.doorway_.passSignIn(*signIn_, visitor_.account);
+        } catch (const std::exception& error) {
+            server_.onProblem(error.what());
+        }
+        forgetSignIn();
+    }
+
+    /** Remove the password from the memory. */
+    void forgetSignIn() {
+        if (signIn_) wipe(signIn_->password);
+        signIn_.reset();
+    }
+
     /** Tell if the user can copy and paste. */
     bool sharesClipboard() const { return permits(visitor_.permission, Permission::Clipboard); }
 
@@ -136,6 +158,7 @@ private:
     const std::string address_;
     Visitor visitor_;
     std::string protection_;
+    std::optional<SignInRequest> signIn_;  ///< Only until the user is connected.
     std::optional<SharedDesktop::User> user_;
     std::atomic<Clock::time_point> lastInput_{};
     std::atomic<bool> connected_{false};
@@ -148,6 +171,7 @@ VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway
                      const tls::Credentials& credentials, ActivityLog& log, const std::string& name)
     : settings_(settings),
       platform_(platform),
+      doorway_(doorway),
       credentials_(credentials),
       log_(log),
       gate_(settings, doorway, log),

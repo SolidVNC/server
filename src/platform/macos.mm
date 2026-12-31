@@ -670,6 +670,16 @@ public:
         }
     }
 
+    bool screenLocked() override {
+        const CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+        if (!session) return false;
+        // Apple does not document this key, but its value did not change since Mac OS X 10.6.
+        const void* locked = CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+        const bool result = locked && CFBooleanGetValue(static_cast<CFBooleanRef>(locked));
+        CFRelease(session);
+        return result;
+    }
+
     void lock() override {
         // There is no public function to lock the screen.
         void* library = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);

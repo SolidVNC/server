@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "logon/logon_pipe.h"
 #include "run_server.h"
 #include "service/credentials.h"
 #include "service/log_file.h"
@@ -30,6 +31,9 @@ namespace {
 char g_name[] = "SolidVNCServer";
 constexpr char kPolicyKey[] = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
 constexpr char kPolicy[] = "SoftwareSASGeneration";
+const std::string kClassKey = std::string("SOFTWARE\\Classes\\CLSID\\") + kLogonProviderId;
+const std::string kProviderKey =
+    std::string("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\") + kLogonProviderId;
 
 std::atomic<bool> g_stop{false};
 SERVICE_STATUS_HANDLE g_status = nullptr;
@@ -210,6 +214,41 @@ void permitSecureAttention() {
 }
 
 /**
+ * Write a text into the registry of the computer.
+ * @param path   The key.
+ * @param name   The name of the value, or null for the default value.
+ * @param value  The text.
+ */
+void writeRegistry(const std::string& path, const char* name, const std::string& value) {
+    HKEY key = nullptr;
+    LONG error = RegCreateKeyExA(HKEY_LOCAL_MACHINE, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (error == ERROR_SUCCESS) {
+        error = RegSetValueExA(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                               static_cast<DWORD>(value.size() + 1));
+        RegCloseKey(key);
+    }
+    if (error != ERROR_SUCCESS) throw std::runtime_error("The program cannot change the registry.");
+}
+
+/** Remove solidvnc-logon.dll from the logon screen. */
+void removeLogonProvider() {
+    RegDeleteKeyA(HKEY_LOCAL_MACHINE, kProviderKey.c_str());
+    RegDeleteKeyA(HKEY_LOCAL_MACHINE, (kClassKey + "\\InprocServer32").c_str());
+    RegDeleteKeyA(HKEY_LOCAL_MACHINE, kClassKey.c_str());
+}
+
+/** Add solidvnc-logon.dll to the logon screen, if it is in the directory of this program. */
+void addLogonProvider() {
+    const std::string program = programPath();
+    const std::string library = program.substr(0, program.rfind('\\') + 1) + "solidvnc-logon.dll";
+    if (GetFileAttributesA(library.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    writeRegistry(kClassKey, nullptr, "SolidVNC");
+    writeRegistry(kClassKey + "\\InprocServer32", nullptr, library);
+    writeRegistry(kClassKey + "\\InprocServer32", "ThreadingModel", "Apartment");
+    writeRegistry(kProviderKey, nullptr, "SolidVNC");
+}
+
+/**
  * Stop a service, and wait for its end.
  * @param service  The service.
  */
@@ -265,6 +304,7 @@ void installService() {
     ChangeServiceConfig2A(service.get(), SERVICE_CONFIG_FAILURE_ACTIONS, &failure);
 
     permitSecureAttention();
+    addLogonProvider();
     changeFirewall(kDeleteRule);
     changeFirewall("add rule name=\"SolidVNC Server\" dir=in action=allow program=\"" + program + "\"");
     if (!StartServiceA(service.get(), 0, nullptr)) throw windowsError("StartService");
@@ -277,6 +317,7 @@ void removeService() {
     if (!service) throw std::runtime_error("The service is not installed.");
     stopService(service.get());
     if (!DeleteService(service.get())) throw windowsError("DeleteService");
+    removeLogonProvider();
     changeFirewall(kDeleteRule);
 }
 

@@ -20,6 +20,7 @@ access rules.
 | `disable-effects` | `off` | Stop the visual effects while a user is connected. |
 | `last-user` | `nothing` | After the last user: nothing, lock or log-off. |
 | `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
+| `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
 
 `require-256` accepts only connections with 256-bit keys. `require` accepts each
 encrypted connection. `optional` also accepts connections without encryption.

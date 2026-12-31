@@ -194,6 +194,16 @@ bool LinuxSeat::someoneLoggedOn() {
            readText([&](char** text) { return sd_session_get_class(session->id.c_str(), text); }) == "user";
 }
 
+bool LinuxSeat::logOn(const SignInRequest&, const Account& account) {
+    const auto session = activeSession();
+    if (!session || !someoneLoggedOn() || findUser(session->user).name != account.name) return true;
+    // The service has the right to do this, and the user gave the correct password.
+    if (std::system(("loginctl unlock-session " + session->id).c_str()) != 0) {
+        throw NotAvailable("The command loginctl cannot unlock the session.");
+    }
+    return true;
+}
+
 StartedHelper LinuxSeat::startHelper() {
     const auto session = activeSession();
     if (!session) throw NotAvailable("There is no desktop.");

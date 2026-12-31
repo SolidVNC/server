@@ -50,6 +50,7 @@ public:
     void notify(const std::string& title, const std::string& text) override;
     void lock() override;
     void logOff() override;
+    void unlock(const std::string& password) override;
 
 private:
     class Link;

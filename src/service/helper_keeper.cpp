@@ -11,6 +11,8 @@ using namespace std::chrono_literals;
 constexpr auto kExamineTime = 100ms;  ///< The time between two examinations.
 constexpr auto kRestartTime = 1s;     ///< The minimum time between two helpers on the same desktop.
 
+constexpr int kReportAfter = 5;       ///< The number of failures before a report.
+
 }  // namespace
 
 HelperKeeper::HelperKeeper(Seat& seat, HelperPlatform& platform, std::function<void(const std::string&)> problem)
@@ -29,6 +31,7 @@ void HelperKeeper::run() {
     std::unique_ptr<HelperProcess> process;
     std::string desktop;
     std::string lastProblem;
+    int failures = 0;
     std::chrono::steady_clock::time_point started;
 
     std::unique_lock lock(mutex_);
@@ -50,13 +53,16 @@ void HelperKeeper::run() {
                 platform_.attach(std::move(helper.stream));
                 process = std::move(helper.process);
                 lastProblem.clear();
+                failures = 0;
             }
         } catch (const std::exception& error) {
             // The old helper is on a desktop that the monitor does not show.
             platform_.attach(nullptr);
             process.reset();
-            // Do not write the same text each second.
-            if (std::exchange(lastProblem, error.what()) != error.what()) problem_(error.what());
+            // A new desktop needs some seconds. Then report the cause, but do not write the same text each second.
+            if (++failures >= kReportAfter && std::exchange(lastProblem, error.what()) != error.what()) {
+                problem_(error.what());
+            }
         }
         lock.lock();
     } while (!changed_.wait_for(lock, kExamineTime, [&] { return stopped_; }));

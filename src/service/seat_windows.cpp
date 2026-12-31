@@ -11,7 +11,12 @@
 #include <thread>
 #include <vector>
 
+#include <wtsapi32.h>
+
+#include "accounts_windows.h"
 #include "helper_host.h"
+#include "logon/logon_pipe.h"
+#include "solidvnc/base/unicode.h"
 
 namespace solidvnc::server {
 namespace {
@@ -87,6 +92,25 @@ Handle copyOwnToken() {
     return Handle(copy);
 }
 
+/**
+ * Tell if the user of a session locked the computer.
+ * @param session  The number of the session.
+ */
+bool sessionLocked(DWORD session) {
+    const auto query = findFunction<decltype(WTSQuerySessionInformationA)>("wtsapi32.dll", "WTSQuerySessionInformationA");
+    const auto release = findFunction<decltype(WTSFreeMemory)>("wtsapi32.dll", "WTSFreeMemory");
+    LPSTR data = nullptr;
+    DWORD size = 0;
+    if (!query || !release || !query(nullptr, session, WTSSessionInfoEx, &data, &size)) return false;
+    const auto* info = reinterpret_cast<const WTSINFOEXA*>(data);
+    const LONG flags = size >= sizeof *info && info->Level == 1 ? info->Data.WTSInfoExLevel1.SessionFlags : -1;
+    release(data);
+    // Windows 7 and Windows Server 2008 R2 have the two values in the wrong sequence.
+    const DWORD version = GetVersion();
+    const bool reversed = LOBYTE(LOWORD(version)) == 6 && HIBYTE(LOWORD(version)) == 1;
+    return flags == (reversed ? WTS_SESSIONSTATE_UNLOCK : WTS_SESSIONSTATE_LOCK);
+}
+
 /** Get the name of the desktop on the monitor, or an empty text if this account cannot open it. */
 std::string inputDesktopName() {
     const HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
@@ -154,6 +178,40 @@ std::string WindowsSeat::desktop() {
 }
 
 bool WindowsSeat::someoneLoggedOn() { return userToken() != nullptr; }
+
+WindowsSeat::~WindowsSeat() { stopLogon(); }
+
+void WindowsSeat::stopLogon() {
+    const std::scoped_lock lock(logonMutex_);
+    if (!logon_.joinable()) return;
+    SetEvent(logonStop_.get());
+    logon_.join();
+}
+
+bool WindowsSeat::logOn(const SignInRequest& request, const Account& account) {
+    if (const Handle owner = userToken()) {
+        const auto user = accountOf(owner.get());
+        if (!sessionLocked(session()) || !user || user->name != account.name) return true;
+    }
+    stopLogon();
+    LogonData data;
+    const auto slash = account.name.find('\\');
+    data.domain = slash == account.name.npos ? wideToUtf8(localDomain()) : account.name.substr(0, slash);
+    data.user = slash == account.name.npos ? account.name : account.name.substr(slash + 1);
+    data.password = request.password;
+    const std::scoped_lock lock(logonMutex_);
+    logonStop_.reset(CreateEventA(nullptr, TRUE, FALSE, nullptr));
+    logon_ = std::thread([this, data = std::move(data), stop = logonStop_.get()] {
+        try {
+            // The logon screen possibly shows only a picture, and waits for these keys.
+            pressSecureAttention();
+            offerLogon(data, stop, 20000);
+        } catch (const std::exception&) {
+            // The user can still type the password.
+        }
+    });
+    return true;
+}
 
 void WindowsSeat::pressSecureAttention() {
     // Windows ignores the call and gives no error if the policy does not permit it.

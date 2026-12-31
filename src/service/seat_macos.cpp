@@ -4,6 +4,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <poll.h>
+#include <pwd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -105,6 +106,13 @@ std::string MacSeat::desktop() {
 }
 
 bool MacSeat::someoneLoggedOn() { return consoleUser().has_value(); }
+
+bool MacSeat::logOn(const SignInRequest&, const Account& account) {
+    const auto user = consoleUser();
+    const passwd* entry = getpwnam(account.name.c_str());
+    // Give the password only to a helper of the same user.
+    return !user || !entry || entry->pw_uid != *user;
+}
 
 StartedHelper MacSeat::startHelper() {
     // On the logon screen, the helper has the account root.

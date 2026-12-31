@@ -25,6 +25,10 @@ public:
 
     bool someoneLoggedOn() override { return seat_.someoneLoggedOn(); }
 
+    void passSignIn(const SignInRequest& request, const Account& account) override {
+        if (!seat_.logOn(request, account)) platform().unlock(request.password);
+    }
+
 private:
     Seat& seat_;
 };

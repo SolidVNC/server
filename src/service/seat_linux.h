@@ -22,6 +22,13 @@ public:
     std::string desktop() override;
     StartedHelper startHelper() override;
     bool someoneLoggedOn() override;
+
+    /**
+     * Unlock the session of the user. A logon screen has no function for a sign-in, thus the user types there.
+     * @param request  The correct sign-in.
+     * @param account  The user.
+     */
+    bool logOn(const SignInRequest& request, const Account& account) override;
 };
 
 }  // namespace solidvnc::server

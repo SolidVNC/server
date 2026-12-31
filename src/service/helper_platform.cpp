@@ -224,12 +224,18 @@ public:
         if (link_) select(false);
     }
 
+    /** Start to read. Without a helper, there is no new picture until the next helper operates. */
     void open() override {
-        link_ = platform_.link();
-        select(true);
+        link_ = platform_.linkIfAny();
+        if (link_) select(true);
     }
 
-    bool grab(Image& image, std::chrono::milliseconds timeout) override { return link_->grab(image, timeout); }
+    bool grab(Image& image, std::chrono::milliseconds timeout) override {
+        if (!link_) open();
+        if (link_) return link_->grab(image, timeout);
+        std::this_thread::sleep_for(timeout);
+        return false;
+    }
     bool reportsChanges() const override { return true; }
 
 private:
@@ -424,6 +430,13 @@ void HelperPlatform::notify(const std::string& title, const std::string& text) {
 }
 
 void HelperPlatform::lock() { link()->request(Action::Lock); }
+
+void HelperPlatform::unlock(const std::string& password) {
+    ByteWriter contents;
+    contents.text(password);
+    link()->request(Action::Unlock, contents);
+    contents.wipe();
+}
 
 void HelperPlatform::logOff() { link()->request(Action::LogOff); }
 
