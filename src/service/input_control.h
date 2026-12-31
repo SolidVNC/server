@@ -32,10 +32,9 @@ public:
     /**
      * Add a user.
      * @param permission  The permissions of the user.
-     * @param now         The current time.
      * @return The number of the user for the other functions.
      */
-    User add(Permission permission, Clock::time_point now = Clock::now());
+    User add(Permission permission);
 
     /**
      * Remove a user, and release all keys and buttons that the user pressed.
@@ -61,24 +60,15 @@ public:
      */
     void pointer(User user, Point position, unsigned buttons, Clock::time_point now = Clock::now());
 
-    /**
-     * Get the time since the last input of a user. The input also counts if the
-     * user has no permission to control, because the person is then not idle.
-     * @param user  The user.
-     * @param now   The current time.
-     */
-    Clock::duration idleTime(User user, Clock::time_point now = Clock::now()) const;
-
 private:
     struct State {
         Permission permission;
-        Clock::time_point lastInput;
         std::set<std::uint32_t> keys;  ///< The keys that are down.
         unsigned buttons = 0;          ///< The buttons that are down.
     };
 
     /**
-     * Record that a user is active, and try to get the control.
+     * Try to get the control for a user.
      * @param user  The user.
      * @param need  The necessary permission.
      * @param now   The current time.

@@ -489,6 +489,15 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<MacWindow>(); }
 
+    void processEvents() override {
+        @autoreleasepool {
+            while (NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode
+                                                         dequeue:YES]) {
+                [NSApp sendEvent:event];
+            }
+        }
+    }
+
     void lock() override {
         // There is no public function to lock the screen.
         void* library = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);

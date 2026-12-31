@@ -1,7 +1,6 @@
 # Access to the server
 
-This page tells how the server decides who can connect. The program that
-accepts connections is not ready yet. These parts are ready, with tests.
+This page tells how the server decides who can connect.
 
 ## The sequence of checks
 

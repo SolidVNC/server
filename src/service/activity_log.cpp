@@ -19,6 +19,7 @@ const char* nameOf(Activity activity) {
         case Activity::Connected: return "connected";
         case Activity::Disconnected: return "disconnected";
         case Activity::SettingsChanged: return "settings-changed";
+        case Activity::Problem: return "problem";
     }
     return "unknown";
 }

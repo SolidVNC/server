@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "input_control.h"
+#include "session_effects.h"
+#include "settings.h"
+#include "solidvnc/rfb/server_screen.h"
+#include "solidvnc/server/platform.h"
+
+namespace solidvnc::server {
+
+/**
+ * The desktop that all users see and control together.
+ *
+ * It reads the screen only while a user is connected. One thread reads the
+ * screen. The thread in run() sends the input and makes the changes to the
+ * computer, because Windows and macOS connect them to one thread. On macOS,
+ * this must be the main thread.
+ */
+class SharedDesktop {
+public:
+    using User = InputControl::User;
+    using Report = std::function<void(const std::string& problem)>;
+
+    /**
+     * Prepare the desktop.
+     * @param platform  The computer. It must exist longer than this object.
+     * @param settings  The settings.
+     * @param name      The name of the computer for the clients.
+     * @param report    Receives a problem, for the log. Two threads can call it.
+     */
+    SharedDesktop(Platform& platform, const ServerSettings& settings, std::string name, Report report);
+    ~SharedDesktop();
+    SharedDesktop(const SharedDesktop&) = delete;
+    SharedDesktop& operator=(const SharedDesktop&) = delete;
+
+    /** Send the input and make the changes, until stop(). */
+    void run();
+
+    /** Make run() end. Any thread can call this function. */
+    void stop();
+
+    /** Get the picture for the sessions. */
+    rfb::ServerScreen& screen() { return screen_; }
+
+    /**
+     * Add a user. The function waits for the first picture, and the system can
+     * ask the person at the computer for a permission at this time.
+     * @param permission  The permissions of the user.
+     * @return The number of the user.
+     * @throws std::runtime_error  The server cannot read the screen.
+     */
+    User join(Permission permission);
+
+    /**
+     * Remove a user.
+     * @param user  The user.
+     */
+    void leave(User user);
+
+    /**
+     * Press or release a key. The function does not wait.
+     * @param user    The user.
+     * @param keysym  The X11 key symbol.
+     * @param down    True to press the key.
+     */
+    void key(User user, std::uint32_t keysym, bool down);
+
+    /**
+     * Move the pointer. The function does not wait.
+     * @param user      The user.
+     * @param position  The position in the picture.
+     * @param buttons   All buttons that are down.
+     */
+    void pointer(User user, Point position, unsigned buttons);
+
+private:
+    using Task = std::function<void()>;
+
+    /**
+     * Give work to the thread in run().
+     * @param task  The work.
+     * @return False if the desktop stopped, and does not do the work.
+     */
+    bool post(Task task);
+
+    /**
+     * Do one part of the work, and report an exception.
+     * @param action  The work.
+     */
+    void attempt(const Task& action);
+
+    /**
+     * Report a problem, but not the same one many times.
+     * @param problem  The text.
+     */
+    void report(const std::string& problem);
+
+    /** Get the input of the system, and open it the first time. */
+    InputControl& input();
+
+    /**
+     * Start the changes for one more user.
+     * @param user        Gets the number of the user.
+     * @param permission  The permissions of the user.
+     */
+    void addUser(User& user, Permission permission);
+
+    /** Read the screen while there are users. The function has its own thread. */
+    void readScreen();
+
+    /**
+     * Give a picture to the sessions.
+     * @param image  The picture.
+     */
+    void show(const Image& image);
+
+    Platform& platform_;
+    const ServerSettings settings_;
+    const std::string name_;
+    const Report report_;
+    rfb::ServerScreen screen_;
+
+    // Only the thread in run() uses these objects.
+    SessionEffects effects_;
+    std::unique_ptr<InputSender> sender_;
+    std::unique_ptr<InputControl> input_;
+
+    std::mutex mutex_;  ///< Protects all of the values below.
+    std::condition_variable changed_;
+    std::deque<Task> tasks_;
+    int viewers_ = 0;           ///< The users that need the picture.
+    bool hasPicture_ = false;   ///< There is a picture since the first of these users.
+    std::string cause_;         ///< The reason why there is no picture.
+    std::string lastProblem_;
+    bool stopped_ = false;
+
+    std::thread reader_;
+};
+
+}  // namespace solidvnc::server

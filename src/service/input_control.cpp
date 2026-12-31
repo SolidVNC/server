@@ -3,8 +3,8 @@
 
 namespace solidvnc::server {
 
-InputControl::User InputControl::add(Permission permission, Clock::time_point now) {
-    users_.emplace(next_, State{permission, now, {}, 0});
+InputControl::User InputControl::add(Permission permission) {
+    users_.emplace(next_, State{permission, {}, 0});
     return next_++;
 }
 
@@ -22,7 +22,6 @@ InputControl::State* InputControl::take(User user, Permission need, Clock::time_
     const auto found = users_.find(user);
     if (found == users_.end()) return nullptr;
     State& state = found->second;
-    state.lastInput = now;
     if (!permits(state.permission, need)) return nullptr;
     if (controller_ != user) {
         if (const auto other = users_.find(controller_); other != users_.end()) {
@@ -57,11 +56,6 @@ void InputControl::setButtons(State& state, unsigned buttons) {
     for (const Button button : {kLeft, kMiddle, kRight, kWheelUp, kWheelDown}) {
         if (changed & button) sender_.button(button, (buttons & button) != 0);
     }
-}
-
-InputControl::Clock::duration InputControl::idleTime(User user, Clock::time_point now) const {
-    const auto found = users_.find(user);
-    return found == users_.end() ? Clock::duration::zero() : now - found->second.lastInput;
 }
 
 }  // namespace solidvnc::server

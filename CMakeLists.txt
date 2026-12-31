@@ -6,6 +6,7 @@ option(SOLIDVNC_TESTS "Build the tests" OFF)
 option(SOLIDVNC_RIGS "Build the helper of the Wayland rigs (Linux only)" OFF)
 option(SOLIDVNC_WERROR "Stop the build on a compiler warning" OFF)
 
+include(cmake/dependencies.cmake)
 include(cmake/platform.cmake)
 
 add_library(solidvnc_platform STATIC src/image.cpp ${SOLIDVNC_PLATFORM_SOURCES})
@@ -20,22 +21,28 @@ add_library(solidvnc_service STATIC
   src/service/accounts_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp
   src/service/activity_log.cpp
   src/service/address_rules.cpp
+  src/service/credentials.cpp
   src/service/gatekeeper.cpp
   src/service/input_control.cpp
   src/service/screen_reader.cpp
   src/service/session_effects.cpp
   src/service/settings.cpp
+  src/service/shared_desktop.cpp
   src/service/sign_in_guard.cpp
-  src/service/text.cpp)
+  src/service/text.cpp
+  src/service/vnc_server.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
-target_link_libraries(solidvnc_service PUBLIC solidvnc_platform)
+target_link_libraries(solidvnc_service PUBLIC solidvnc_platform solidvnc::rfb)
 if(WIN32)
   target_link_libraries(solidvnc_service PRIVATE advapi32)
 else()
   target_link_libraries(solidvnc_service PRIVATE pam)
 endif()
 
-set(targets solidvnc_platform sharetrial solidvnc_service)
+add_executable(solidvnc-server src/server/main.cpp)
+target_link_libraries(solidvnc-server PRIVATE solidvnc_service)
+
+set(targets solidvnc_platform sharetrial solidvnc_service solidvnc-server)
 if(SOLIDVNC_TESTS)
   enable_testing()
   include(cmake/tests.cmake)

@@ -14,7 +14,7 @@ source=$(realpath "$(dirname "$0")/../..")
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 HOME=/root
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends g++ cmake ninja-build pkg-config dbus dbus-daemon \
+apt-get install -y -qq --no-install-recommends ca-certificates git g++ cmake ninja-build pkg-config dbus dbus-daemon \
   fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
   gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
   kwin-wayland kwin-common xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \

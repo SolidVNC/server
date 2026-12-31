@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
+#include <algorithm>
+
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
@@ -8,6 +10,10 @@ namespace solidvnc::server {
 /** A computer for the tests. It writes its actions to the list "steps". */
 class FakePlatform : public Platform {
 public:
+    static constexpr int kWidth = 40;
+    static constexpr int kHeight = 30;
+    static constexpr std::uint32_t kColor = 0x336699;
+
     /** One method to read the screen. */
     struct Screen {
         std::string name;
@@ -15,7 +21,11 @@ public:
     };
 
     std::vector<std::string> describe() override { return {}; }
-    std::vector<std::unique_ptr<InputSender>> senders() override { return {}; }
+    std::vector<std::unique_ptr<InputSender>> senders() override {
+        std::vector<std::unique_ptr<InputSender>> result;
+        result.push_back(std::make_unique<Sender>(steps));
+        return result;
+    }
     std::unique_ptr<TestWindow> testWindow() override { return nullptr; }
     void lock() override { steps.push_back("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
@@ -60,13 +70,38 @@ private:
                 --owner_.failNextGrabs;
                 throw NotPermitted("The desktop changed.");
             }
-            image.resize(4, 4);
+            image.resize(kWidth, kHeight);
+            std::fill_n(image.row(0), kWidth * kHeight, kColor);
             return true;
         }
 
     private:
         FakePlatform& owner_;
         std::size_t index_;
+    };
+
+    /** Writes the input to a list. */
+    class Sender : public InputSender {
+    public:
+        /** @param steps  Gets the input. */
+        explicit Sender(std::vector<std::string>& steps) : InputSender("fake"), steps_(steps) {}
+
+        void open() override {}
+        void key(std::uint32_t keysym, bool down) override { add("key " + std::to_string(keysym), down); }
+        void move(Point position) override {
+            steps_.push_back("move " + std::to_string(position.x) + "," + std::to_string(position.y));
+        }
+        void button(Button button, bool down) override { add("button " + std::to_string(button), down); }
+
+    private:
+        /**
+         * Add one press or release.
+         * @param name  The key or the button.
+         * @param down  True for a press.
+         */
+        void add(const std::string& name, bool down) { steps_.push_back((down ? "+" : "-") + name); }
+
+        std::vector<std::string>& steps_;
     };
 
     /** Writes its actions to a list. */

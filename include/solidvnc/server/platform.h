@@ -174,7 +174,14 @@ public:
     virtual void logOff() = 0;
 
     /**
+     * Process the events of the system for this thread. Some effects need this
+     * in the main thread of the program. The function does not wait.
+     */
+    virtual void processEvents() {}
+
+    /**
      * Go to the desktop that has the keyboard now, for example the logon screen.
+     * The function has an effect only on the current thread.
      * @return The name of the desktop.
      */
     virtual std::string followInputDesktop() { throw NotAvailable("This system has one desktop."); }

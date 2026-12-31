@@ -608,14 +608,29 @@ public:
         if (!ExitWindowsEx(EWX_LOGOFF, 0)) throw windowsError("ExitWindowsEx");
     }
 
+    void processEvents() override { pumpMessages(milliseconds(0)); }
+
     std::string followInputDesktop() override {
-        const HWINSTA station = OpenWindowStationA("WinSta0", FALSE, MAXIMUM_ALLOWED);
-        if (!station) throw windowsError("OpenWindowStation");
-        if (!SetProcessWindowStation(station)) throw windowsError("SetProcessWindowStation");
+        if (objectName(GetProcessWindowStation()) != "WinSta0") {
+            const HWINSTA station = OpenWindowStationA("WinSta0", FALSE, MAXIMUM_ALLOWED);
+            if (!station) throw windowsError("OpenWindowStation");
+            if (!SetProcessWindowStation(station)) throw windowsError("SetProcessWindowStation");
+        }
         const HDESK desktop = OpenInputDesktop(0, FALSE, MAXIMUM_ALLOWED);
         if (!desktop) throw windowsError("OpenInputDesktop");
-        if (!SetThreadDesktop(desktop)) throw windowsError("SetThreadDesktop");
-        return objectName(station) + "\\" + objectName(desktop);
+        const HDESK old = GetThreadDesktop(GetCurrentThreadId());
+        const std::string name = objectName(desktop);
+        if (name == objectName(old)) {
+            CloseDesktop(desktop);
+        } else {
+            if (!SetThreadDesktop(desktop)) {
+                const auto error = windowsError("SetThreadDesktop");
+                CloseDesktop(desktop);
+                throw error;
+            }
+            CloseDesktop(old);
+        }
+        return "WinSta0\\" + name;
     }
 
     void pressSecureAttention() override {

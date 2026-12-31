@@ -6,10 +6,13 @@ control it from a different place. It is a part of
 
 ## Status
 
-**You cannot connect to the server yet.** The settings, the sign-in and the
-access rules are ready, and the encrypted connections are next. A trial
-program finds out if a computer can share its screen and accept a remote
-keyboard and mouse.
+**The first version of the server operates on Linux with X11.** You can connect
+with the SolidVNC client or with TigerVNC, and sign in with your usual user
+name and password. The connection has 256-bit encryption.
+
+**It is not ready for daily use.** It shares only the desktop of the user that
+starts it. The Windows and macOS versions do not accept all keys yet. There is
+no window for the settings.
 
 **The trials work on current Windows, macOS and Linux.** macOS and most Linux
 desktops first ask the person at the computer for permission.
@@ -23,6 +26,7 @@ Windows.
 - [What each system permits](docs/screen-sharing.md)
 - [Who can connect](docs/access.md)
 - [The settings](docs/settings.md)
+- [How to use the server](docs/server.md)
 - [How to use the trial program](docs/sharetrial.md)
 - [How to contribute](CONTRIBUTING.md)
 

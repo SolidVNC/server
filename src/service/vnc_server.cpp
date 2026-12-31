@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include "vnc_server.h"
+
+#include <chrono>
+#include <optional>
+
+#include "solidvnc/base/error.h"
+#include "solidvnc/base/text.h"
+#include "solidvnc/rfb/server_session.h"
+
+namespace solidvnc::server {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+/**
+ * Get the protocol options for the settings.
+ * @param settings  The settings.
+ */
+rfb::ServerOptions protocolOptions(const ServerSettings& settings) {
+    rfb::ServerOptions options;
+    switch (settings.encryption) {
+        case Encryption::Require256: options.minimumKeyBits = 256; break;
+        case Encryption::Require: options.minimumKeyBits = 128; break;
+        case Encryption::Optional: options.minimumKeyBits = 0; break;
+    }
+    return options;
+}
+
+}  // namespace
+
+/** One client, from the first byte to the end of its connection. */
+class VncServer::Guest : private rfb::ServerListener {
+public:
+    /**
+     * Start the session.
+     * @param server  The server.
+     * @param stream  The connection.
+     */
+    Guest(VncServer& server, std::unique_ptr<TcpStream> stream)
+        : server_(server),
+          address_(stream->remote().host),
+          session_(std::move(stream), server.desktop_.screen(), server.credentials_, *this,
+                   protocolOptions(server.settings_)),
+          thread_([this] { operate(); }) {}
+
+    /** Stop the session and wait for its end. */
+    ~Guest() override {
+        session_.stop();
+        thread_.join();
+    }
+
+    /** Stop the session. The function does not wait. */
+    void stop() { session_.stop(); }
+
+    /** Tell if the session ended. */
+    bool ended() const { return ended_; }
+
+    /** Get the time since the last input, or zero before the user is connected. */
+    Clock::duration idleTime() const { return connected_ ? Clock::now() - lastInput_.load() : Clock::duration::zero(); }
+
+private:
+    /** Operate the session until it ends. */
+    void operate() {
+        const SessionResult result = session_.run();
+        if (user_) server_.desktop_.leave(*user_);
+        if (connected_) server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
+        ended_ = true;
+        server_.changed_.notify_all();
+    }
+
+    rfb::Decision onSignIn(const rfb::SignInAttempt& attempt) override {
+        SignInRequest request{attempt.userName(), attempt.password(), address_};
+        const auto visitor = server_.gate_.signIn(request);
+        wipe(request.password);
+        // The text is the same for each cause. A stranger must not learn which names exist.
+        if (!visitor) return rfb::Decision::refuse("The server did not accept the user name and the password.");
+        visitor_ = *visitor;
+        protection_ = attempt.security().name;
+        return rfb::Decision::accept();
+    }
+
+    rfb::Decision onApprove() override {
+        if (!server_.gate_.approve(visitor_)) {
+            return rfb::Decision::refuse("The person at the computer did not accept the connection.");
+        }
+        try {
+            user_ = server_.desktop_.join(visitor_.permission);
+        } catch (const std::exception& error) {
+            server_.log_.add({Activity::Refused, address_, visitor_.account.name, error.what()});
+            return rfb::Decision::refuse(error.what());
+        }
+        return rfb::Decision::accept();
+    }
+
+    void onConnected(bool) override {
+        // The client can ask to disconnect the others. The permissions decide who
+        // can work, thus the server ignores this request.
+        lastInput_ = Clock::now();
+        connected_ = true;
+        server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
+    }
+
+    void onKey(std::uint32_t keysym, bool down) override {
+        lastInput_ = Clock::now();
+        server_.desktop_.key(*user_, keysym, down);
+    }
+
+    void onPointer(solidvnc::Point position, std::uint8_t buttons) override {
+        lastInput_ = Clock::now();
+        server_.desktop_.pointer(*user_, {position.x, position.y}, buttons);
+    }
+
+    VncServer& server_;
+    const std::string address_;
+    Visitor visitor_;
+    std::string protection_;
+    std::optional<SharedDesktop::User> user_;
+    std::atomic<Clock::time_point> lastInput_{};
+    std::atomic<bool> connected_{false};
+    std::atomic<bool> ended_{false};
+    rfb::ServerSession session_;
+    std::thread thread_;  ///< The last member, because it uses all of the others.
+};
+
+VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
+                     const tls::Credentials& credentials, ActivityLog& log, const std::string& name)
+    : settings_(settings),
+      credentials_(credentials),
+      log_(log),
+      gate_(settings, doorway, log),
+      listener_({"", static_cast<std::uint16_t>(settings.port)}),
+      desktop_(platform, settings, name, [&log](const std::string& problem) {
+          log.add({Activity::Problem, {}, {}, problem});
+      }) {}
+
+VncServer::~VncServer() { stop(); }
+
+void VncServer::run() {
+    log_.add({Activity::Started, {}, {}, "port " + std::to_string(port())});
+    std::thread acceptor([this] { acceptGuests(); });
+    std::thread watcher([this] { watchGuests(); });
+    desktop_.run();
+    stop();
+    acceptor.join();
+    watcher.join();
+    // The desktop does no more work, thus the sessions end quickly.
+    for (const auto& guest : guests_) guest->stop();
+    guests_.clear();
+    log_.add({Activity::Stopped, {}, {}, {}});
+}
+
+void VncServer::stop() {
+    {
+        const std::scoped_lock lock(mutex_);
+        stopped_ = true;
+    }
+    changed_.notify_all();
+    listener_.stop();
+    desktop_.stop();
+}
+
+void VncServer::acceptGuests() {
+    for (;;) {
+        try {
+            auto stream = listener_.accept();
+            if (!stream) return;
+            welcome(std::move(stream));
+        } catch (const std::exception& error) {
+            // The system can have no more sockets or threads for a short time.
+            log_.add({Activity::Problem, {}, {}, error.what()});
+            std::unique_lock lock(mutex_);
+            if (changed_.wait_for(lock, 1s, [&] { return stopped_; })) return;
+        }
+    }
+}
+
+void VncServer::welcome(std::unique_ptr<TcpStream> stream) {
+    const std::string address = stream->remote().host;
+    if (!gate_.permitsAddress(address)) return;
+    const std::scoped_lock lock(mutex_);
+    if (stopped_) return;
+    if (guests_.size() >= kMaxConnections) {
+        log_.add({Activity::Refused, address, {}, "There are too many connections."});
+        return;
+    }
+    guests_.push_back(std::make_unique<Guest>(*this, std::move(stream)));
+}
+
+void VncServer::watchGuests() {
+    const auto limit = std::chrono::minutes(settings_.idleMinutes);
+    std::unique_lock lock(mutex_);
+    while (!stopped_) {
+        changed_.wait_for(lock, 1s);
+        guests_.remove_if([](const auto& guest) { return guest->ended(); });
+        if (limit == 0min) continue;
+        for (const auto& guest : guests_) {
+            if (guest->idleTime() >= limit) guest->stop();
+        }
+    }
+}
+
+}  // namespace solidvnc::server

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // Screen sharing on an X11 desktop.
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -9,7 +11,7 @@
 #include <X11/extensions/XTest.h>
 #include <X11/extensions/Xdamage.h>
 #include <X11/extensions/Xrandr.h>
-#include <X11/keysym.h>
+
 #include <poll.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
@@ -19,6 +21,7 @@
 #include <map>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "linux.h"
 
@@ -171,10 +174,26 @@ public:
         }
     }
 
+    ~TestExtensionInput() override {
+        // Remove the characters that this program added to the keyboard.
+        for (const auto& [keysym, code] : added_) assign(code, NoSymbol);
+        XFlush(display());
+    }
+
     void key(std::uint32_t keysym, bool down) override {
-        const KeyCode code = XKeysymToKeycode(display(), keysym);
-        if (!code) throw std::runtime_error("The keyboard layout does not have this key.");
-        XTestFakeKeyEvent(display(), code, down, CurrentTime);
+        if (!down) {
+            // Release the same key, also if the state of Shift changed after the press.
+            const auto pressed = pressed_.find(keysym);
+            if (pressed == pressed_.end()) return;
+            send(pressed->second, false);
+            pressed_.erase(pressed);
+        } else {
+            const Stroke stroke = find(keysym);
+            for (const KeyCode code : stroke.modifiers) send(code, !stroke.release);
+            send(stroke.code, true);
+            for (const KeyCode code : stroke.modifiers) send(code, stroke.release);
+            pressed_[keysym] = stroke.code;
+        }
         XFlush(display());
     }
 
@@ -192,6 +211,124 @@ public:
         if (button >= kWheelUp) XTestFakeButtonEvent(display(), number, False, CurrentTime);
         XFlush(display());
     }
+
+private:
+    /** How to type one character. */
+    struct Stroke {
+        KeyCode code = 0;
+        std::vector<KeyCode> modifiers;  ///< The modifier keys to change for a moment.
+        bool release = false;            ///< Release the modifier keys, and do not press them.
+    };
+
+    /**
+     * Press or release a key of the keyboard.
+     * @param code  The number of the key.
+     * @param down  True to press the key.
+     */
+    void send(KeyCode code, bool down) { XTestFakeKeyEvent(display(), code, down, CurrentTime); }
+
+    /**
+     * Find the key for a character, and the modifier keys that must change.
+     * @param keysym  The X11 key symbol.
+     */
+    Stroke find(std::uint32_t keysym) {
+        // The first 256 Unicode characters also have a short key symbol, which the layouts use.
+        if (keysym >= 0x01000000 && keysym <= 0x010000FF) keysym &= 0xFF;
+        const bool keypad = keysym >= XK_KP_Space && keysym <= XK_KP_9;
+        const bool character = keysym < 0xFE00 || keysym >= 0x01000000;
+        // For other keys, the client controls the modifiers. Shift+Tab must stay as it is.
+        if (!character && !keypad) return {codeFor(keysym), {}, false};
+
+        XkbStateRec state{};
+        XkbGetState(display(), XkbUseCoreKbd, &state);
+        const unsigned now = state.mods | static_cast<unsigned>(state.group) << 13;
+        constexpr unsigned kAltGr = Mod5Mask;
+        for (const unsigned change : {0U, unsigned{ShiftMask}, kAltGr, ShiftMask | kAltGr}) {
+            const KeyCode code = codeWith(keysym, now ^ change);
+            if (!code) continue;
+            Stroke stroke{code, {}, (now & change) != 0};
+            if (stroke.release) {
+                for (const std::uint32_t key : {XK_Shift_L, XK_Shift_R, XK_ISO_Level3_Shift, XK_Mode_switch}) {
+                    if (const auto held = pressed_.find(key); held != pressed_.end()) stroke.modifiers.push_back(held->second);
+                }
+            } else {
+                if (change & ShiftMask) stroke.modifiers.push_back(codeFor(XK_Shift_L));
+                if (change & kAltGr) stroke.modifiers.push_back(codeFor(XK_ISO_Level3_Shift));
+            }
+            return stroke;
+        }
+        return {codeFor(keysym), {}, false};
+    }
+
+    /**
+     * Find a key that gives a character.
+     * @param keysym  The key symbol.
+     * @param state   The modifiers and the group of the layout.
+     * @return The key, or 0.
+     */
+    KeyCode codeWith(std::uint32_t keysym, unsigned state) {
+        int first = 0;
+        int last = 0;
+        XDisplayKeycodes(display(), &first, &last);
+        for (int code = first; code <= last; ++code) {
+            KeySym symbol = NoSymbol;
+            unsigned used = 0;
+            if (XkbLookupKeySym(display(), static_cast<KeyCode>(code), state, &used, &symbol) && symbol == keysym) {
+                return static_cast<KeyCode>(code);
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Find the key for a key symbol. If the layout has none, add it to a free key.
+     * @param keysym  The key symbol.
+     */
+    KeyCode codeFor(std::uint32_t keysym) {
+        if (const KeyCode code = XKeysymToKeycode(display(), keysym)) return code;
+        if (added_.size() == kMaxAdded) {
+            // Use the oldest key again.
+            const KeyCode code = added_.front().second;
+            added_.erase(added_.begin());
+            assign(code, keysym);
+            added_.emplace_back(keysym, code);
+            return code;
+        }
+        int first = 0;
+        int last = 0;
+        XDisplayKeycodes(display(), &first, &last);
+        int width = 0;
+        const std::unique_ptr<KeySym, int (*)(void*)> table(
+            XGetKeyboardMapping(display(), static_cast<KeyCode>(first), last - first + 1, &width), XFree);
+        for (int code = last; code >= first; --code) {
+            const KeySym* symbols = table.get() + (code - first) * width;
+            if (!std::all_of(symbols, symbols + width, [](KeySym symbol) { return symbol == NoSymbol; })) continue;
+            assign(static_cast<KeyCode>(code), keysym);
+            added_.emplace_back(keysym, static_cast<KeyCode>(code));
+            return static_cast<KeyCode>(code);
+        }
+        throw std::runtime_error("The keyboard has no free key for this character.");
+    }
+
+    /**
+     * Change the character of a key.
+     * @param code    The key.
+     * @param keysym  The key symbol.
+     */
+    void assign(KeyCode code, KeySym keysym) {
+        // The same symbol with and without Shift makes the modifiers unimportant.
+        KeySym symbols[] = {keysym, keysym};
+        XChangeKeyboardMapping(display(), code, 2, symbols, 1);
+        XSync(display(), False);
+        // Without these events, this program would continue to use the old table.
+        XEvent event;
+        while (XCheckTypedEvent(display(), MappingNotify, &event)) XRefreshKeyboardMapping(&event.xmapping);
+    }
+
+    static constexpr std::size_t kMaxAdded = 8;
+
+    std::map<std::uint32_t, KeyCode> pressed_;
+    std::vector<std::pair<std::uint32_t, KeyCode>> added_;
 };
 
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */

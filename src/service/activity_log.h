@@ -10,7 +10,7 @@
 namespace solidvnc::server {
 
 /** The events in the activity log. */
-enum class Activity { Started, Stopped, Refused, SignInFailed, Connected, Disconnected, SettingsChanged };
+enum class Activity { Started, Stopped, Refused, SignInFailed, Connected, Disconnected, SettingsChanged, Problem };
 
 /** One line of the activity log. The texts can come from a client that nobody trusts. */
 struct ActivityRecord {

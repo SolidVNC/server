@@ -45,7 +45,7 @@ jobs:
           #   $2  The pattern of its files.
           select_system() {
             local result=false
-            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/(platform|tests)|src/service/|packaging/|tests/(service|support)/|tests/[^/]*$|\.github/|include/|src/[^/]*$|tools/|$2)" <<<"$files"; then
+            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/(platform|tests|dependencies)|src/(service|server)/|packaging/|tests/(service|support)/|tests/[^/]*$|\.github/|include/|src/[^/]*$|tools/|$2)" <<<"$files"; then
               result=true
             fi
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
@@ -64,7 +64,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         with:
-          path: .ccache
+          path: |
+            .deps
+            .ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
       - name: Install packages
@@ -119,18 +121,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends ccache ninja-build libpam0g-dev \
             libpipewire-0.3-dev libglib2.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev
+            libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev xvfb xterm
           sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
           sudo useradd -M "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
-            -DCMAKE_CXX_FLAGS=-fsanitize=${{ matrix.sanitizer }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build --target test_service
+            -DCMAKE_CXX_FLAGS=-fsanitize=${{ matrix.sanitizer }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_FLAGS=-fsanitize=${{ matrix.sanitizer }} -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build --target test_service solidvnc-server
       # Only the administrator can examine the password of a different user.
       - name: Test
         run: sudo -E build/test_service
+      - name: Connect to a real desktop
+        run: sudo -E tests/rigs/server.sh build
 
   # The newest GNOME and KDE, with their permission prompts.
   wayland:
@@ -172,7 +177,7 @@ jobs:
       - name: Find the clang-retro release
         id: release
         run: |
-          sudo apt-get install -y -qq ninja-build
+          sudo apt-get install -y -qq ninja-build ccache
           curl -fsSL --retry 3 -o sums \
             https://github.com/clang-retro/toolchain/releases/download/nightly/SHA256SUMS
           echo "key=$(sha256sum sums | cut -c1-16)" >>"$GITHUB_OUTPUT"
@@ -181,13 +186,21 @@ jobs:
         with:
           path: ~/.local/opt/clang-retro
           key: clang-retro-${{ matrix.sysroot }}-${{ steps.release.outputs.key }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: ccache-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.target }}-
       - name: Install clang-retro
         if: steps.toolchain.outputs.cache-hit != 'true'
         run: curl -fsSL --retry 3 https://clang-retro.github.io/install.sh | sh -s -- ${{ matrix.sysroot }}
       - name: Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
-            -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }}
+            -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }} \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build
       - uses: actions/upload-artifact@v7
         with:
@@ -195,6 +208,7 @@ jobs:
           path: |
             build/sharetrial.exe
             build/test_service.exe
+            build/solidvnc-server.exe
           retention-days: 30
 
   windows:
@@ -251,10 +265,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/Library/Caches/ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
       - name: Build
         run: |
+          brew install --quiet ccache
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build --parallel
       - name: Unit tests
         run: |

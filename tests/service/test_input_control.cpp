@@ -41,7 +41,7 @@ const InputControl::Clock::time_point kStart{1h};
 TEST_CASE("InputControl releases the keys and buttons of a user that goes away") {
     FakeSender sender;
     InputControl control(sender);
-    const auto user = control.add(Permission::Normal, kStart);
+    const auto user = control.add(Permission::Normal);
     control.key(user, 65, true, kStart);
     control.pointer(user, {5, 5}, kLeft | kWheelUp, kStart);
     control.pointer(user, {6, 5}, kLeft, kStart);
@@ -55,21 +55,20 @@ TEST_CASE("InputControl releases the keys and buttons of a user that goes away")
 TEST_CASE("InputControl applies the permissions") {
     FakeSender sender;
     InputControl control(sender);
-    const auto viewer = control.add(Permission::ViewOnly, kStart);
-    const auto typist = control.add(Permission::View | Permission::Keyboard, kStart);
+    const auto viewer = control.add(Permission::ViewOnly);
+    const auto typist = control.add(Permission::View | Permission::Keyboard);
     control.key(viewer, 65, true, kStart + 10s);
     control.pointer(typist, {5, 5}, kLeft, kStart);
     CHECK(sender.take().empty());
     control.key(typist, 65, true, kStart);
     CHECK(sender.take() == "+k65 ");
-    CHECK(control.idleTime(viewer, kStart + 15s) == 5s);
 }
 
 TEST_CASE("InputControl permits one controller at a time") {
     FakeSender sender;
     InputControl control(sender);
-    const auto first = control.add(Permission::Normal, kStart);
-    const auto second = control.add(Permission::Normal, kStart);
+    const auto first = control.add(Permission::Normal);
+    const auto second = control.add(Permission::Normal);
     control.key(first, 65, true, kStart);
     control.key(second, 66, true, kStart + 5s);
     CHECK(sender.take() == "+k65 ");
