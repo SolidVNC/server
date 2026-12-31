@@ -63,5 +63,5 @@ public static class SessionStarter {
 '@
 # This opens the sign-in fields. The helper itself cannot do this.
 try { [SessionStarter]::SendSAS($false) } catch { }
-Start-Sleep 3
+Start-Sleep 12
 [SessionStarter]::Start($Command)

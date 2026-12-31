@@ -69,6 +69,10 @@ Windows shows these screens on a different desktop, with the name `Winlogon`.
   or 3. The installer must set it, or tell the administrator to set it.
 - After `SendSAS`, the password field opened on Server 2025. `SendInput` and
   `mouse_event` then typed characters in the field.
+- **On Server 2022 this did not pass.** The capture was correct before
+  Ctrl+Alt+Delete. After it, the picture was empty, and the typed characters had
+  no effect that we could see. The cause is not known. Examine this again when
+  the service exists.
 
 Thus the server needs two parts: a service in session 0, and a helper with the
 account `SYSTEM` in the session of the monitor.

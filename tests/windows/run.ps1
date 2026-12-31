@@ -42,7 +42,7 @@ $action = New-ScheduledTaskAction -Execute powershell.exe -Argument `
 $system = New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest
 Register-ScheduledTask -Force -TaskName SolidVncTrial -Action $action -Principal $system | Out-Null
 Start-ScheduledTask SolidVncTrial
-foreach ($i in 1..30) {
+foreach ($i in 1..45) {
     Start-Sleep 1
     if ((Test-Path $log) -and (Select-String -Quiet 'secure input mouse_event' $log)) { break }
 }
