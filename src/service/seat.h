@@ -24,6 +24,13 @@ struct StartedHelper {
     std::unique_ptr<Stream> stream;
 };
 
+/** What the helper must do so that a user can use the computer after the sign-in. */
+enum class LogonStep {
+    None,          ///< The helper does nothing.
+    TypePassword,  ///< The helper types the password on the lock screen.
+    CloseMessage,  ///< The helper closes a message that is possibly open on the logon screen.
+};
+
 /** The monitor and the keyboard of a computer, and the sessions of the users that share them. */
 class Seat {
 public:
@@ -51,12 +58,12 @@ public:
      * different user locked the computer.
      * @param request  The correct sign-in.
      * @param account  The user.
-     * @return False if the helper must type the password on the lock screen.
+     * @return The work that remains for the helper.
      */
-    virtual bool logOn(const SignInRequest& request, const Account& account) {
+    virtual LogonStep logOn(const SignInRequest& request, const Account& account) {
         static_cast<void>(request);
         static_cast<void>(account);
-        return true;
+        return LogonStep::None;
     }
 
     /** Do the work of Ctrl+Alt+Delete, on systems that keep these keys from programs. */

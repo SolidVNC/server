@@ -25,7 +25,7 @@ public:
     StartedHelper startHelper() override;
     ~WindowsSeat() override;
     bool someoneLoggedOn() override;
-    bool logOn(const SignInRequest& request, const Account& account) override;
+    LogonStep logOn(const SignInRequest& request, const Account& account) override;
     void pressSecureAttention() override;
 
 private:

@@ -28,7 +28,7 @@ public:
      * @param request  The correct sign-in.
      * @param account  The user.
      */
-    bool logOn(const SignInRequest& request, const Account& account) override;
+    LogonStep logOn(const SignInRequest& request, const Account& account) override;
 };
 
 }  // namespace solidvnc::server

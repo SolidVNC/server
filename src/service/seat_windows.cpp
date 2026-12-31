@@ -188,10 +188,10 @@ void WindowsSeat::stopLogon() {
     logon_.join();
 }
 
-bool WindowsSeat::logOn(const SignInRequest& request, const Account& account) {
+LogonStep WindowsSeat::logOn(const SignInRequest& request, const Account& account) {
     if (const Handle owner = userToken()) {
         const auto user = accountOf(owner.get());
-        if (!sessionLocked(session()) || !user || user->name != account.name) return true;
+        if (!sessionLocked(session()) || !user || user->name != account.name) return LogonStep::None;
     }
     stopLogon();
     LogonData data;
@@ -210,7 +210,7 @@ bool WindowsSeat::logOn(const SignInRequest& request, const Account& account) {
             // The user can still type the password.
         }
     });
-    return true;
+    return LogonStep::CloseMessage;
 }
 
 void WindowsSeat::pressSecureAttention() {

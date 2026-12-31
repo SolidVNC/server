@@ -213,17 +213,6 @@ private:
     bool unlock_;
 };
 
-/** Press the Escape key on the logon screen. It closes a message, for example about an incorrect password. */
-void closeMessage() {
-    INPUT keys[2] = {};
-    for (INPUT& key : keys) {
-        key.type = INPUT_KEYBOARD;
-        key.ki.wVk = VK_ESCAPE;
-    }
-    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, keys, sizeof keys[0]);
-}
-
 /** Waits for a sign-in from the service while the logon screen operates. */
 class Provider : public ComObject<ICredentialProvider> {
 public:
@@ -301,7 +290,7 @@ private:
     }
 
     /**
-     * Give a sign-in to the logon screen. If a message is open there, Windows ignores the sign-in. Thus try again.
+     * Give a sign-in to the logon screen. Windows can ignore it while a message is open there. Thus try again.
      * @param data     The sign-in.
      * @param context  The number from Advise().
      */
@@ -313,7 +302,6 @@ private:
             credential_.reset(credential);
         }
         for (int attempt = 0; attempt < kAttempts; ++attempt) {
-            if (attempt > 0) closeMessage();
             {
                 const std::scoped_lock lock(mutex_);
                 automatic_ = true;

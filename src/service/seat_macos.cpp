@@ -106,11 +106,11 @@ std::string MacSeat::desktop() {
 
 bool MacSeat::someoneLoggedOn() { return consoleUser().has_value(); }
 
-bool MacSeat::logOn(const SignInRequest&, const Account& account) {
+LogonStep MacSeat::logOn(const SignInRequest&, const Account& account) {
     const auto user = consoleUser();
     const passwd* entry = getpwnam(account.name.c_str());
     // Give the password only to a helper of the same user.
-    return !user || !entry || entry->pw_uid != *user;
+    return user && entry && entry->pw_uid == *user ? LogonStep::TypePassword : LogonStep::None;
 }
 
 StartedHelper MacSeat::startHelper() {

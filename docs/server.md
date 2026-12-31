@@ -115,9 +115,11 @@ keyboard, the server also uses this sign-in for the computer:
   agree with Windows: use the 64-bit library for 64-bit Windows, and the ARM64
   library for Windows on ARM.
 - A message on the logon screen of Windows, for example about an incorrect
-  password, stops the sign-in. If Windows does not use the sign-in in 3 seconds,
-  the library closes the message and tries again. After 15 seconds, it stops
-  and removes the password from the memory.
+  password, stops the sign-in. Thus the helper presses the space bar to close the
+  message, and then the Backspace key. If there is no message, the two keys have
+  no effect.
+- The library offers the sign-in to Windows every 3 seconds. After 15 seconds, it
+  stops and removes the password from the memory.
 - The server keeps the password only until this work is complete, for a maximum
   of 35 seconds. It never writes the password to a file.
 
