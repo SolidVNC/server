@@ -440,10 +440,15 @@ jobs:
           restore-keys: ccache-${{ matrix.os }}-
       - name: Build
         run: |
-          brew install --quiet ccache
+          # Homebrew has no ready programs for Intel, and to build ccache there uses more time than ccache saves.
+          launcher=
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install --quiet ccache
+            launcher=ccache
+          fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" -DCMAKE_C_COMPILER_LAUNCHER="$launcher"
           cmake --build build --parallel
       - name: Unit tests
         run: |
