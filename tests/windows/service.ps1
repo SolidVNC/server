@@ -69,7 +69,7 @@ function Get-Picture([string] $Name) {
 function Get-HelperOwner {
     Get-CimInstance Win32_Process -Filter "Name = 'solidvnc-server.exe'" |
         Where-Object CommandLine -Like '*--helper*' |
-        ForEach-Object { (Invoke-CimMethod $_ GetOwner).User }
+        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User }
 }
 
 <#
