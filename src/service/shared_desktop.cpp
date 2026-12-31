@@ -13,8 +13,6 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr auto kFrameTime = 33ms;      ///< The minimum time between two pictures.
-constexpr auto kEventTime = 10ms;      ///< The time between two looks at the events of the system.
-constexpr auto kIdleEventTime = 100ms; ///< The same without users, for the clipboard.
 constexpr auto kRetryTime = 500ms;     ///< The wait after all methods to read the screen failed.
 constexpr auto kPictureTime = 60s;     ///< The maximum wait for the first picture. A person can see a question.
 
@@ -26,6 +24,8 @@ SharedDesktop::SharedDesktop(Platform& platform, const ServerSettings& settings,
       name_(std::move(name)),
       listener_(listener),
       screen_({1, 1}, name_),
+      queue_(
+          platform, [this](const std::string& problem) { report(problem); }, [this] { lookAtClipboard(); }),
       effects_(platform),
       reader_([this] { readScreen(); }) {}
 
@@ -40,24 +40,7 @@ void SharedDesktop::stop() {
         stopped_ = true;
     }
     changed_.notify_all();
-}
-
-bool SharedDesktop::post(Task task) {
-    {
-        const std::scoped_lock lock(mutex_);
-        if (stopped_) return false;
-        tasks_.push_back(std::move(task));
-    }
-    changed_.notify_all();
-    return true;
-}
-
-void SharedDesktop::attempt(const Task& action) {
-    try {
-        action();
-    } catch (const std::exception& error) {
-        report(error.what());
-    }
+    queue_.stop();
 }
 
 void SharedDesktop::report(const std::string& problem) {
@@ -70,49 +53,23 @@ void SharedDesktop::report(const std::string& problem) {
 }
 
 void SharedDesktop::run() {
-    std::unique_lock lock(mutex_);
-    while (!stopped_) {
-        const auto hasWork = [&] { return stopped_ || !tasks_.empty(); };
-        // The effects need the events of the system only while they are active. On X11,
-        // the server must also give its text to other programs after the last user left.
-        if (viewers_ > 0) changed_.wait_for(lock, kEventTime, hasWork);
-        else if (clipboard_) changed_.wait_for(lock, kIdleEventTime, hasWork);
-        else changed_.wait(lock, hasWork);
-        std::deque<Task> tasks = std::exchange(tasks_, {});
-        lock.unlock();
-        if (!tasks.empty()) {
-            try {
-                platform_.followInputDesktop();
-            } catch (const std::exception&) {
-                // The system has one desktop, or this thread has a window on its desktop.
-            }
-        }
-        for (const Task& task : tasks) attempt(task);
-        platform_.processEvents();
-        if (clipboard_) attempt([this] { lookAtClipboard(); });
-        lock.lock();
-    }
+    queue_.run();
     // No more work can come. The keys of the users must not stay down.
-    tasks_.clear();
-    lock.unlock();
-    if (input_) attempt([this] { input_->removeAll(); });
+    if (input_) queue_.attempt([this] { input_->removeAll(); });
     while (effects_.users() > 0) effects_.userDisconnected(settings_);
 }
 
+void SharedDesktop::selectPace() {
+    // On X11, the server must give its text to other programs also after the last user left.
+    queue_.setPace(effects_.users() > 0 ? WorkQueue::Pace::Fast : clipboard_ ? WorkQueue::Pace::Slow : WorkQueue::Pace::Sleep);
+}
+
 InputControl& SharedDesktop::input() {
-    if (input_) return *input_;
-    std::string causes;
-    for (auto& sender : platform_.senders()) {
-        try {
-            sender->open();
-            sender_ = std::move(sender);
-            input_ = std::make_unique<InputControl>(*sender_);
-            return *input_;
-        } catch (const std::exception& error) {
-            causes += " " + sender->name() + ": " + error.what();
-        }
+    if (!input_) {
+        sender_ = openInput(platform_);
+        input_ = std::make_unique<InputControl>(*sender_);
     }
-    throw NotAvailable("The server cannot send input." + causes);
+    return *input_;
 }
 
 void SharedDesktop::addUser(User& user, Permission permission) {
@@ -124,8 +81,9 @@ void SharedDesktop::addUser(User& user, Permission permission) {
     // The name is the only text that each client shows. The user must know that
     // a person at the computer can see the work.
     screen_.setName(name_ + warning);
-    attempt([&] { user = input().add(permission); });
-    if (permits(permission, Permission::Clipboard) && !clipboard_) attempt([this] { clipboard_ = platform_.clipboard(); });
+    queue_.attempt([&] { user = input().add(permission); });
+    if (permits(permission, Permission::Clipboard) && !clipboard_) queue_.attempt([this] { clipboard_ = platform_.clipboard(); });
+    selectPace();
 }
 
 SharedDesktop::User SharedDesktop::join(Permission permission) {
@@ -143,8 +101,8 @@ SharedDesktop::User SharedDesktop::join(Permission permission) {
     auto user = std::make_shared<User>(0);
     auto done = std::make_shared<std::promise<void>>();
     auto finished = done->get_future();
-    const bool posted = post([this, user, done, permission] {
-        attempt([&] { addUser(*user, permission); });
+    const bool posted = queue_.post([this, user, done, permission] {
+        queue_.attempt([&] { addUser(*user, permission); });
         done->set_value();
     });
     // The promise breaks if the desktop stops before it does the task.
@@ -159,26 +117,27 @@ void SharedDesktop::leave(User user) {
         --viewers_;
     }
     changed_.notify_all();
-    post([this, user] {
-        if (input_) attempt([&] { input_->remove(user); });
+    queue_.post([this, user] {
+        if (input_) queue_.attempt([&] { input_->remove(user); });
         for (const std::string& message : effects_.userDisconnected(settings_)) report(message);
+        selectPace();
     });
 }
 
 void SharedDesktop::key(User user, std::uint32_t keysym, bool down) {
-    post([=, this] {
+    queue_.post([=, this] {
         if (input_) input_->key(user, keysym, down);
     });
 }
 
 void SharedDesktop::pointer(User user, Point position, unsigned buttons) {
-    post([=, this] {
+    queue_.post([=, this] {
         if (input_) input_->pointer(user, position, buttons);
     });
 }
 
 void SharedDesktop::setClipboard(User user, const std::string& text) {
-    post([=, this] {
+    queue_.post([=, this] {
         if (!clipboard_) return;
         clipboard_->set(text);
         listener_.onClipboard(text, user);
@@ -186,6 +145,7 @@ void SharedDesktop::setClipboard(User user, const std::string& text) {
 }
 
 void SharedDesktop::lookAtClipboard() {
+    if (!clipboard_) return;
     if (const auto text = clipboard_->take()) listener_.onClipboard(*text, 0);
 }
 

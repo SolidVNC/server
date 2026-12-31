@@ -3,6 +3,19 @@
 
 namespace solidvnc::server {
 
+std::unique_ptr<InputSender> openInput(Platform& platform) {
+    std::string causes;
+    for (auto& sender : platform.senders()) {
+        try {
+            sender->open();
+            return std::move(sender);
+        } catch (const std::exception& error) {
+            causes += " " + sender->name() + ": " + error.what();
+        }
+    }
+    throw NotAvailable("The server cannot send input." + causes);
+}
+
 InputControl::User InputControl::add(Permission permission) {
     users_.emplace(next_, State{permission, {}, 0});
     return next_++;

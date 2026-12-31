@@ -26,6 +26,7 @@ Windows.
 - [Who can connect](docs/access.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
+- [The channel to the helper](docs/helper-channel.md)
 - [How to use the trial program](docs/sharetrial.md)
 - [How to contribute](CONTRIBUTING.md)
 

@@ -2,7 +2,6 @@
 #pragma once
 
 #include <condition_variable>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -15,6 +14,7 @@
 #include "settings.h"
 #include "solidvnc/rfb/server_screen.h"
 #include "solidvnc/server/platform.h"
+#include "work_queue.h"
 
 namespace solidvnc::server {
 
@@ -109,21 +109,6 @@ public:
     void setClipboard(User user, const std::string& text);
 
 private:
-    using Task = std::function<void()>;
-
-    /**
-     * Give work to the thread in run().
-     * @param task  The work.
-     * @return False if the desktop stopped, and does not do the work.
-     */
-    bool post(Task task);
-
-    /**
-     * Do one part of the work, and report an exception.
-     * @param action  The work.
-     */
-    void attempt(const Task& action);
-
     /**
      * Report a problem, but not the same one many times.
      * @param problem  The text.
@@ -143,6 +128,9 @@ private:
     /** Give new text on the clipboard to the listener. */
     void lookAtClipboard();
 
+    /** Select how frequently the queue looks at the events of the system. */
+    void selectPace();
+
     /** Read the screen while there are users. The function has its own thread. */
     void readScreen();
 
@@ -158,6 +146,8 @@ private:
     Listener& listener_;
     rfb::ServerScreen screen_;
 
+    WorkQueue queue_;
+
     // Only the thread in run() uses these objects.
     SessionEffects effects_;
     std::unique_ptr<InputSender> sender_;
@@ -166,7 +156,6 @@ private:
 
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;
-    std::deque<Task> tasks_;
     int viewers_ = 0;           ///< The users that need the picture.
     bool hasPicture_ = false;   ///< There is a picture since the first of these users.
     std::string cause_;         ///< The reason why there is no picture.

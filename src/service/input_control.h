@@ -4,12 +4,20 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 
 #include "access_list.h"
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
+
+/**
+ * Open the first input method that operates.
+ * @param platform  The computer.
+ * @throws NotAvailable  No method operates.
+ */
+std::unique_ptr<InputSender> openInput(Platform& platform);
 
 /**
  * Sends the input of all users to the computer.

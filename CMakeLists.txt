@@ -23,6 +23,9 @@ add_library(solidvnc_service STATIC
   src/service/address_rules.cpp
   src/service/credentials.cpp
   src/service/gatekeeper.cpp
+  src/service/helper_channel.cpp
+  src/service/helper_host.cpp
+  src/service/helper_platform.cpp
   src/service/input_control.cpp
   src/service/screen_reader.cpp
   src/service/session_effects.cpp
@@ -30,7 +33,8 @@ add_library(solidvnc_service STATIC
   src/service/shared_desktop.cpp
   src/service/sign_in_guard.cpp
   src/service/text.cpp
-  src/service/vnc_server.cpp)
+  src/service/vnc_server.cpp
+  src/service/work_queue.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
 target_link_libraries(solidvnc_service PUBLIC solidvnc_platform solidvnc::rfb)
 if(WIN32)

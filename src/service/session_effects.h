@@ -10,6 +10,15 @@
 namespace solidvnc::server {
 
 /**
+ * Make one change with the first method that operates.
+ * @param platform  The computer.
+ * @param kind      The change.
+ * @return The active change. Call restore() to end it.
+ * @throws NotAvailable  No method operates.
+ */
+std::unique_ptr<SessionEffect> startEffect(Platform& platform, EffectEntry::Kind kind);
+
+/**
  * Makes the temporary changes to the computer while users are connected.
  *
  * The changes start with the first user and end after the last user. The
@@ -46,7 +55,7 @@ public:
 
 private:
     /**
-     * Make one change with the first method that operates.
+     * Make one change.
      * @param kind      The change.
      * @param name      The name of the change, for a message.
      * @param messages  Gets a message if no method operates.

@@ -3,6 +3,20 @@
 
 namespace solidvnc::server {
 
+std::unique_ptr<SessionEffect> startEffect(Platform& platform, EffectEntry::Kind kind) {
+    std::string cause = "This system has no method for it.";
+    for (EffectEntry& entry : platform.effects()) {
+        if (entry.kind != kind) continue;
+        try {
+            entry.effect->apply();
+            return std::move(entry.effect);
+        } catch (const std::exception& error) {
+            cause = error.what();
+        }
+    }
+    throw NotAvailable(cause);
+}
+
 std::vector<std::string> SessionEffects::userConnected(const ServerSettings& settings) {
     if (++users_ > 1) return problems_;
     problems_.clear();
@@ -31,18 +45,11 @@ std::vector<std::string> SessionEffects::userDisconnected(const ServerSettings& 
 
 void SessionEffects::apply(EffectEntry::Kind kind, const std::string& name,
                            std::vector<std::string>& messages) {
-    std::string cause = "This system has no method for it.";
-    for (EffectEntry& entry : platform_.effects()) {
-        if (entry.kind != kind) continue;
-        try {
-            entry.effect->apply();
-            active_.push_back(std::move(entry.effect));
-            return;
-        } catch (const std::exception& error) {
-            cause = error.what();
-        }
+    try {
+        active_.push_back(startEffect(platform_, kind));
+    } catch (const std::exception& error) {
+        messages.push_back("The server could not " + name + ". " + error.what());
     }
-    messages.push_back("The server could not " + name + ". " + cause);
 }
 
 void SessionEffects::restore() noexcept {
