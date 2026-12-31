@@ -14,5 +14,6 @@ You can use SolidVNC server under one of these two licenses:
 If you do not have a signed commercial license, only the first license
 applies to you.
 
-The dependencies have their own licenses. Refer to
-[docs/dependencies.md](docs/dependencies.md).
+The files in `protocols` have the MIT license. Each file contains its license.
+On Linux, the programs also use libraries of the system, which have their own
+licenses.

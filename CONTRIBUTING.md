@@ -13,12 +13,10 @@ review. Until then, you can help with bug reports and test results.
    against these programs.
 2. Put a comment with a summary and the parameters before each function.
 3. Put behavior that classes share in a base class or a mixin.
-4. Add a test for each change. For a new encoding, also add an encoder to
-   `tests/support` and an entry to the benchmark.
+4. Add a check to `sharetrial` for each new method.
 5. Write the documentation in Simplified Technical English.
 
-[docs/building.md](docs/building.md) and [docs/testing.md](docs/testing.md)
-tell you how to build and test.
+[docs/sharetrial.md](docs/sharetrial.md) tells you how to build and test.
 
 ## Security problems
 

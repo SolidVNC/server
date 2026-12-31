@@ -35,6 +35,10 @@ public static class SessionStarter {
     static extern bool CreateProcessAsUser(IntPtr token, string program, string command, IntPtr processSecurity, IntPtr threadSecurity,
         bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfo startup, out ProcessInfo process);
 
+    /// <summary>Press Ctrl+Alt+Delete. The policy SoftwareSASGeneration must permit it.</summary>
+    /// <param name="asUser">False for a service.</param>
+    [DllImport("sas")] public static extern void SendSAS(bool asUser);
+
     /// <summary>Stop with the last Windows error if a function did not work.</summary>
     /// <param name="good">The result of the function.</param>
     static void Check(bool good) { if (!good) throw new Win32Exception(); }
@@ -57,4 +61,7 @@ public static class SessionStarter {
     }
 }
 '@
+# This opens the sign-in fields. The helper itself cannot do this.
+try { [SessionStarter]::SendSAS($false) } catch { }
+Start-Sleep 3
 [SessionStarter]::Start($Command)
