@@ -1,7 +1,4 @@
 build*/
 .deps/
 .ccache/
-
-# Pictures of a screen stay out of the repository.
 *.ppm
-/pictures/
