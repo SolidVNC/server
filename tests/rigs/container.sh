@@ -19,8 +19,7 @@ apt-get install -y -qq --no-install-recommends g++ cmake ninja-build pkg-config 
   gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
   kwin-wayland kwin-common xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \
   libpipewire-0.3-dev libglib2.0-dev libglib2.0-bin libwayland-dev wayland-protocols \
-  libxkbcommon-dev libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev \
-  ${EXTRA_PACKAGES:-} >/dev/null 2>&1
+  libxkbcommon-dev libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev >/dev/null 2>&1
 # A container cannot give this capability to a program.
 setcap -r /usr/bin/kwin_wayland || true
 
@@ -36,22 +35,4 @@ sleep 1
 gnome-shell --version
 "$source/tests/rigs/portal.sh" gnome "$build" 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
 kwin_wayland --version 2>/dev/null
-if [ -n "${DEBUG_KDE:-}" ]; then  # TEMPORARY
-  set +e
-  apt-get install -y -qq --no-install-recommends kde-spectacle wayland-utils >/dev/null 2>&1
-  export QT_LOGGING_RULES='kwin*=true;xdp*=true' XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 QT_QPA_PLATFORMTHEME=generic KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
-  for n in /sys/class/drm/card?; do echo "$n $(readlink "$n/device/driver" "$n/device")"; done
-  # Start KWin in one way, and tell if it can give a picture stream.
-  try() {
-    echo "TRY $*"; export XDG_RUNTIME_DIR=$(mktemp -d)
-    dbus-run-session -- bash -c 'env "$@" --socket wayland-9 --no-lockscreen >/tmp/try.log 2>&1 & sleep 5; WAYLAND_DISPLAY=wayland-9 wayland-info 2>&1 | grep -E "screencast|dmabuf|fake_input|failed"; kill %1; sleep 1; kill -9 %1' x "$@" 2>/dev/null
-    grep -iE 'drm|gbm|egl|session|scene|fail|gpu|output' /tmp/try.log | head -20 | cut -c1-200
-  }
-  try LIBGL_ALWAYS_SOFTWARE=1 kwin_wayland --virtual
-  try A=1 kwin_wayland --virtual
-  try LIBGL_ALWAYS_SOFTWARE=1 kwin_wayland --drm
-  for c in 0 1 2; do [ -e /dev/dri/card$c ] && try KWIN_DRM_DEVICES=/dev/dri/card$c kwin_wayland --drm; done
-  unset KWIN_WAYLAND_NO_PERMISSION_CHECKS
-  set -e
-fi
-KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" ${KDE_KEYS:-0xff0d}
+KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" 0xff0d

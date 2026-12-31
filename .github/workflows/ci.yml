@@ -101,7 +101,7 @@ jobs:
           ls -l /dev/dri || true
       - name: Share the desktop
         run: |
-          docker run --rm --privileged -v "$PWD:/src" -v /dev/dri:/dev/dri -e LOGS=/src/logs -e EXTRA_PACKAGES=imagemagick -e DEBUG_KDE=1 \
+          docker run --rm --privileged -v "$PWD:/src" -v /dev/dri:/dev/dri -e LOGS=/src/logs \
             ubuntu:26.04 /src/tests/rigs/container.sh /tmp/build
       - uses: actions/upload-artifact@v7
         if: always()
@@ -167,21 +167,14 @@ jobs:
         if: matrix.os == 'windows-11-arm'
         shell: pwsh
         run: |
-          Get-Process | Where-Object SessionId -ne 0 | Format-Table -AutoSize Id, SessionId, ProcessName
           Stop-Process -Force -ErrorAction SilentlyContinue -Name WWAHost, UserOOBEBroker
           Start-Sleep 20
       - name: Share the desktop
         shell: pwsh
         run: |
           # Permit a service to press Ctrl+Alt+Delete.
-          $policies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-          Set-ItemProperty $policies SoftwareSASGeneration 1 -Type DWord
-          # One machine opens the sign-in fields with any key, the others with Ctrl+Alt+Delete.
-          if ('${{ matrix.os }}' -eq 'windows-2022') { Set-ItemProperty $policies DisableCAD 1 -Type DWord }
+          Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System SoftwareSASGeneration 1 -Type DWord
           tests/windows/run.ps1 -Programs programs -Pictures pictures
-          $code = $LASTEXITCODE
-          python tests/show.py (Get-ChildItem pictures/logon-*.ppm).FullName
-          exit $code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -208,7 +201,6 @@ jobs:
         run: |
           mkdir -p pictures
           build/sharetrial --save pictures/ --lock
-          python3 tests/show.py pictures/*.ppm
       - uses: actions/upload-artifact@v7
         if: always()
         with:
