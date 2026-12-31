@@ -40,7 +40,8 @@ cd "$work"
 "$OLDPWD/$programs/vncprobe" -b 256 -m 100,100 -o picture.ppm 127.0.0.1::$port >probe 2>&1 || fail 'The client cannot connect.'
 [ -z "$picture" ] || cp picture.ppm "$OLDPWD/$picture"
 grep -q '256-bit' probe || fail 'The connection does not have 256-bit encryption.'
-[ "$(tail -c +20 picture.ppm | xxd -p -c 3 | sort -u | wc -l)" -gt 1 ] || fail 'The picture has only one color.'
+colors=$(tail -c +20 picture.ppm | xxd -p -c 3 | sort -u | head -n 5)
+[ "$(wc -l <<<"$colors")" -gt 1 ] || fail "The picture has only the color $colors."
 if [ -x "$OLDPWD/$programs/sendkeys" ]; then
   "$OLDPWD/$programs/sendkeys" 127.0.0.1::$port move=300,300 wait=1000 pointer || fail 'The client cannot move the pointer.'
 fi

@@ -43,7 +43,8 @@ connect() {
     zenity --info --text SolidVNC &
     sleep 3
     '$build/press' 5 - $* &
-    cd '$(dirname "$build")' && '$source/tests/rigs/connect.sh' '$(basename "$build")'"
+    cd '$(dirname "$build")' && '$source/tests/rigs/connect.sh' '$(basename "$build")' ||
+      { echo Windows: \$(pgrep -c zenity); exit 1; }"
 }
 
 # Copy text between a client and the desktop. The parameters are the same as for connect.
@@ -73,5 +74,5 @@ connect gnome $one_monitor
 clipboard gnome $one_monitor
 kwin_wayland --version 2>/dev/null
 KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" 0xff0d
-KDE_VERSION=6 connect kde 0xff0d
 KDE_VERSION=6 clipboard kde 0xff0d
+KDE_VERSION=6 connect kde 0xff0d
