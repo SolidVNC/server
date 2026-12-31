@@ -3,7 +3,6 @@
 
 #include <array>
 
-#include "viewer/vector_shape.h"
 
 namespace solidvnc::server {
 namespace {
@@ -27,6 +26,14 @@ Pixel pixelOf(COLORREF color) {
 
 }  // namespace
 
+Pixel conditionColor(Condition condition) { return kColors[static_cast<std::size_t>(condition)]; }
+
+void drawMonitor(Framebuffer& target, int side, viewer::VectorPoint origin, Pixel color) {
+    const viewer::ShapePlacement place{side / kMarkSide, origin};
+    viewer::VectorShape(kMonitor).fill(target, place, color);
+    viewer::VectorShape(kLetter).fill(target, place, kWhite);
+}
+
 BEGIN_MESSAGE_MAP(StateView, CStatic)
     ON_WM_PAINT()
 END_MESSAGE_MAP()
@@ -48,9 +55,7 @@ void StateView::OnPaint() {
     Framebuffer picture;
     picture.resize({side, side});
     picture.fill({0, 0, side, side}, pixelOf(colors.band));
-    const viewer::ShapePlacement place{side / kMarkSide, {}};
-    viewer::VectorShape(kMonitor).fill(picture, place, kColors[static_cast<std::size_t>(condition_)]);
-    viewer::VectorShape(kLetter).fill(picture, place, kWhite);
+    drawMonitor(picture, side, {}, conditionColor(condition_));
     gui::drawPicture(dc, {area.right - side, area.top}, picture);
 
     CString text;

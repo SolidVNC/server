@@ -55,6 +55,8 @@ NOTIFYICONDATAA iconData(HWND window) {
 
 }  // namespace
 
+TrayIcon::TrayIcon(HWND window, UINT message) : window_(window), message_(message) {}
+
 TrayIcon::~TrayIcon() {
     NOTIFYICONDATAA data = iconData(window_);
     if (visible_) Shell_NotifyIconA(NIM_DELETE, &data);

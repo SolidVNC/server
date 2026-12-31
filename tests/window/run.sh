@@ -8,10 +8,13 @@ set -euo pipefail
 programs=$(cd "$1" && pwd)
 mkdir -p "$2"
 pictures=$(cd "$2" && pwd)
+# The icon of the window needs a D-Bus session.
+if [ -z "${SOLIDVNC_BUS:-}" ]; then SOLIDVNC_BUS=1 exec dbus-run-session -- "$0" "$programs" "$pictures"; fi
+rig=$(cd "$(dirname "$0")" && pwd)
 export DISPLAY=:93 SOLIDVNC_CONFIG_DIR
 SOLIDVNC_CONFIG_DIR=$(mktemp -d)
 jobs=()
-trap 'kill "${jobs[@]}" 2>/dev/null || true; rm -rf "$SOLIDVNC_CONFIG_DIR"' EXIT
+trap 'kill "${jobs[@]}" 2>/dev/null || true; rm -rf "$SOLIDVNC_CONFIG_DIR" "${bar:-}"' EXIT
 
 # Stop with a message.
 #   $1  The message.
@@ -57,10 +60,24 @@ Xvfb "$DISPLAY" -screen 0 1100x800x24 >/dev/null 2>&1 & jobs+=($!)
 wait_for "There is no X server." xdotool getmouselocation
 "$programs/solidvnc-server" --port=5993 & jobs+=($!)
 wait_for "The server did not start." has_state "condition = ready"
+bar=$(mktemp -d)
+python3 "$rig/bar.py" "$bar" & jobs+=($!)
 "$programs/solidvnc-server-window" & window=$!; jobs+=($window)
 wait_for "The window did not open." xdotool search --onlyvisible --name '^SolidVNC Server$'
 sleep 2
 import -window root "$pictures/summary.png"
+
+echo "Close the window, and open it from the icon"
+is_open() { xdotool search --onlyvisible --name '^SolidVNC Server$'; }
+is_closed() { ! is_open; }
+wait_for "The bar has no icon." grep -qx 'SolidVNC Server: Ready' "$bar/tip.txt"
+cp "$bar/icon.ppm" "$pictures/icon.ppm"
+click 'SolidVNC Server' 603 12
+wait_for "The window did not close." is_closed
+kill -0 "$window" || fail "The window ended."
+touch "$bar/click"
+wait_for "The icon did not open the window." is_open
+sleep 1
 
 echo "Add a user in the settings"
 click 'SolidVNC Server' 585 43

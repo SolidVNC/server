@@ -19,7 +19,7 @@ add_executable(solidvnc-server-window WIN32
   server_window.cpp
   settings_sheet.cpp
   state_view.cpp
-  tray_icon_$<IF:$<BOOL:${WIN32}>,windows,none>.cpp
+  tray_icon_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp
   ../service/access_list.cpp
   ../service/text.cpp)
 target_include_directories(solidvnc-server-window PRIVATE ../../include ..)
@@ -30,6 +30,17 @@ if(WIN32)
   if(NOT CLANG_RETRO_TARGET STREQUAL "win95")
     target_compile_definitions(solidvnc-server-window PRIVATE UNICODE _UNICODE)
   endif()
+endif()
+if(APPLE)
+  enable_language(OBJCXX)
+  target_sources(solidvnc-server-window PRIVATE status_item_macos.mm)
+  set_source_files_properties(status_item_macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(solidvnc-server-window PRIVATE "-framework AppKit")
+elseif(UNIX)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+  target_sources(solidvnc-server-window PRIVATE status_item_linux.cpp)
+  target_link_libraries(solidvnc-server-window PRIVATE PkgConfig::GIO)
 endif()
 solidvnc_options(solidvnc-server-window)
 set_target_properties(solidvnc-server-window PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

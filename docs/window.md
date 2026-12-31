@@ -32,9 +32,20 @@ The icon at the top shows the state:
 | Red | A user is connected |
 | Yellow | The server does not operate, or it has a problem |
 
-On Windows, the same icon is in the notification area of the taskbar. There,
-the window also shows a message when a user connects. On Linux and macOS there
-is no such icon yet. On these systems, the server shows the messages.
+The same icon is in the bar of the desktop. If you close the window, the icon
+stays. Click it to open the window again.
+
+| System | Position of the icon |
+| --- | --- |
+| Windows | The notification area of the taskbar |
+| macOS | The menu bar |
+| Linux | The bar, if the desktop has `StatusNotifierItem`, for example KDE and Xfce |
+
+GNOME shows the icon only with the extension AppIndicator. If there is no icon,
+the window ends when you close it.
+
+On Windows, the window also shows a message when a user connects. On the other
+systems, the server shows the messages.
 
 ## Change the settings
 

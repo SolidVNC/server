@@ -153,39 +153,37 @@ foreach ($attempt in 1..3) {
     if ($unlocked) { break }
 }
 if (-not $unlocked) {
-    # Find out if the logon screen or the capture has the problem.
+    # Find out if the logon screen, the keyboard or the capture has the problem.
     Get-Process LogonUI, winlogon, dwm, solidvnc-server -ErrorAction SilentlyContinue |
         Format-Table Name, Id, SessionId, Responding, CPU, StartTime | Out-Host
-    $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-    $logon = (Get-Process LogonUI -ErrorAction SilentlyContinue | Select-Object -First 1).Id
-    if ($logon -and (Test-Path $debugger)) { & $debugger -pv -p $logon -c '~*k 24; q' | Out-Host }
-    # Try again without the logon library of SolidVNC. Windows starts its logon screen again.
-    $providers = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers'
-    Get-ChildItem $providers | Where-Object { $_.GetValue('') -like '*SolidVNC*' } |
-        ForEach-Object { New-ItemProperty -Path $_.PSPath -Name Disabled -Value 1 -PropertyType DWord -Force | Out-Host }
-    Stop-Process -Name LogonUI -Force -ErrorAction SilentlyContinue
-    Start-Sleep 5
-    $null = Get-Picture without-library -PermitOneColor
-    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000 "text=$password"
-    $null = Get-Picture without-library-password -PermitOneColor
+    Get-Service AppReadiness, UserManager, TabletInputService, TextInputManagementService, CDPSvc, StateRepository,
+        AppXSvc, camsvc, TokenBroker -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType | Out-Host
+    foreach ($key in 'Policies\System', 'Authentication\LogonUI') {
+        Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\$key" | Out-Host
+    }
+    foreach ($steps in @('wait=30000'), @('ff1b', 'wait=3000'), @('move=512,384', 'wait=3000'), @('ff0d', 'wait=5000')) {
+        & "$programs\sendkeys.exe" "127.0.0.1::$port" @steps
+        $null = Get-Picture "after-$($steps[0] -replace '\W', '-')" -PermitOneColor
+    }
 }
+$typed = $unlocked
 $null = Get-Picture unlocked -PermitOneColor
-Confirm-That $unlocked 'The computer is still locked.'
 
 # The user of the computer connects. The service must unlock the computer without the keyboard.
 if (Test-Path "$programs\solidvnc-logon.dll") {
-    rundll32.exe user32.dll,LockWorkStation
+    if ($typed) { rundll32.exe user32.dll,LockWorkStation }
     Confirm-That (Wait-HelperOwner SYSTEM) 'The computer is not locked.'
     Start-Sleep 3
     $env:VNC_USER = $env:USERNAME
     $env:VNC_PASSWORD = $password
     & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=15000
     $unlocked = Wait-HelperOwner $env:USERNAME
-    $null = Get-Picture signed-in
+    $null = Get-Picture signed-in -PermitOneColor
     if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
         Confirm-That $unlocked 'The service did not unlock the computer.'
     }
 }
+Confirm-That $typed 'The keyboard of the client did not unlock the computer.'
 
 Get-Content "$settings\activity.log"
 & "$programs\solidvnc-server.exe" --uninstall

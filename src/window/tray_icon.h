@@ -3,15 +3,17 @@
 
 #include <afxwin.h>
 
+#include <memory>
 #include <string>
 
 #include "window/state_view.h"
+#include "window/status_item.h"
 
 namespace solidvnc::server {
 
 /**
- * The icon in the notification area of the taskbar. On a system without this
- * area, the functions have no effect.
+ * The icon in the notification area of the taskbar, in the menu bar of a Mac or
+ * in the bar of a Linux desktop.
  */
 class TrayIcon {
 public:
@@ -20,7 +22,7 @@ public:
      * @param window   Gets the message when the person uses the icon.
      * @param message  The number of the message. Its second parameter is the message of the mouse.
      */
-    TrayIcon(HWND window, UINT message) : window_(window), message_(message) {}
+    TrayIcon(HWND window, UINT message);
     ~TrayIcon();
     TrayIcon(const TrayIcon&) = delete;
     TrayIcon& operator=(const TrayIcon&) = delete;
@@ -40,10 +42,11 @@ public:
     void tell(const std::string& text);
 
 private:
-    // A system without this area does not use the values.
+    // One group of systems uses the first two values, and the other group uses the last one.
     [[maybe_unused]] const HWND window_;
     [[maybe_unused]] const UINT message_;
     [[maybe_unused]] bool visible_ = false;
+    std::unique_ptr<StatusItem> item_;
 };
 
 }  // namespace solidvnc::server
