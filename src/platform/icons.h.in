@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The icons for Linux. CMake copies them from packaging/icons.
+#pragma once
+
+namespace solidvnc::server::icons {
+
+inline constexpr char kQuestion[] = R"file(@SOLIDVNC_QUESTION_ICON@)file";
+
+}  // namespace solidvnc::server::icons

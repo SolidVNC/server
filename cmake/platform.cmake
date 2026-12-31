@@ -35,6 +35,9 @@ set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND)
 set(SOLIDVNC_PROTOCOLS ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${SOLIDVNC_PROTOCOLS})
 include_directories(SYSTEM ${SOLIDVNC_PROTOCOLS})
+file(READ packaging/icons/solidvnc-question.svg SOLIDVNC_QUESTION_ICON)
+configure_file(src/platform/icons.h.in icons.h @ONLY)
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 # Make the C code for one Wayland protocol.
 #

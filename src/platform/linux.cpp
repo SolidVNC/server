@@ -6,9 +6,13 @@
 #include <sys/wait.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <thread>
+
+#include "icons.h"
+#include "solidvnc/base/files.h"
 
 extern char** environ;
 
@@ -51,18 +55,56 @@ std::optional<int> runProgram(std::vector<std::string> command, std::chrono::mil
     return WEXITSTATUS(status);
 }
 
+/** The code of a zenity that does not know one of its options. */
+constexpr int kWrongOption = 255;
+
+/**
+ * Put the icon of the question into the icon theme of the user, where the programs find it.
+ * @return The name of the icon, or an empty text if the user has no directory for it.
+ */
+std::string questionIcon() {
+    const std::string name = "solidvnc-question";
+    std::string data = environment("XDG_DATA_HOME");
+    if (data.empty()) {
+        const std::string home = environment("HOME");
+        if (home.empty()) return {};
+        data = joinPath(home, ".local/share");
+    }
+    const std::string directory = joinPath(data, "icons/hicolor/scalable/apps");
+    const std::string path = joinPath(directory, name + ".svg");
+    try {
+        if (readFile(path) != icons::kQuestion) {
+            std::filesystem::create_directories(directory);
+            writeFile(path, icons::kQuestion);
+        }
+    } catch (const std::exception&) {
+        return {};
+    }
+    return name;
+}
+
 }  // namespace
 
 bool LinuxPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
     // The programs of GNOME, KDE and plain X11. Yes gives 0, and all other answers give a different code.
+    const std::string icon = questionIcon();
+    const std::vector<std::string> zenity = {"zenity",           "--question",       "--no-markup",
+                                             "--default-cancel", "--title=" + title, "--text=" + text};
+    // The option for the icon has one name in zenity 4, and a different name in zenity 3.
+    std::vector<std::string> zenity4 = zenity;
+    zenity4.push_back("--icon=" + icon);
+    std::vector<std::string> zenity3 = zenity;
+    zenity3.push_back("--icon-name=" + icon);
     const std::vector<std::vector<std::string>> programs = {
-        {"zenity", "--question", "--no-markup", "--default-cancel", "--title=" + title, "--text=" + text},
-        {"kdialog", "--title", title, "--warningyesno", text},
+        icon.empty() ? zenity : zenity4,
+        icon.empty() ? zenity : zenity3,
+        zenity,
+        {"kdialog", "--icon", icon, "--title", title, "--warningyesno", text},
         {"xmessage", "-center", "-title", title, "-buttons", "No:1,Yes:0", text}};
     const auto end = std::chrono::steady_clock::now() + timeout;
     for (const auto& program : programs) {
         const auto code = runProgram(program, timeout);
-        if (code) return *code == 0;
+        if (code && *code != kWrongOption) return *code == 0;
         if (std::chrono::steady_clock::now() >= end) return false;
     }
     throw NotAvailable("The server needs zenity, kdialog or xmessage to ask the person at the computer.");
