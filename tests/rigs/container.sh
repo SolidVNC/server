@@ -19,7 +19,7 @@ apt-get install -y -qq --no-install-recommends g++ cmake ninja-build pkg-config 
   gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
   kwin-wayland kwin-common xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \
   libpipewire-0.3-dev libglib2.0-dev libglib2.0-bin libwayland-dev wayland-protocols \
-  libxkbcommon-dev libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev >/dev/null 2>&1
+  libxkbcommon-dev libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev libpam0g-dev >/dev/null 2>&1
 # A container cannot give this capability to a program.
 setcap -r /usr/bin/kwin_wayland || true
 

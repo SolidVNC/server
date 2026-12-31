@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include "settings.h"
+
+#include <charconv>
+#include <type_traits>
+
+#include "access_list.h"
+#include "address_rules.h"
+#include "text.h"
+
+namespace solidvnc::server {
+namespace {
+
+/** The text of one value of an enumeration. */
+template <class Enum>
+struct ValueName {
+    Enum value;
+    std::string_view name;
+};
+
+/** Get the texts of the values. The parameter only selects the enumeration. */
+const std::vector<ValueName<Approval>>& names(Approval) {
+    static const std::vector<ValueName<Approval>> table{{Approval::Never, "never"},
+                                                        {Approval::Always, "always"},
+                                                        {Approval::WhenLoggedOn, "when-logged-on"}};
+    return table;
+}
+
+/** Get the texts of the values. The parameter only selects the enumeration. */
+const std::vector<ValueName<LastUserAction>>& names(LastUserAction) {
+    static const std::vector<ValueName<LastUserAction>> table{{LastUserAction::Nothing, "nothing"},
+                                                              {LastUserAction::Lock, "lock"},
+                                                              {LastUserAction::LogOff, "log-off"}};
+    return table;
+}
+
+/** Get the texts of the values. The parameter only selects the enumeration. */
+const std::vector<ValueName<Encryption>>& names(Encryption) {
+    static const std::vector<ValueName<Encryption>> table{{Encryption::Require256, "require-256"},
+                                                          {Encryption::Require, "require"},
+                                                          {Encryption::Optional, "optional"}};
+    return table;
+}
+
+/**
+ * Find a setting.
+ * @param name  The name.
+ * @throws SettingError  There is no such setting.
+ */
+const SettingInfo& findSetting(std::string_view name) {
+    for (const SettingInfo& info : settingTable()) {
+        if (info.name == name) return info;
+    }
+    throw SettingError("There is no setting with the name \"" + std::string(name) + "\".");
+}
+
+/**
+ * Make the error for a value that is not correct.
+ * @param info      The setting.
+ * @param expected  The values that are correct.
+ */
+SettingError wrongValue(const SettingInfo& info, const std::string& expected) {
+    return SettingError(std::string("The setting \"") + info.name + "\" must be " + expected + ".");
+}
+
+}  // namespace
+
+const std::vector<SettingInfo>& settingTable() {
+    using S = ServerSettings;
+    static const std::vector<SettingInfo> table{
+        {"port", &S::port, "The TCP port for connections.", 1, 65535},
+        {"encryption", &S::encryption, "The smallest protection: require-256, require or optional."},
+        {"addresses", &S::addresses,
+         "The computers that can connect, for example \"+192.168.0.0/16, -*\". Empty permits all."},
+        {"permissions", &S::permissions,
+         "The users that can connect, for example \"alice:admin, @helpers:view\"."},
+        {"blank-screen", &S::blankScreen, "Make the screen black while a user is connected."},
+        {"block-local-input", &S::blockLocalInput,
+         "Stop the local keyboard and mouse while a user is connected."},
+        {"notify", &S::notify, "Show a message when a user connects or disconnects."},
+        {"approval", &S::approval, "Ask the local user: never, always or when-logged-on."},
+        {"approval-seconds", &S::approvalSeconds, "The time to answer. Then the server refuses.", 5, 600},
+        {"idle-minutes", &S::idleMinutes, "Disconnect idle users after this time. 0 is off.", 0, 10080},
+        {"remove-background", &S::removeBackground, "Remove the desktop picture while a user is connected."},
+        {"disable-effects", &S::disableEffects, "Stop the visual effects while a user is connected."},
+        {"last-user", &S::lastUser, "After the last user: nothing, lock or log-off."},
+        {"directx", &S::directX, "Use DirectX to read the screen, where Windows supports it."},
+    };
+    return table;
+}
+
+void setSetting(ServerSettings& settings, std::string_view name, std::string_view value) {
+    const SettingInfo& info = findSetting(name);
+    ServerSettings changed = settings;
+    std::visit(
+        [&](auto member) {
+            auto& target = changed.*member;
+            using Value = std::remove_reference_t<decltype(target)>;
+            if constexpr (std::is_same_v<Value, std::string>) {
+                // A new line would let a value add more settings to the file.
+                if (value.find_first_of("\r\n") != value.npos) throw wrongValue(info, "one line of text");
+                target = value;
+            } else if constexpr (std::is_same_v<Value, bool>) {
+                if (value != "on" && value != "off") throw wrongValue(info, "on or off");
+                target = value == "on";
+            } else if constexpr (std::is_same_v<Value, int>) {
+                int number = 0;
+                const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+                if (error != std::errc{} || end != value.data() + value.size() ||
+                    number < info.minimum || number > info.maximum) {
+                    throw wrongValue(info, "a number from " + std::to_string(info.minimum) + " to " +
+                                               std::to_string(info.maximum));
+                }
+                target = number;
+            } else {
+                std::string expected;
+                for (const auto& entry : names(Value{})) {
+                    if (entry.name == value) {
+                        target = entry.value;
+                        return;
+                    }
+                    expected += (expected.empty() ? "" : ", ") + std::string(entry.name);
+                }
+                throw wrongValue(info, "one of these: " + expected);
+            }
+        },
+        info.member);
+    // The rules have their own grammar. Find an error now, and not at the first connection.
+    static_cast<void>(AddressRules(changed.addresses));
+    static_cast<void>(AccessList(changed.permissions));
+    settings = std::move(changed);
+}
+
+std::string getSetting(const ServerSettings& settings, const SettingInfo& info) {
+    return std::visit(
+        [&](auto member) -> std::string {
+            const auto& value = settings.*member;
+            using Value = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_same_v<Value, std::string>) {
+                return value;
+            } else if constexpr (std::is_same_v<Value, bool>) {
+                return value ? "on" : "off";
+            } else if constexpr (std::is_same_v<Value, int>) {
+                return std::to_string(value);
+            } else {
+                for (const auto& entry : names(value)) {
+                    if (entry.value == value) return std::string(entry.name);
+                }
+                return {};
+            }
+        },
+        info.member);
+}
+
+ServerSettings parseSettings(std::string_view text) {
+    ServerSettings settings;
+    int number = 0;
+    for (const std::string_view line : split(text, "\n")) {
+        ++number;
+        const std::string_view content = trim(line);
+        if (content.empty() || content.front() == '#') continue;
+        try {
+            const std::size_t sign = content.find('=');
+            if (sign == content.npos) throw SettingError("The character \"=\" is missing.");
+            setSetting(settings, trim(content.substr(0, sign)), trim(content.substr(sign + 1)));
+        } catch (const SettingError& error) {
+            throw SettingError("Line " + std::to_string(number) + ": " + error.what());
+        }
+    }
+    return settings;
+}
+
+std::string formatSettings(const ServerSettings& settings) {
+    std::string text;
+    for (const SettingInfo& info : settingTable()) {
+        text += std::string("# ") + info.help + "\n" + info.name + " = " + getSetting(settings, info) + "\n\n";
+    }
+    return text;
+}
+
+}  // namespace solidvnc::server

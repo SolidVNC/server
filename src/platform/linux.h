@@ -7,6 +7,13 @@
 
 namespace solidvnc::server {
 
+/** The functions that are the same for all Linux desktops. */
+class LinuxPlatform : public Platform {
+public:
+    void lock() override;
+    void logOff() override;
+};
+
 /** Make the platform for an X11 desktop. The variable DISPLAY selects it. */
 std::unique_ptr<Platform> makeX11Platform();
 

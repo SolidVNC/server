@@ -496,6 +496,22 @@ public:
         if (!lockScreen) throw NotAvailable("This macOS has no function to lock the screen.");
         if (const int error = lockScreen()) throw std::runtime_error("SACLockScreenImmediate gives " + std::to_string(error));
     }
+
+    void logOff() override {
+        // The program loginwindow does the usual log-off steps after this event.
+        NSAppleEventDescriptor* target =
+            [NSAppleEventDescriptor descriptorWithBundleIdentifier:@"com.apple.loginwindow"];
+        NSAppleEventDescriptor* event =
+            [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
+                                                     eventID:kAEReallyLogOut
+                                            targetDescriptor:target
+                                                    returnID:kAutoGenerateReturnID
+                                               transactionID:kAnyTransactionID];
+        NSError* error = nil;
+        if (![event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:&error]) {
+            throw NotPermitted(error.localizedDescription.UTF8String);
+        }
+    }
 };
 
 }  // namespace

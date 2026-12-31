@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The accounts of Linux and macOS. PAM examines the password with the rules
+// of the system, thus LDAP and other directories also work.
+#include "accounts.h"
+
+#include <grp.h>
+#include <pwd.h>
+#include <security/pam_appl.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+
+namespace solidvnc::server {
+namespace {
+
+constexpr const char* kService = "solidvnc";  ///< The name of the file in /etc/pam.d.
+
+/**
+ * Give the password to PAM.
+ * @param count     The number of messages.
+ * @param messages  The messages.
+ * @param answers   Gets the answers. PAM releases them with free().
+ * @param data      The password.
+ */
+int answerQuestions(int count, const pam_message** messages, pam_response** answers, void* data) {
+    if (count <= 0 || count > PAM_MAX_NUM_MSG) return PAM_CONV_ERR;
+    auto* list = static_cast<pam_response*>(std::calloc(static_cast<std::size_t>(count), sizeof(pam_response)));
+    if (!list) return PAM_BUF_ERR;
+    for (int i = 0; i < count; ++i) {
+        // Another question, for example for a code, gets no answer. The sign-in then fails.
+        if (messages[i]->msg_style == PAM_PROMPT_ECHO_OFF) list[i].resp = strdup(static_cast<const char*>(data));
+    }
+    *answers = list;
+    return PAM_SUCCESS;
+}
+
+/** One PAM session. The destructor closes it. */
+class PamSession {
+public:
+    /**
+     * Start the session.
+     * @param request  The data from the client. It must exist longer than this object.
+     */
+    explicit PamSession(const SignInRequest& request)
+        : conversation_{answerQuestions, const_cast<char*>(request.password.c_str())} {
+        result_ = pam_start(kService, request.user.c_str(), &conversation_, &handle_);
+        if (result_ == PAM_SUCCESS) result_ = pam_set_item(handle_, PAM_RHOST, request.address.c_str());
+    }
+    ~PamSession() {
+        if (handle_) pam_end(handle_, result_);
+    }
+    PamSession(const PamSession&) = delete;
+    PamSession& operator=(const PamSession&) = delete;
+
+    /**
+     * Examine the password, and if the account can be used now.
+     * @return The name of the account, or nothing.
+     */
+    std::optional<std::string> verify() {
+        if (result_ == PAM_SUCCESS) result_ = pam_authenticate(handle_, PAM_DISALLOW_NULL_AUTHTOK | PAM_SILENT);
+        if (result_ == PAM_SUCCESS) result_ = pam_acct_mgmt(handle_, PAM_DISALLOW_NULL_AUTHTOK | PAM_SILENT);
+        // PAM can change the name, for example if it accepts an email address.
+        const void* name = nullptr;
+        if (result_ == PAM_SUCCESS) result_ = pam_get_item(handle_, PAM_USER, &name);
+        if (result_ != PAM_SUCCESS || !name) return std::nullopt;
+        return static_cast<const char*>(name);
+    }
+
+private:
+    pam_conv conversation_;
+    pam_handle_t* handle_ = nullptr;
+    int result_;
+};
+
+/**
+ * Get the names of the groups of a user.
+ * @param user  The user.
+ */
+std::vector<std::string> groupsOf(const passwd& user) {
+#ifdef __APPLE__
+    using GroupId = int;
+#else
+    using GroupId = gid_t;
+#endif
+    int count = 64;
+    std::vector<GroupId> ids(static_cast<std::size_t>(count));
+    const auto primary = static_cast<GroupId>(user.pw_gid);
+    // macOS does not always give the necessary size, thus double it.
+    while (getgrouplist(user.pw_name, primary, ids.data(), &count) < 0 && ids.size() < 65536) {
+        count = static_cast<int>(ids.size() * 2);
+        ids.resize(static_cast<std::size_t>(count));
+    }
+    ids.resize(std::min(ids.size(), static_cast<std::size_t>(count)));
+    std::vector<std::string> names;
+    std::vector<char> buffer(65536);
+    for (const GroupId id : ids) {
+        group entry{};
+        group* found = nullptr;
+        if (getgrgid_r(static_cast<gid_t>(id), &entry, buffer.data(), buffer.size(), &found) == 0 && found) {
+            names.emplace_back(found->gr_name);
+        }
+    }
+    return names;
+}
+
+/**
+ * Get an account from the list of the system.
+ * @param find  Calls getpwnam_r or getpwuid_r.
+ */
+template <class Find>
+std::optional<Account> lookUp(Find find) {
+    passwd entry{};
+    passwd* found = nullptr;
+    std::vector<char> buffer(65536);
+    if (find(&entry, buffer.data(), buffer.size(), &found) != 0 || !found) return std::nullopt;
+    return Account{found->pw_name, groupsOf(*found)};
+}
+
+}  // namespace
+
+std::optional<Account> signIn(const SignInRequest& request) {
+    // The functions of C stop at a zero byte, thus they would see a different text.
+    const auto usable = [](const std::string& text) { return !text.empty() && text.find('\0') == text.npos; };
+    if (!usable(request.user) || !usable(request.password)) return std::nullopt;
+    const auto name = PamSession(request).verify();
+    if (!name) return std::nullopt;
+    return lookUp([&](auto... arguments) { return getpwnam_r(name->c_str(), arguments...); });
+}
+
+Account currentAccount() {
+    return lookUp([](auto... arguments) { return getpwuid_r(geteuid(), arguments...); }).value_or(Account{});
+}
+
+}  // namespace solidvnc::server

@@ -161,6 +161,7 @@ public:
     /** Describe the system, one line for each fact. */
     virtual std::vector<std::string> describe() = 0;
 
+    /** Make the methods for the system, with the best one first. */
     virtual std::vector<std::unique_ptr<ScreenCapture>> captures() = 0;
     virtual std::vector<std::unique_ptr<InputSender>> senders() = 0;
     virtual std::vector<EffectEntry> effects() = 0;
@@ -168,6 +169,9 @@ public:
 
     /** Lock the computer, as the setting for the last user does. */
     virtual void lock() = 0;
+
+    /** Log off the current user. Programs with unsaved work can stop this. */
+    virtual void logOff() = 0;
 
     /**
      * Go to the desktop that has the keyboard now, for example the logon screen.

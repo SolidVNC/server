@@ -403,7 +403,7 @@ private:
 };
 
 /** Makes the parts for X11. */
-class X11Platform : public Platform {
+class X11Platform : public LinuxPlatform {
 public:
     std::vector<std::string> describe() override {
         std::vector<std::string> lines = describeLinux();
@@ -433,12 +433,6 @@ public:
     }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<X11Window>(); }
-
-    void lock() override {
-        if (std::system("loginctl lock-session") != 0) {
-            throw NotAvailable("The command loginctl cannot lock the session.");
-        }
-    }
 
 private:
     Connection x_;

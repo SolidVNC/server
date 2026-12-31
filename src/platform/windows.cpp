@@ -572,9 +572,9 @@ public:
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
         std::vector<std::unique_ptr<ScreenCapture>> result;
-        result.push_back(std::make_unique<GdiCapture>("gdi", false));
-        result.push_back(std::make_unique<GdiCapture>("gdi-layered", true));
         result.push_back(makeDxgiCapture());
+        result.push_back(std::make_unique<GdiCapture>("gdi-layered", true));
+        result.push_back(std::make_unique<GdiCapture>("gdi", false));
         return result;
     }
 
@@ -602,6 +602,10 @@ public:
         const auto lockComputer = findFunction<BOOL WINAPI()>("user32.dll", "LockWorkStation");
         if (!lockComputer) throw NotAvailable("This Windows does not have LockWorkStation.");
         if (!lockComputer()) throw windowsError("LockWorkStation");
+    }
+
+    void logOff() override {
+        if (!ExitWindowsEx(EWX_LOGOFF, 0)) throw windowsError("ExitWindowsEx");
     }
 
     std::string followInputDesktop() override {

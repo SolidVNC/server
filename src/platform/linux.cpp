@@ -6,6 +6,26 @@
 #include <sys/utsname.h>
 
 namespace solidvnc::server {
+namespace {
+
+/**
+ * Give a command to the login service of systemd.
+ * @param command  The command, for the shell.
+ * @param action   The action, for the error message.
+ */
+void useLoginService(const char* command, const std::string& action) {
+    if (std::system(command) != 0) throw NotAvailable("The command loginctl cannot " + action + " the session.");
+}
+
+}  // namespace
+
+void LinuxPlatform::lock() { useLoginService("loginctl lock-session", "lock"); }
+
+void LinuxPlatform::logOff() {
+    // Without the number of the session, the command could stop a different one.
+    if (!std::getenv("XDG_SESSION_ID")) throw NotAvailable("The session has no number.");
+    useLoginService("loginctl terminate-session \"$XDG_SESSION_ID\"", "end");
+}
 
 std::vector<std::string> describeLinux() {
     std::vector<std::string> lines;

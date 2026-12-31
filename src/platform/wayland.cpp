@@ -512,7 +512,7 @@ private:
 };
 
 /** Makes the parts for Wayland. */
-class WaylandPlatform : public Platform {
+class WaylandPlatform : public LinuxPlatform {
 public:
     std::vector<std::string> describe() override { return describeLinux(); }
 
@@ -536,12 +536,6 @@ public:
     std::vector<EffectEntry> effects() override { return {}; }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WaylandWindow>(); }
-
-    void lock() override {
-        if (std::system("loginctl lock-session") != 0) {
-            throw NotAvailable("The command loginctl cannot lock the session.");
-        }
-    }
 
 private:
     std::shared_ptr<DesktopSession> portal_ = makePortalSession();

@@ -1,0 +1,3 @@
+# The sign-in of SolidVNC server on macOS.
+auth     required  pam_opendirectory.so
+account  required  pam_opendirectory.so
