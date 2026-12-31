@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include "desktop_session.h"
+
+#include <gio/gunixfdlist.h>
+#include <linux/input-event-codes.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+
+namespace solidvnc::server {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+/**
+ * Change a GLib error to an exception.
+ * @param error  The error. This function releases it.
+ */
+[[noreturn]] void fail(GError* error) {
+    const std::unique_ptr<GError, GLibDelete> owner(error);
+    const std::string text = error->message;
+    if (g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED)) throw NotPermitted(text);
+    if (g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE)) {
+        throw NotAvailable(text);
+    }
+    throw std::runtime_error(text);
+}
+
+/** Waits for one D-Bus signal, and keeps its parameters. */
+class SignalWait {
+public:
+    /**
+     * Start to listen.
+     * @param bus        The connection.
+     * @param interface  The interface that has the signal.
+     * @param signal     The name of the signal.
+     * @param path       The object that sends the signal.
+     */
+    SignalWait(GDBusConnection* bus, const char* interface, const char* signal, const std::string& path)
+        : bus_(bus),
+          id_(g_dbus_connection_signal_subscribe(
+              bus, nullptr, interface, signal, path.c_str(), nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+              [](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant* data,
+                 gpointer self) { static_cast<SignalWait*>(self)->data_.reset(g_variant_ref(data)); },
+              this, nullptr)) {}
+    ~SignalWait() { g_dbus_connection_signal_unsubscribe(bus_, id_); }
+    SignalWait(const SignalWait&) = delete;
+    SignalWait& operator=(const SignalWait&) = delete;
+
+    /**
+     * Wait for the signal.
+     * @param limit  The maximum time.
+     * @return The parameters of the signal.
+     */
+    VariantPointer wait(std::chrono::seconds limit) {
+        const auto end = Clock::now() + limit;
+        while (!data_) {
+            g_main_context_iteration(nullptr, FALSE);
+            if (Clock::now() > end) throw NotPermitted("The desktop did not answer. A permission prompt can be open.");
+            g_usleep(2000);
+        }
+        return std::move(data_);
+    }
+
+private:
+    GDBusConnection* bus_;
+    guint id_;
+    VariantPointer data_;
+};
+
+constexpr char kPortal[] = "org.freedesktop.portal.Desktop";
+constexpr char kPortalPath[] = "/org/freedesktop/portal/desktop";
+constexpr char kRemote[] = "org.freedesktop.portal.RemoteDesktop";
+constexpr char kCast[] = "org.freedesktop.portal.ScreenCast";
+
+/** Uses the portal, which all Wayland desktops can supply. */
+class PortalSession : public DesktopSession {
+public:
+    int pipewire() override {
+        GError* error = nullptr;
+        GUnixFDList* list = nullptr;
+        const VariantPointer answer(g_dbus_connection_call_with_unix_fd_list_sync(
+            bus_.get(), kPortal, kPortalPath, kCast, "OpenPipeWireRemote",
+            g_variant_new("(oa{sv})", session_.c_str(), nullptr), nullptr, G_DBUS_CALL_FLAGS_NONE, -1,
+            nullptr, &list, nullptr, &error));
+        if (!answer) fail(error);
+        const int descriptor = g_unix_fd_list_get(list, 0, nullptr);
+        g_object_unref(list);
+        return descriptor;
+    }
+
+    std::string permission() const override { return permission_; }
+
+    void key(std::uint32_t keysym, bool down) override {
+        notify("NotifyKeyboardKeysym", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, keysym, down));
+    }
+    void move(Point position) override {
+        notify("NotifyPointerMotionAbsolute",
+               g_variant_new("(oa{sv}udd)", session_.c_str(), nullptr, node_, static_cast<double>(position.x),
+                             static_cast<double>(position.y)));
+    }
+    void button(int code, bool down) override {
+        notify("NotifyPointerButton", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, code, down));
+    }
+    void wheel(int steps) override {
+        notify("NotifyPointerAxisDiscrete", g_variant_new("(oa{sv}ui)", session_.c_str(), nullptr, 0u, steps));
+    }
+
+protected:
+    void start() override {
+        // The token of an earlier session replaces the prompt, if the desktop accepts it.
+        const char* path = std::getenv("SHARETRIAL_TOKEN_FILE");
+        std::string token;
+        if (path) std::ifstream(path) >> token;
+
+        GVariantBuilder options;
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "session_handle_token", g_variant_new_string("solidvnc"));
+        VariantPointer answer = request(kRemote, "CreateSession", nullptr, &options);
+        const char* handle = nullptr;
+        if (!g_variant_lookup(answer.get(), "session_handle", "&s", &handle)) {
+            throw std::runtime_error("The portal gives no session.");
+        }
+        session_ = handle;
+
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(3));         // keyboard, pointer
+        g_variant_builder_add(&options, "{sv}", "persist_mode", g_variant_new_uint32(2));  // until revoked
+        if (!token.empty()) g_variant_builder_add(&options, "{sv}", "restore_token", g_variant_new_string(token.c_str()));
+        request(kRemote, "SelectDevices", session_.c_str(), &options);
+
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(1));  // monitors
+        g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(1));
+        request(kCast, "SelectSources", session_.c_str(), &options);
+
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        const auto begin = Clock::now();
+        answer = request(kRemote, "Start", session_.c_str(), &options, true);
+        const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin);
+
+        const VariantPointer streams(g_variant_lookup_value(answer.get(), "streams", G_VARIANT_TYPE("a(ua{sv})")));
+        if (!streams || g_variant_n_children(streams.get()) == 0) {
+            throw NotPermitted("The user did not select a screen.");
+        }
+        g_variant_get_child(streams.get(), 0, "(u@a{sv})", &node_, nullptr);
+        std::uint32_t devices = 0;
+        g_variant_lookup(answer.get(), "devices", "u", &devices);
+        const char* next = nullptr;
+        g_variant_lookup(answer.get(), "restore_token", "&s", &next);
+        if (path && next) std::ofstream(path) << next;
+        permission_ = "permission after " + std::to_string(time.count()) + " ms, " +
+                      (token.empty() ? "no old token" : "old token sent") + ", " +
+                      (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices);
+    }
+
+private:
+    /**
+     * Send input, without a wait for the answer.
+     * @param method      The method of the portal.
+     * @param parameters  The parameters.
+     */
+    void notify(const char* method, GVariant* parameters) {
+        call(kPortal, kPortalPath, kRemote, method, parameters);
+    }
+
+    /**
+     * Call a portal method that answers with a signal.
+     * @param interface  The portal.
+     * @param method     The method.
+     * @param session    The session, or null for a method that has no session.
+     * @param options    The options. This function finishes the builder.
+     * @param parent     True if the method has a parameter for the parent window.
+     * @return The results of the portal.
+     */
+    VariantPointer request(const char* interface, const char* method, const char* session,
+                           GVariantBuilder* options, bool parent = false) {
+        // The portal makes the path of the request from the name of the caller and the token.
+        const std::string token = "request" + std::to_string(++requests_);
+        std::string sender = g_dbus_connection_get_unique_name(bus_.get()) + 1;
+        for (char& letter : sender) if (letter == '.') letter = '_';
+        SignalWait response(bus_.get(), "org.freedesktop.portal.Request", "Response",
+                            "/org/freedesktop/portal/desktop/request/" + sender + "/" + token);
+        g_variant_builder_add(options, "{sv}", "handle_token", g_variant_new_string(token.c_str()));
+        GVariant* parameters = !session ? g_variant_new("(a{sv})", options)
+                               : parent ? g_variant_new("(osa{sv})", session, "", options)
+                                        : g_variant_new("(oa{sv})", session, options);
+        call(kPortal, kPortalPath, interface, method, parameters);
+        const VariantPointer data = response.wait(std::chrono::seconds(60));
+        std::uint32_t code = 0;
+        GVariant* results = nullptr;
+        g_variant_get(data.get(), "(u@a{sv})", &code, &results);
+        VariantPointer owner(results);
+        if (code != 0) throw NotPermitted(std::string(method) + ": the user or the desktop refused.");
+        return owner;
+    }
+
+    std::string session_;
+    std::string permission_;
+    int requests_ = 0;
+};
+
+constexpr char kMutterRemote[] = "org.gnome.Mutter.RemoteDesktop";
+constexpr char kMutterCast[] = "org.gnome.Mutter.ScreenCast";
+
+/** Uses the interface of the GNOME compositor that the GNOME remote desktop service also uses. */
+class MutterSession : public DesktopSession {
+public:
+    std::string permission() const override { return "no prompt"; }
+
+    void key(std::uint32_t keysym, bool down) override {
+        notify("NotifyKeyboardKeysym", g_variant_new("(ub)", keysym, down));
+    }
+    void move(Point position) override {
+        notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", stream_.c_str(), static_cast<double>(position.x),
+                                                            static_cast<double>(position.y)));
+    }
+    void button(int code, bool down) override { notify("NotifyPointerButton", g_variant_new("(ib)", code, down)); }
+    void wheel(int steps) override { notify("NotifyPointerAxisDiscrete", g_variant_new("(ui)", 0u, steps)); }
+
+protected:
+    void start() override {
+        const VariantPointer remote = call(kMutterRemote, "/org/gnome/Mutter/RemoteDesktop", kMutterRemote,
+                                           "CreateSession", nullptr);
+        const char* path = nullptr;
+        g_variant_get(remote.get(), "(&o)", &path);
+        session_ = path;
+        const VariantPointer id = call(kMutterRemote, session_, "org.freedesktop.DBus.Properties", "Get",
+                                       g_variant_new("(ss)", "org.gnome.Mutter.RemoteDesktop.Session", "SessionId"));
+        GVariant* value = nullptr;
+        g_variant_get(id.get(), "(v)", &value);
+        const VariantPointer owner(value);
+
+        GVariantBuilder options;
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "remote-desktop-session-id", value);
+        const VariantPointer cast = call(kMutterCast, "/org/gnome/Mutter/ScreenCast", kMutterCast, "CreateSession",
+                                         g_variant_new("(a{sv})", &options));
+        g_variant_get(cast.get(), "(&o)", &path);
+        const VariantPointer stream = call(kMutterCast, path, "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor",
+                                           g_variant_new("(sa{sv})", "", nullptr));
+        g_variant_get(stream.get(), "(&o)", &path);
+        stream_ = path;
+
+        SignalWait added(bus_.get(), "org.gnome.Mutter.ScreenCast.Stream", "PipeWireStreamAdded", stream_);
+        notify("Start", nullptr);
+        g_variant_get(added.wait(std::chrono::seconds(5)).get(), "(u)", &node_);
+    }
+
+private:
+    /**
+     * Call a method of the session.
+     * @param method      The method.
+     * @param parameters  The parameters, or null.
+     */
+    void notify(const char* method, GVariant* parameters) {
+        call(kMutterRemote, session_, "org.gnome.Mutter.RemoteDesktop.Session", method, parameters);
+    }
+
+    std::string session_;
+    std::string stream_;
+};
+
+/** Sends input through a session. */
+class SessionInput : public InputSender {
+public:
+    SessionInput(std::string name, std::shared_ptr<DesktopSession> session)
+        : InputSender(std::move(name)), session_(std::move(session)) {}
+
+    void open() override { session_->open(); }
+    void key(std::uint32_t keysym, bool down) override { session_->key(keysym, down); }
+    void move(Point position) override { session_->move(position); }
+
+    void button(Button button, bool down) override {
+        if (button >= kWheelUp) {
+            if (down) session_->wheel(button == kWheelUp ? -1 : 1);
+            return;
+        }
+        session_->button(button == kLeft ? BTN_LEFT : button == kMiddle ? BTN_MIDDLE : BTN_RIGHT, down);
+    }
+
+private:
+    std::shared_ptr<DesktopSession> session_;
+};
+
+}  // namespace
+
+DesktopSession::DesktopSession() {
+    GError* error = nullptr;
+    bus_.reset(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error));
+    if (!bus_) fail(error);
+}
+
+void DesktopSession::open() {
+    if (!open_) start();
+    open_ = true;
+}
+
+VariantPointer DesktopSession::call(const char* service, const std::string& path, const char* interface,
+                                    const char* method, GVariant* parameters) {
+    GError* error = nullptr;
+    VariantPointer answer(g_dbus_connection_call_sync(bus_.get(), service, path.c_str(), interface, method, parameters,
+                                                      nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, &error));
+    if (!answer) fail(error);
+    return answer;
+}
+
+std::shared_ptr<DesktopSession> makePortalSession() { return std::make_shared<PortalSession>(); }
+std::shared_ptr<DesktopSession> makeMutterSession() { return std::make_shared<MutterSession>(); }
+
+std::unique_ptr<InputSender> makeSessionInput(std::string name, std::shared_ptr<DesktopSession> session) {
+    return std::make_unique<SessionInput>(std::move(name), std::move(session));
+}
+
+}  // namespace solidvnc::server

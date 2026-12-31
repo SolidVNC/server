@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <windows.h>
+
+#include <memory>
+
+#include "solidvnc/server/platform.h"
+
+namespace solidvnc::server {
+
+/**
+ * Get a function that old versions of Windows do not have.
+ * @param library  The name of the DLL.
+ * @param name     The name of the function.
+ * @return The function, or null.
+ */
+template <typename Function>
+Function* findFunction(const char* library, const char* name) {
+    const HMODULE module = LoadLibraryA(library);
+    return module ? reinterpret_cast<Function*>(reinterpret_cast<void*>(GetProcAddress(module, name))) : nullptr;
+}
+
+/**
+ * Make an exception from the last Windows error.
+ * @param action  The function that did not work.
+ */
+std::runtime_error windowsError(const std::string& action);
+
+/** Make the capture method that uses DirectX. It needs Windows 8 or later. */
+std::unique_ptr<ScreenCapture> makeDxgiCapture();
+
+}  // namespace solidvnc::server

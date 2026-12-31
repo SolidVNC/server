@@ -1,0 +1,631 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// Screen sharing on Windows 95 and later. The program finds each function that
+// is not in Windows 95 when it operates.
+#include "windows.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+namespace solidvnc::server {
+
+std::runtime_error windowsError(const std::string& action) {
+    const DWORD code = GetLastError();
+    const std::string text = action + " gives the Windows error " + std::to_string(code) + ".";
+    if (code == ERROR_ACCESS_DENIED) throw NotPermitted(text);
+    if (code == ERROR_CALL_NOT_IMPLEMENTED) throw NotAvailable(text);
+    return std::runtime_error(text);
+}
+
+namespace {
+
+using std::chrono::milliseconds;
+
+// Values that are not in the headers for old Windows.
+constexpr DWORD kCaptureLayered = 0x40000000;       // CAPTUREBLT
+constexpr DWORD kLayered = 0x00080000;              // WS_EX_LAYERED
+constexpr DWORD kNoActivate = 0x08000000;           // WS_EX_NOACTIVATE
+constexpr DWORD kExcludeFromCapture = 0x11;         // WDA_EXCLUDEFROMCAPTURE
+constexpr DWORD kOpaque = 2;                        // LWA_ALPHA
+constexpr DWORD kInjected = 0x10;                   // LLKHF_INJECTED
+constexpr DWORD kInjectedMouse = 0x01;              // LLMHF_INJECTED
+constexpr UINT kMessageWheel = 0x020A;              // WM_MOUSEWHEEL
+constexpr int kKeyboardHook = 13, kMouseHook = 14;  // WH_KEYBOARD_LL, WH_MOUSE_LL
+
+/**
+ * Tell if this Windows is a version or later.
+ * @param major  The major version.
+ * @param build  The minimum build number, for Windows 10 and 11.
+ */
+bool isWindows(DWORD major, DWORD build = 0) {
+    // GetVersionEx() does not tell the true version on Windows 8.1 and later.
+    using GetVersion = LONG WINAPI(OSVERSIONINFOW*);
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof version;
+    const auto function = findFunction<GetVersion>("ntdll.dll", "RtlGetVersion");
+    if (!function || function(&version) != 0) return LOBYTE(LOWORD(::GetVersion())) >= major && build == 0;
+    return version.dwMajorVersion > major || (version.dwMajorVersion == major && version.dwBuildNumber >= build);
+}
+
+/** Get the name of a window class of this program. */
+constexpr char kClassName[] = "SolidVNCShareTrial";
+
+/**
+ * Process the window messages of this thread.
+ * @param time  The time to wait.
+ */
+void pumpMessages(milliseconds time) {
+    const DWORD start = GetTickCount();
+    const DWORD limit = static_cast<DWORD>(time.count());
+    for (;;) {
+        MSG message;
+        while (PeekMessageA(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageA(&message);
+        }
+        const DWORD used = GetTickCount() - start;
+        if (used >= limit) return;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, limit - used, QS_ALLINPUT);
+    }
+}
+
+/** Reads the screen with BitBlt, which all versions of Windows have. */
+class GdiCapture : public ScreenCapture {
+public:
+    /**
+     * @param name     The name for the report.
+     * @param layered  True to include the windows that are partly transparent.
+     */
+    GdiCapture(std::string name, bool layered) : ScreenCapture(std::move(name)), layered_(layered) {}
+    ~GdiCapture() override { close(); }
+
+    void open() override {
+        close();
+        screen_ = GetDC(nullptr);
+        memory_ = CreateCompatibleDC(screen_);
+        width_ = GetSystemMetrics(SM_CXSCREEN);
+        height_ = GetSystemMetrics(SM_CYSCREEN);
+        BITMAPINFO format{};
+        format.bmiHeader.biSize = sizeof format.bmiHeader;
+        format.bmiHeader.biWidth = width_;
+        format.bmiHeader.biHeight = -height_;  // the first row is at the top
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        bitmap_ = CreateDIBSection(screen_, &format, DIB_RGB_COLORS, &pixels_, nullptr, 0);
+        if (!bitmap_) throw windowsError("CreateDIBSection");
+        previous_ = SelectObject(memory_, bitmap_);
+    }
+
+    bool grab(Image& image, milliseconds) override {
+        if (!BitBlt(memory_, 0, 0, width_, height_, screen_, 0, 0, SRCCOPY | (layered_ ? kCaptureLayered : 0))) {
+            throw windowsError("BitBlt");
+        }
+        GdiFlush();
+        image.copyFrom(pixels_, width_ * 4, width_, height_);
+        return true;
+    }
+
+    std::string detail() const override {
+        return std::to_string(GetDeviceCaps(screen_, BITSPIXEL)) + "-bit screen";
+    }
+
+private:
+    /** Release the bitmap. */
+    void close() {
+        if (bitmap_) {
+            SelectObject(memory_, previous_);
+            DeleteObject(bitmap_);
+            bitmap_ = nullptr;
+        }
+        if (memory_) DeleteDC(std::exchange(memory_, nullptr));
+        if (screen_) ReleaseDC(nullptr, std::exchange(screen_, nullptr));
+    }
+
+    const bool layered_;
+    HDC screen_ = nullptr;
+    HDC memory_ = nullptr;
+    HBITMAP bitmap_ = nullptr;
+    HGDIOBJ previous_ = nullptr;
+    void* pixels_ = nullptr;
+    int width_ = 0;
+    int height_ = 0;
+};
+
+/** The conversion from VNC input to Windows input. A derived class sends the result. */
+class WindowsInput : public InputSender {
+public:
+    using InputSender::InputSender;
+
+    void key(std::uint32_t keysym, bool down) override {
+        BYTE code = 0;
+        switch (keysym) {
+            case 0xFFE1: code = VK_SHIFT; break;
+            case 0xFF0D: code = VK_RETURN; break;
+            case 0xFF1B: code = VK_ESCAPE; break;
+            default: code = LOBYTE(VkKeyScanA(static_cast<char>(keysym)));
+        }
+        sendKey(code, static_cast<BYTE>(MapVirtualKeyA(code, 0)), down ? 0 : KEYEVENTF_KEYUP);
+    }
+
+    void move(Point position) override {
+        // Windows uses 65536 steps for the width and for the height of the screen.
+        const auto scale = [](int value, int size) { return (value * 65536 + size / 2) / size + 1; };
+        sendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, scale(position.x, GetSystemMetrics(SM_CXSCREEN)),
+                  scale(position.y, GetSystemMetrics(SM_CYSCREEN)), 0);
+    }
+
+    void button(Button button, bool down) override {
+        switch (button) {
+            case kLeft: sendMouse(down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP, 0, 0, 0); break;
+            case kMiddle: sendMouse(down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP, 0, 0, 0); break;
+            case kRight: sendMouse(down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP, 0, 0, 0); break;
+            default:
+                if (down) sendMouse(0x0800 /* MOUSEEVENTF_WHEEL */, 0, 0, button == kWheelUp ? 120 : -120);
+        }
+    }
+
+protected:
+    virtual void sendKey(BYTE code, BYTE scan, DWORD flags) = 0;
+    virtual void sendMouse(DWORD flags, LONG x, LONG y, LONG data) = 0;
+};
+
+/** Sends input with the functions of Windows 95. */
+class EventInput : public WindowsInput {
+public:
+    EventInput() : WindowsInput("mouse_event") {}
+    void open() override {}
+
+protected:
+    void sendKey(BYTE code, BYTE scan, DWORD flags) override { keybd_event(code, scan, flags, 0); }
+    void sendMouse(DWORD flags, LONG x, LONG y, LONG data) override {
+        mouse_event(flags, static_cast<DWORD>(x), static_cast<DWORD>(y), static_cast<DWORD>(data), 0);
+    }
+};
+
+/** Sends input with SendInput, which tells if Windows refuses the input. */
+class SendInputSender : public WindowsInput {
+public:
+    SendInputSender() : WindowsInput("SendInput") {}
+
+    void open() override {
+        send_ = findFunction<UINT WINAPI(UINT, INPUT*, int)>("user32.dll", "SendInput");
+        if (!send_) throw NotAvailable("This Windows does not have SendInput.");
+    }
+
+protected:
+    void sendKey(BYTE code, BYTE scan, DWORD flags) override {
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = code;
+        input.ki.wScan = scan;
+        input.ki.dwFlags = flags;
+        send(input);
+    }
+    void sendMouse(DWORD flags, LONG x, LONG y, LONG data) override {
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dx = x;
+        input.mi.dy = y;
+        input.mi.mouseData = static_cast<DWORD>(data);
+        input.mi.dwFlags = flags;
+        send(input);
+    }
+
+private:
+    /**
+     * Send one event.
+     * @param input  The event.
+     */
+    void send(INPUT& input) {
+        if (send_(1, &input, sizeof input) != 1) throw windowsError("SendInput");
+    }
+
+    UINT(WINAPI* send_)(UINT, INPUT*, int) = nullptr;
+};
+
+/**
+ * Covers the screen with a black window that the capture does not show.
+ *
+ * Windows 10 version 2004 and later can exclude a window from all captures.
+ * In older versions, a layered window is not in a usual BitBlt, but only when
+ * the desktop composition (Aero) is off.
+ */
+class CoverWindow : public SessionEffect {
+public:
+    CoverWindow() : SessionEffect("cover-window") {}
+
+    void apply() override {
+        const auto setAlpha = findFunction<BOOL WINAPI(HWND, COLORREF, BYTE, DWORD)>("user32.dll", "SetLayeredWindowAttributes");
+        if (!setAlpha) throw NotAvailable("This Windows has no layered windows.");
+        window_ = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | kLayered | kNoActivate, kClassName,
+                                  "SolidVNC cover", WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN),
+                                  GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+        if (!window_) throw windowsError("CreateWindowEx");
+        setAlpha(window_, 0, 255, kOpaque);
+        excluded_ = false;
+        const auto setAffinity = findFunction<BOOL WINAPI(HWND, DWORD)>("user32.dll", "SetWindowDisplayAffinity");
+        // Versions before 2004 show a black area in the capture, thus do not use the function there.
+        if (setAffinity && isWindows(10, 19041)) excluded_ = setAffinity(window_, kExcludeFromCapture);
+        ShowWindow(window_, SW_SHOWNOACTIVATE);
+        UpdateWindow(window_);
+    }
+
+    void restore() override { DestroyWindow(std::exchange(window_, nullptr)); }
+
+    std::string evidence() override {
+        if (!window_ || !IsWindowVisible(window_)) return "";
+        return excluded_ ? "a black window covers the screen, and Windows excludes it from the capture"
+                         : "a black layered window covers the screen";
+    }
+
+private:
+    HWND window_ = nullptr;
+    bool excluded_ = false;
+};
+
+/** Stops the local input with BlockInput. Windows Vista and later need an administrator. */
+class BlockInputEffect : public SessionEffect {
+public:
+    BlockInputEffect() : SessionEffect("BlockInput") {}
+
+    void apply() override {
+        block_ = findFunction<BOOL WINAPI(BOOL)>("user32.dll", "BlockInput");
+        if (!block_) throw NotAvailable("This Windows does not have BlockInput.");
+        if (!block_(TRUE)) throw windowsError("BlockInput");
+        active_ = true;
+    }
+    void restore() override {
+        block_(FALSE);
+        active_ = false;
+    }
+    std::string evidence() override { return active_ ? "Windows accepted BlockInput" : ""; }
+
+private:
+    BOOL(WINAPI* block_)(BOOL) = nullptr;
+    bool active_ = false;
+};
+
+/** Stops the local input with hooks, which remove each event that no program made. */
+class HookBlock : public SessionEffect {
+public:
+    HookBlock() : SessionEffect("input-hooks") {}
+
+    void apply() override {
+        const HINSTANCE module = GetModuleHandleA(nullptr);
+        keyboard_ = SetWindowsHookExA(kKeyboardHook, filter<kInjected, 8>, module, 0);
+        mouse_ = SetWindowsHookExA(kMouseHook, filter<kInjectedMouse, 12>, module, 0);
+        if (!keyboard_ || !mouse_) {
+            restore();
+            throw NotAvailable("This Windows has no low-level input hooks.");
+        }
+    }
+    void restore() override {
+        if (keyboard_) UnhookWindowsHookEx(std::exchange(keyboard_, nullptr));
+        if (mouse_) UnhookWindowsHookEx(std::exchange(mouse_, nullptr));
+    }
+    std::string evidence() override {
+        return keyboard_ && mouse_ ? "the hooks operate, " + std::to_string(removed_) + " local events removed" : "";
+    }
+
+private:
+    /**
+     * Remove one event if it comes from a real keyboard or mouse.
+     * @tparam Flag    The bit that shows the input of a program.
+     * @tparam Offset  The position of the flags in the event data.
+     */
+    template <DWORD Flag, int Offset>
+    static LRESULT CALLBACK filter(int code, WPARAM message, LPARAM data) {
+        const DWORD flags = *reinterpret_cast<const DWORD*>(data + Offset);
+        if (code == HC_ACTION && !(flags & Flag)) {
+            ++removed_;
+            return 1;
+        }
+        return CallNextHookEx(nullptr, code, message, data);
+    }
+
+    HHOOK keyboard_ = nullptr;
+    HHOOK mouse_ = nullptr;
+    static inline int removed_ = 0;
+};
+
+/** Removes the desktop picture. Windows does not save the change, thus it ends at the latest at the next logon. */
+class NoWallpaper : public SessionEffect {
+public:
+    NoWallpaper() : SessionEffect("wallpaper") {}
+
+    void apply() override {
+        saved_ = current();
+        if (saved_.empty()) detail_ = "there was no picture to remove";
+        else detail_ = "Windows reports no desktop picture";
+        char none[] = "";
+        if (!SystemParametersInfoA(SPI_SETDESKWALLPAPER, 0, none, SPIF_SENDCHANGE)) {
+            throw windowsError("SystemParametersInfo");
+        }
+        active_ = true;
+    }
+    void restore() override {
+        SystemParametersInfoA(SPI_SETDESKWALLPAPER, 0, saved_.data(), SPIF_SENDCHANGE);
+        active_ = false;
+        failed_ = current() != saved_;
+    }
+    std::string evidence() override { return (active_ && current().empty()) || failed_ ? detail_ : ""; }
+
+private:
+    /** Get the path of the desktop picture. */
+    static std::string current() {
+        // The function to read the picture is not in Windows 95 and NT 4. The registry has it in all versions.
+        char path[MAX_PATH] = "";
+        if (SystemParametersInfoA(0x0073 /* SPI_GETDESKWALLPAPER */, sizeof path, path, 0)) return path;
+        HKEY key = nullptr;
+        DWORD size = sizeof path;
+        if (RegOpenKeyExA(HKEY_CURRENT_USER, "Control Panel\\Desktop", 0, KEY_READ, &key) == ERROR_SUCCESS) {
+            RegQueryValueExA(key, "Wallpaper", nullptr, nullptr, reinterpret_cast<BYTE*>(path), &size);
+            RegCloseKey(key);
+        }
+        return path;
+    }
+
+    std::string saved_, detail_;
+    bool active_ = false;
+    bool failed_ = false;
+};
+
+/** Stops the animations and the other effects. Windows does not save the change. */
+class NoVisualEffects : public SessionEffect {
+public:
+    NoVisualEffects() : SessionEffect("animations") {}
+
+    void apply() override {
+        for (Setting& setting : settings_) {
+            setting.known = SystemParametersInfoA(setting.get, 0, &setting.saved, 0);
+            if (setting.known) set(setting, FALSE);
+        }
+        animation_.cbSize = sizeof animation_;
+        SystemParametersInfoA(SPI_GETANIMATION, sizeof animation_, &animation_, 0);
+        ANIMATIONINFO none{sizeof none, 0};
+        SystemParametersInfoA(SPI_SETANIMATION, sizeof none, &none, SPIF_SENDCHANGE);
+        active_ = true;
+    }
+    void restore() override {
+        for (const Setting& setting : settings_) if (setting.known) set(setting, setting.saved);
+        SystemParametersInfoA(SPI_SETANIMATION, sizeof animation_, &animation_, SPIF_SENDCHANGE);
+        active_ = false;
+    }
+    std::string evidence() override {
+        int known = 0, off = 0, same = 0;
+        for (const Setting& setting : settings_) {
+            BOOL value = FALSE;
+            if (!setting.known || !SystemParametersInfoA(setting.get, 0, &value, 0)) continue;
+            ++known;
+            off += !value;
+            same += !value == !setting.saved;
+        }
+        if (!active_) return same == known ? "" : "some effects are different";
+        return off == known ? std::to_string(off + 1) + " types of effects are off" : "";
+    }
+
+private:
+    /** One effect that Windows can switch on and off. */
+    struct Setting {
+        UINT get;
+        UINT set;
+        bool direct;  ///< True if the new value replaces the pointer parameter.
+        BOOL saved = FALSE;
+        bool known = false;
+    };
+
+    /**
+     * Switch one effect.
+     * @param setting  The effect.
+     * @param value    True to switch it on.
+     */
+    static void set(const Setting& setting, BOOL value) {
+        SystemParametersInfoA(setting.set, setting.direct ? 0 : static_cast<UINT>(value),
+                              setting.direct ? reinterpret_cast<void*>(static_cast<INT_PTR>(value)) : nullptr, SPIF_SENDCHANGE);
+    }
+
+    Setting settings_[6] = {
+        {SPI_GETDRAGFULLWINDOWS, SPI_SETDRAGFULLWINDOWS, false},
+        {0x1002, 0x1003, true},  // menu animation
+        {0x1004, 0x1005, true},  // combo box animation
+        {0x1006, 0x1007, true},  // smooth list scrolling
+        {0x1024, 0x1025, true},  // shadow of windows
+        {0x1042, 0x1043, true},  // animations in windows, from Vista
+    };
+    ANIMATIONINFO animation_{};
+    bool active_ = false;
+};
+
+/** A window that is above all other windows. */
+class WindowsWindow : public TestWindow {
+public:
+    WindowsWindow() {
+        window_ = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kClassName, "sharetrial", WS_POPUP, area_.x, area_.y,
+                                  area_.width, area_.height, nullptr, nullptr, GetModuleHandleA(nullptr), this);
+        if (!window_) throw windowsError("CreateWindowEx");
+        ShowWindow(window_, SW_SHOW);
+        SetForegroundWindow(window_);
+    }
+    ~WindowsWindow() override { DestroyWindow(window_); }
+
+    void draw(const std::uint32_t (&colors)[4]) override {
+        std::copy(colors, colors + 4, colors_);
+        InvalidateRect(window_, nullptr, FALSE);
+        UpdateWindow(window_);
+        GdiFlush();
+    }
+    void pump(milliseconds time) override { pumpMessages(time); }
+    Rect area() const override { return area_; }
+
+    /**
+     * Process one message.
+     * @return True if the message is complete.
+     */
+    bool handle(UINT message, WPARAM first, LPARAM second) {
+        switch (message) {
+            case WM_PAINT: paint(); return true;
+            case WM_MOUSEMOVE:
+                received.pointer = {area_.x + static_cast<short>(LOWORD(second)), area_.y + static_cast<short>(HIWORD(second))};
+                return true;
+            case WM_LBUTTONDOWN:
+                received.buttons |= kLeft;
+                SetForegroundWindow(window_);
+                SetFocus(window_);
+                return true;
+            case WM_MBUTTONDOWN: received.buttons |= kMiddle; return true;
+            case WM_RBUTTONDOWN: received.buttons |= kRight; return true;
+            case kMessageWheel:
+                received.buttons |= static_cast<short>(HIWORD(first)) > 0 ? kWheelUp : kWheelDown;
+                return true;
+            case WM_CHAR: received.text += static_cast<char>(first); return true;
+            default: return false;
+        }
+    }
+
+private:
+    /** Draw the four areas. */
+    void paint() {
+        PAINTSTRUCT context;
+        BeginPaint(window_, &context);
+        for (int i = 0; i < 4; ++i) {
+            const int x = i % 2 * area_.width / 2, y = i / 2 * area_.height / 2;
+            const RECT area{x, y, x + area_.width / 2, y + area_.height / 2};
+            const std::uint32_t color = colors_[i];
+            const HBRUSH brush = CreateSolidBrush(RGB(color >> 16 & 255, color >> 8 & 255, color & 255));
+            FillRect(context.hdc, &area, brush);
+            DeleteObject(brush);
+        }
+        EndPaint(window_, &context);
+    }
+
+    HWND window_ = nullptr;
+    Rect area_{80, 80, 480, 320};
+    std::uint32_t colors_[4] = {};
+};
+
+/** Receives the messages of the windows of this program. */
+LRESULT CALLBACK windowProcedure(HWND handle, UINT message, WPARAM first, LPARAM second) {
+    // Windows 95 does not have the 64-bit names of these functions, but the macros select the correct ones.
+    if (message == WM_NCCREATE) {
+        const auto data = reinterpret_cast<const CREATESTRUCTA*>(second);
+        SetWindowLongPtrA(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(data->lpCreateParams));
+    }
+    const auto window = reinterpret_cast<WindowsWindow*>(GetWindowLongPtrA(handle, GWLP_USERDATA));
+    if (window && window->handle(message, first, second)) return 0;
+    return DefWindowProcA(handle, message, first, second);
+}
+
+/**
+ * Get the name of a desktop or a window station.
+ * @param object  The desktop or the window station.
+ */
+std::string objectName(HANDLE object) {
+    char name[128] = "";
+    DWORD size = 0;
+    return GetUserObjectInformationA(object, UOI_NAME, name, sizeof name, &size) ? name : "no name";
+}
+
+/** Makes the parts for Windows. */
+class WindowsPlatform : public Platform {
+public:
+    WindowsPlatform() {
+        // Without this call, Windows gives a scaled picture on a monitor with a high resolution.
+        if (const auto setAware = findFunction<BOOL WINAPI()>("user32.dll", "SetProcessDPIAware")) setAware();
+        WNDCLASSA description{};
+        description.lpfnWndProc = windowProcedure;
+        description.hInstance = GetModuleHandleA(nullptr);
+        description.hCursor = LoadCursorA(nullptr, reinterpret_cast<LPCSTR>(IDC_ARROW));
+        description.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        description.lpszClassName = kClassName;
+        if (!RegisterClassA(&description)) throw windowsError("RegisterClass");
+    }
+
+    std::vector<std::string> describe() override {
+        std::vector<std::string> lines;
+        using GetVersion = LONG WINAPI(OSVERSIONINFOW*);
+        OSVERSIONINFOW version{};
+        version.dwOSVersionInfoSize = sizeof version;
+        const auto function = findFunction<GetVersion>("ntdll.dll", "RtlGetVersion");
+        char text[160];
+        if (function && function(&version) == 0) {
+            std::snprintf(text, sizeof text, "Windows %lu.%lu, build %lu", version.dwMajorVersion, version.dwMinorVersion,
+                          version.dwBuildNumber);
+        } else {
+            const DWORD old = ::GetVersion();
+            std::snprintf(text, sizeof text, "Windows %s %d.%02d", old & 0x80000000 ? "9x" : "NT", LOBYTE(LOWORD(old)),
+                          HIBYTE(LOWORD(old)));
+        }
+        lines.push_back(text);
+        BOOL composed = FALSE;
+        if (const auto isComposed = findFunction<HRESULT WINAPI(BOOL*)>("dwmapi.dll", "DwmIsCompositionEnabled")) {
+            isComposed(&composed);
+        }
+        std::snprintf(text, sizeof text, "Desktop composition: %s. Remote session: %s. Screen: %dx%d, %d bits.",
+                      composed ? "on" : "off", GetSystemMetrics(0x1000) ? "yes" : "no", GetSystemMetrics(SM_CXSCREEN),
+                      GetSystemMetrics(SM_CYSCREEN), screenDepth());
+        lines.push_back(text);
+        const auto isAdministrator = findFunction<BOOL WINAPI()>("shell32.dll", "IsUserAnAdmin");
+        lines.push_back(std::string("Administrator: ") + (!isAdministrator ? "not known" : isAdministrator() ? "yes" : "no"));
+        return lines;
+    }
+
+    std::vector<std::unique_ptr<ScreenCapture>> captures() override {
+        std::vector<std::unique_ptr<ScreenCapture>> result;
+        result.push_back(std::make_unique<GdiCapture>("gdi", false));
+        result.push_back(std::make_unique<GdiCapture>("gdi-layered", true));
+        result.push_back(makeDxgiCapture());
+        return result;
+    }
+
+    std::vector<std::unique_ptr<InputSender>> senders() override {
+        std::vector<std::unique_ptr<InputSender>> result;
+        result.push_back(std::make_unique<SendInputSender>());
+        result.push_back(std::make_unique<EventInput>());
+        return result;
+    }
+
+    std::vector<EffectEntry> effects() override {
+        using Kind = EffectEntry::Kind;
+        std::vector<EffectEntry> result;
+        result.push_back({Kind::Blank, std::make_unique<CoverWindow>()});
+        result.push_back({Kind::BlockInput, std::make_unique<BlockInputEffect>()});
+        result.push_back({Kind::BlockInput, std::make_unique<HookBlock>()});
+        result.push_back({Kind::Background, std::make_unique<NoWallpaper>()});
+        result.push_back({Kind::VisualEffects, std::make_unique<NoVisualEffects>()});
+        return result;
+    }
+
+    std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WindowsWindow>(); }
+
+    void lock() override {
+        const auto lockComputer = findFunction<BOOL WINAPI()>("user32.dll", "LockWorkStation");
+        if (!lockComputer) throw NotAvailable("This Windows does not have LockWorkStation.");
+        if (!lockComputer()) throw windowsError("LockWorkStation");
+    }
+
+    std::string followInputDesktop() override {
+        const HWINSTA station = OpenWindowStationA("WinSta0", FALSE, MAXIMUM_ALLOWED);
+        if (!station) throw windowsError("OpenWindowStation");
+        if (!SetProcessWindowStation(station)) throw windowsError("SetProcessWindowStation");
+        const HDESK desktop = OpenInputDesktop(0, FALSE, MAXIMUM_ALLOWED);
+        if (!desktop) throw windowsError("OpenInputDesktop");
+        if (!SetThreadDesktop(desktop)) throw windowsError("SetThreadDesktop");
+        return objectName(station) + "\\" + objectName(desktop);
+    }
+
+private:
+    /** Get the number of bits for each pixel of the screen. */
+    static int screenDepth() {
+        const HDC screen = GetDC(nullptr);
+        const int depth = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
+        ReleaseDC(nullptr, screen);
+        return depth;
+    }
+};
+
+}  // namespace
+
+std::unique_ptr<Platform> makePlatform() { return std::make_unique<WindowsPlatform>(); }
+
+}  // namespace solidvnc::server

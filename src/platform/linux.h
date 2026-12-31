@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <memory>
+
+#include "solidvnc/server/platform.h"
+
+namespace solidvnc::server {
+
+/** Make the platform for an X11 desktop. The variable DISPLAY selects it. */
+std::unique_ptr<Platform> makeX11Platform();
+
+/** Make the platform for a Wayland desktop. The variable WAYLAND_DISPLAY selects it. */
+std::unique_ptr<Platform> makeWaylandPlatform();
+
+/** Describe the Linux distribution and the desktop, one line for each fact. */
+std::vector<std::string> describeLinux();
+
+}  // namespace solidvnc::server

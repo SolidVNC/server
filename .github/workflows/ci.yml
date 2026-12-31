@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# A pull request builds and examines only the systems that changed. A merge to
+# main does all of them. Refer to docs/sharetrial.md.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Find the systems that the change has an effect on.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.find.outputs.linux }}
+      windows: ${{ steps.find.outputs.windows }}
+      macos: ${{ steps.find.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: find
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          files=$([ -z "$BASE" ] || git diff --name-only "$BASE...HEAD")
+          # Write true if there is no pull request, or if a file agrees with the pattern.
+          #   $1  The system.
+          #   $2  The pattern of its files.
+          select_system() {
+            local result=false
+            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/platform|\.github/|include/|src/[^/]*$|tools/|$2)" <<<"$files"; then
+              result=true
+            fi
+            echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
+          }
+          select_system linux 'src/platform/(linux|x11|wayland|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
+          select_system windows 'src/platform/(windows|dxgi)|cmake/clang-retro|tests/windows/'
+          select_system macos 'src/platform/macos'
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway \
+            gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
+            libxrandr-dev libxi-dev libxext-dev
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build
+      - name: X11
+        run: xvfb-run -s '-screen 0 1280x720x24' build/sharetrial
+      - name: Wayland, sway
+        run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
+      - name: Wayland, GNOME
+        run: tests/rigs/wayland.sh gnome build/sharetrial --only mutter
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-linux
+          path: /tmp/solidvnc-rig
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Windows 95 to 11, with the clang-retro compiler.
+  windows-build:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - { target: win95, sysroot: win9x-msvcrt }
+          - { target: winxp, sysroot: win2k-xp }
+          - { target: win7-x64, sysroot: win-vista-x64 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Find the clang-retro release
+        id: release
+        run: |
+          sudo apt-get install -y -qq ninja-build
+          curl -fsSL --retry 3 -o sums \
+            https://github.com/clang-retro/toolchain/releases/download/nightly/SHA256SUMS
+          echo "key=$(sha256sum sums | cut -c1-16)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: toolchain
+        with:
+          path: ~/.local/opt/clang-retro
+          key: clang-retro-${{ matrix.sysroot }}-${{ steps.release.outputs.key }}
+      - name: Install clang-retro
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: curl -fsSL --retry 3 https://clang-retro.github.io/install.sh | sh -s -- ${{ matrix.sysroot }}
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }}
+          cmake --build build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sharetrial-${{ matrix.target }}
+          path: build/sharetrial.exe
+          retention-days: 30
+
+  windows:
+    needs: windows-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: programs
+      - name: Share the desktop
+        shell: pwsh
+        run: tests/windows/run.ps1 -Programs programs -Pictures pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build --parallel
+      - name: Share the desktop
+        run: |
+          mkdir -p pictures
+          build/sharetrial --save pictures/ --lock
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # One result for the branch rules. A job that did not run is not a failure.
+  result:
+    if: always()
+    needs: [changes, linux, windows-build, windows, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

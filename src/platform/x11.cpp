@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// Screen sharing on an X11 desktop.
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/XInput2.h>
+#include <X11/extensions/XShm.h>
+#include <X11/extensions/XTest.h>
+#include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xrandr.h>
+#include <X11/keysym.h>
+#include <poll.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <thread>
+#include <utility>
+
+#include "linux.h"
+
+namespace solidvnc::server {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using std::chrono::milliseconds;
+
+/** A connection to the X server. */
+class Connection {
+public:
+    Connection() : display(XOpenDisplay(nullptr)) {
+        if (!display) throw NotPermitted("The X server does not accept the connection.");
+    }
+    ~Connection() { XCloseDisplay(display); }
+    Connection(const Connection&) = delete;
+    Connection& operator=(const Connection&) = delete;
+
+    Window root() const { return DefaultRootWindow(display); }
+    int width() const { return DisplayWidth(display, DefaultScreen(display)); }
+    int height() const { return DisplayHeight(display, DefaultScreen(display)); }
+
+    /**
+     * Wait for an event.
+     * @param time  The maximum time.
+     * @return True if there is an event.
+     */
+    bool wait(milliseconds time) const {
+        if (XPending(display)) return true;
+        pollfd descriptor{ConnectionNumber(display), POLLIN, 0};
+        poll(&descriptor, 1, static_cast<int>(std::max<long long>(time.count(), 0)));
+        return XPending(display) > 0;
+    }
+
+    Display* const display;
+};
+
+/** Mixin for a part that has its own connection to the X server. */
+class WithConnection {
+protected:
+    /** Get the connection, and open it the first time. */
+    Connection& x() {
+        if (!connection_) connection_ = std::make_unique<Connection>();
+        return *connection_;
+    }
+    Display* display() { return x().display; }
+
+private:
+    std::unique_ptr<Connection> connection_;
+};
+
+/** Reads the screen through the network protocol. It also works with a remote X server. */
+class PlainCapture : public ScreenCapture, protected WithConnection {
+public:
+    PlainCapture() : ScreenCapture("x11-getimage") {}
+    void open() override { x(); }
+
+    bool grab(Image& image, milliseconds) override {
+        XImage* picture = XGetImage(display(), x().root(), 0, 0, static_cast<unsigned>(x().width()),
+                                    static_cast<unsigned>(x().height()), AllPlanes, ZPixmap);
+        if (!picture) throw std::runtime_error("XGetImage gives no picture.");
+        const bool usable = picture->bits_per_pixel == 32;
+        if (usable) image.copyFrom(picture->data, picture->bytes_per_line, picture->width, picture->height);
+        XDestroyImage(picture);
+        if (!usable) throw NotAvailable("The screen does not have 32 bits for each pixel.");
+        return true;
+    }
+};
+
+/** Reads the screen through shared memory, and only after the X server reports a change. */
+class SharedCapture : public ScreenCapture, protected WithConnection {
+public:
+    SharedCapture() : ScreenCapture("x11-shm-damage") {}
+    ~SharedCapture() override { close(); }
+
+    void open() override {
+        close();
+        int error = 0;
+        if (!XShmQueryExtension(display())) throw NotAvailable("The X server has no MIT-SHM extension.");
+        if (!XDamageQueryExtension(display(), &damageEvent_, &error)) {
+            throw NotAvailable("The X server has no DAMAGE extension.");
+        }
+        const int screen = DefaultScreen(display());
+        picture_ = XShmCreateImage(display(), DefaultVisual(display(), screen),
+                                   static_cast<unsigned>(DefaultDepth(display(), screen)), ZPixmap,
+                                   nullptr, &segment_, static_cast<unsigned>(x().width()),
+                                   static_cast<unsigned>(x().height()));
+        if (!picture_ || picture_->bits_per_pixel != 32) {
+            throw NotAvailable("The screen does not have 32 bits for each pixel.");
+        }
+        segment_.shmid = shmget(IPC_PRIVATE, static_cast<std::size_t>(picture_->bytes_per_line) *
+                                static_cast<std::size_t>(picture_->height), IPC_CREAT | 0600);
+        segment_.shmaddr = picture_->data = static_cast<char*>(shmat(segment_.shmid, nullptr, 0));
+        segment_.readOnly = False;
+        XShmAttach(display(), &segment_);
+        XSync(display(), False);
+        // The system removes the memory after the two programs detach it.
+        shmctl(segment_.shmid, IPC_RMID, nullptr);
+        damage_ = XDamageCreate(display(), x().root(), XDamageReportNonEmpty);
+        first_ = true;
+    }
+
+    bool grab(Image& image, milliseconds timeout) override {
+        const auto end = Clock::now() + timeout;
+        bool changed = std::exchange(first_, false);
+        while (!changed && x().wait(std::chrono::duration_cast<milliseconds>(end - Clock::now()))) {
+            XEvent event;
+            XNextEvent(display(), &event);
+            changed = event.type == damageEvent_ + XDamageNotify;
+        }
+        if (!changed) return false;
+        XDamageSubtract(display(), damage_, None, None);
+        XShmGetImage(display(), x().root(), picture_, 0, 0, AllPlanes);
+        image.copyFrom(picture_->data, picture_->bytes_per_line, picture_->width, picture_->height);
+        return true;
+    }
+
+    bool reportsChanges() const override { return true; }
+
+private:
+    /** Release the shared memory. */
+    void close() {
+        if (!picture_) return;
+        XDamageDestroy(display(), damage_);
+        XShmDetach(display(), &segment_);
+        XSync(display(), False);
+        shmdt(segment_.shmaddr);
+        picture_->data = nullptr;
+        XDestroyImage(picture_);
+        picture_ = nullptr;
+    }
+
+    XImage* picture_ = nullptr;
+    XShmSegmentInfo segment_{};
+    Damage damage_ = 0;
+    int damageEvent_ = 0;
+    bool first_ = true;
+};
+
+/** Sends input with the XTEST extension. */
+class TestExtensionInput : public InputSender, protected WithConnection {
+public:
+    TestExtensionInput() : InputSender("x11-xtest") {}
+
+    void open() override {
+        int number = 0;
+        if (!XTestQueryExtension(display(), &number, &number, &number, &number)) {
+            throw NotAvailable("The X server has no XTEST extension.");
+        }
+    }
+
+    void key(std::uint32_t keysym, bool down) override {
+        const KeyCode code = XKeysymToKeycode(display(), keysym);
+        if (!code) throw std::runtime_error("The keyboard layout does not have this key.");
+        XTestFakeKeyEvent(display(), code, down, CurrentTime);
+        XFlush(display());
+    }
+
+    void move(Point position) override {
+        XTestFakeMotionEvent(display(), -1, position.x, position.y, CurrentTime);
+        XFlush(display());
+    }
+
+    void button(Button button, bool down) override {
+        // X11 numbers the buttons 1 to 5. The VNC protocol has one bit for each.
+        unsigned number = 1;
+        while (1u << (number - 1) != button) ++number;
+        if (button >= kWheelUp && !down) return;
+        XTestFakeButtonEvent(display(), number, down, CurrentTime);
+        if (button >= kWheelUp) XTestFakeButtonEvent(display(), number, False, CurrentTime);
+        XFlush(display());
+    }
+};
+
+/** Makes the monitors black with the gamma tables. The captured picture does not change. */
+class GammaBlank : public SessionEffect, protected WithConnection {
+public:
+    GammaBlank() : SessionEffect("x11-gamma") {}
+
+    void apply() override {
+        // A table that is black before the change shows a driver that does not use it.
+        if (!evidence().empty()) throw NotAvailable("The graphics driver does not use the gamma tables.");
+        forEachMonitor([this](RRCrtc monitor, XRRCrtcGamma* gamma) {
+            saved_[monitor].assign(gamma->red, gamma->red + gamma->size);
+            saved_[monitor].insert(saved_[monitor].end(), gamma->green, gamma->green + gamma->size);
+            saved_[monitor].insert(saved_[monitor].end(), gamma->blue, gamma->blue + gamma->size);
+            std::fill_n(gamma->red, gamma->size, 0);
+            std::fill_n(gamma->green, gamma->size, 0);
+            std::fill_n(gamma->blue, gamma->size, 0);
+            XRRSetCrtcGamma(display(), monitor, gamma);
+        });
+        if (saved_.empty()) throw NotAvailable("The graphics driver has no gamma tables.");
+        XSync(display(), False);
+    }
+
+    void restore() override {
+        forEachMonitor([this](RRCrtc monitor, XRRCrtcGamma* gamma) {
+            const std::vector<unsigned short>& saved = saved_[monitor];
+            if (saved.size() != static_cast<std::size_t>(gamma->size) * 3) return;
+            std::copy_n(saved.begin(), gamma->size, gamma->red);
+            std::copy_n(saved.begin() + gamma->size, gamma->size, gamma->green);
+            std::copy_n(saved.begin() + gamma->size * 2, gamma->size, gamma->blue);
+            XRRSetCrtcGamma(display(), monitor, gamma);
+        });
+        saved_.clear();
+        XSync(display(), False);
+    }
+
+    std::string evidence() override {
+        int black = 0, total = 0;
+        forEachMonitor([&](RRCrtc, XRRCrtcGamma* gamma) {
+            ++total;
+            black += gamma->red[gamma->size - 1] == 0 && gamma->green[gamma->size - 1] == 0;
+        });
+        return black && black == total ? "the gamma tables of all monitors are black" : "";
+    }
+
+private:
+    /**
+     * Do work for each monitor that operates.
+     * @param work  Gets the monitor and its gamma table.
+     */
+    template <typename Work>
+    void forEachMonitor(Work work) {
+        XRRScreenResources* resources = XRRGetScreenResourcesCurrent(display(), x().root());
+        for (int i = 0; resources && i < resources->ncrtc; ++i) {
+            if (XRRGetCrtcGammaSize(display(), resources->crtcs[i]) == 0) continue;
+            XRRCrtcGamma* gamma = XRRGetCrtcGamma(display(), resources->crtcs[i]);
+            if (gamma) work(resources->crtcs[i], gamma);
+            XRRFreeGamma(gamma);
+        }
+        if (resources) XRRFreeScreenResources(resources);
+    }
+
+    std::map<RRCrtc, std::vector<unsigned short>> saved_;
+};
+
+/** Disables the local keyboards and mouses. The XTEST devices continue to operate. */
+class DisableDevices : public SessionEffect, protected WithConnection {
+public:
+    DisableDevices() : SessionEffect("x11-disable-devices") {}
+
+    void apply() override {
+        int opcode = 0, event = 0, error = 0;
+        if (!XQueryExtension(display(), "XInputExtension", &opcode, &event, &error)) {
+            throw NotAvailable("The X server has no XInput extension.");
+        }
+        for (const int device : localDevices()) {
+            if (enabled(device)) disabled_.push_back(device);
+            setEnabled(device, false);
+        }
+        if (disabled_.empty()) throw NotAvailable("There is no local keyboard or mouse to disable.");
+    }
+
+    void restore() override {
+        for (const int device : disabled_) setEnabled(device, true);
+        disabled_.clear();
+    }
+
+    std::string evidence() override {
+        const std::vector<int> devices = localDevices();
+        if (std::any_of(devices.begin(), devices.end(), [this](int device) { return enabled(device); })) return "";
+        return std::to_string(devices.size()) + " local devices are disabled";
+    }
+
+private:
+    /** Get the numbers of the devices that are not a part of the XTEST extension. */
+    std::vector<int> localDevices() {
+        std::vector<int> result;
+        int count = 0;
+        XIDeviceInfo* devices = XIQueryDevice(display(), XIAllDevices, &count);
+        for (int i = 0; i < count; ++i) {
+            const std::string name = devices[i].name;
+            const bool slave = devices[i].use == XISlaveKeyboard || devices[i].use == XISlavePointer ||
+                               devices[i].use == XIFloatingSlave;
+            if (slave && name.find("XTEST") == std::string::npos) result.push_back(devices[i].deviceid);
+        }
+        XIFreeDeviceInfo(devices);
+        return result;
+    }
+
+    /** Get the property that enables a device. */
+    Atom property() { return XInternAtom(display(), "Device Enabled", False); }
+
+    /**
+     * Tell if a device is enabled.
+     * @param device  The number of the device.
+     */
+    bool enabled(int device) {
+        Atom type = 0;
+        int format = 0;
+        unsigned long count = 0, more = 0;
+        unsigned char* data = nullptr;
+        XIGetProperty(display(), device, property(), 0, 1, False, XA_INTEGER, &type, &format, &count, &more, &data);
+        const bool result = data && count == 1 && *data;
+        XFree(data);
+        return result;
+    }
+
+    /**
+     * Enable or disable a device.
+     * @param device  The number of the device.
+     * @param enable  True to enable it.
+     */
+    void setEnabled(int device, bool enable) {
+        unsigned char value = enable;
+        XIChangeProperty(display(), device, property(), XA_INTEGER, 8, PropModeReplace, &value, 1);
+        XSync(display(), False);
+    }
+
+    std::vector<int> disabled_;
+};
+
+/** A window that is above all other windows. */
+class X11Window : public TestWindow {
+public:
+    X11Window() {
+        XSetWindowAttributes attributes{};
+        attributes.override_redirect = True;
+        attributes.event_mask = KeyPressMask | ButtonPressMask | PointerMotionMask | ExposureMask;
+        window_ = XCreateWindow(x_.display, x_.root(), area_.x, area_.y, static_cast<unsigned>(area_.width),
+                                static_cast<unsigned>(area_.height), 0, CopyFromParent, InputOutput,
+                                CopyFromParent, CWOverrideRedirect | CWEventMask, &attributes);
+        XMapRaised(x_.display, window_);
+        context_ = XCreateGC(x_.display, window_, 0, nullptr);
+    }
+
+    void draw(const std::uint32_t (&colors)[4]) override {
+        std::copy(colors, colors + 4, colors_);
+        paint();
+    }
+
+    void pump(milliseconds time) override {
+        for (const auto end = Clock::now() + time;;) {
+            const auto left = std::chrono::duration_cast<milliseconds>(end - Clock::now());
+            if (left.count() < 0 || !x_.wait(left)) return;
+            XEvent event;
+            XNextEvent(x_.display, &event);
+            handle(event);
+        }
+    }
+
+    Rect area() const override { return area_; }
+
+private:
+    /** Draw the four areas. */
+    void paint() {
+        const unsigned width = static_cast<unsigned>(area_.width / 2);
+        const unsigned height = static_cast<unsigned>(area_.height / 2);
+        for (int i = 0; i < 4; ++i) {
+            XSetForeground(x_.display, context_, colors_[i]);
+            XFillRectangle(x_.display, window_, context_, i % 2 * area_.width / 2,
+                           i / 2 * area_.height / 2, width, height);
+        }
+        XFlush(x_.display);
+    }
+
+    /**
+     * Record the input from one event.
+     * @param event  The event.
+     */
+    void handle(XEvent& event) {
+        if (event.type == Expose) paint();
+        if (event.type == MotionNotify) received.pointer = {event.xmotion.x_root, event.xmotion.y_root};
+        if (event.type == ButtonPress) {
+            received.buttons |= 1u << (event.xbutton.button - 1);
+            XSetInputFocus(x_.display, window_, RevertToParent, CurrentTime);
+        }
+        if (event.type == KeyPress) {
+            char text[8];
+            const int size = XLookupString(&event.xkey, text, sizeof text, nullptr, nullptr);
+            received.text.append(text, static_cast<std::size_t>(size));
+        }
+    }
+
+    Connection x_;
+    Window window_ = 0;
+    GC context_ = nullptr;
+    Rect area_{80, 80, 480, 320};
+    std::uint32_t colors_[4] = {};
+};
+
+/** Makes the parts for X11. */
+class X11Platform : public Platform {
+public:
+    std::vector<std::string> describe() override {
+        std::vector<std::string> lines = describeLinux();
+        lines.push_back(std::string("X server: ") + ServerVendor(x_.display) + " " +
+                        std::to_string(VendorRelease(x_.display)));
+        return lines;
+    }
+
+    std::vector<std::unique_ptr<ScreenCapture>> captures() override {
+        std::vector<std::unique_ptr<ScreenCapture>> result;
+        result.push_back(std::make_unique<SharedCapture>());
+        result.push_back(std::make_unique<PlainCapture>());
+        return result;
+    }
+
+    std::vector<std::unique_ptr<InputSender>> senders() override {
+        std::vector<std::unique_ptr<InputSender>> result;
+        result.push_back(std::make_unique<TestExtensionInput>());
+        return result;
+    }
+
+    std::vector<EffectEntry> effects() override {
+        std::vector<EffectEntry> result;
+        result.push_back({EffectEntry::Kind::Blank, std::make_unique<GammaBlank>()});
+        result.push_back({EffectEntry::Kind::BlockInput, std::make_unique<DisableDevices>()});
+        return result;
+    }
+
+    std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<X11Window>(); }
+
+    void lock() override {
+        if (std::system("loginctl lock-session") != 0) {
+            throw NotAvailable("The command loginctl cannot lock the session.");
+        }
+    }
+
+private:
+    Connection x_;
+};
+
+}  // namespace
+
+std::unique_ptr<Platform> makeX11Platform() { return std::make_unique<X11Platform>(); }
+
+}  // namespace solidvnc::server
