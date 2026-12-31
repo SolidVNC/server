@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include <windows.h>
+#include <afxres.h>
+#include "window/resource.h"
+
+IDR_MAINFRAME ICON "window/res/solidvnc.ico"
+IDI_READY_LIGHT ICON "window/res/ready-light.ico"
+IDI_CONNECTED_LIGHT ICON "window/res/connected-light.ico"
+IDI_PROBLEM_LIGHT ICON "window/res/problem-light.ico"
+IDI_READY_DARK ICON "window/res/ready-dark.ico"
+IDI_CONNECTED_DARK ICON "window/res/connected-dark.ico"
+IDI_PROBLEM_DARK ICON "window/res/problem-dark.ico"
+// 24 is RT_MANIFEST. llvm-rc cannot read the macro.
+1 24 "window/res/solidvnc.manifest"
+
+// The menu of the window. The icon in the notification area has it too.
+IDR_MENU MENU
+BEGIN
+  POPUP "Server"
+  BEGIN
+    MENUITEM "&Open SolidVNC Server", ID_SERVER_OPEN
+    MENUITEM "&Settings...", ID_SERVER_SETTINGS
+    MENUITEM "&Disconnect all users", ID_SERVER_DISCONNECT
+    MENUITEM SEPARATOR
+    MENUITEM "Start with the &computer...", ID_SERVER_SERVICE
+    MENUITEM "&About SolidVNC Server...", ID_SERVER_ABOUT
+    MENUITEM SEPARATOR
+    MENUITEM "E&xit", ID_SERVER_EXIT
+  END
+END
+
+IDD_SERVER DIALOGEX 0, 0, 404, 232
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "SolidVNC Server"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  LTEXT "", IDC_STATE, 262, 7, 112, 14
+  PUSHBUTTON "&Menu", IDC_MENU, 382, 7, 14, 14, BS_OWNERDRAW
+
+  LTEXT "Connectivity", IDC_CONNECTIVITY, 14, 36, 180, 20
+  LTEXT "", IDC_ADDRESS_ICON, 14, 63, 12, 12
+  EDITTEXT IDC_ADDRESS, 34, 64, 160, 10, ES_READONLY | ES_AUTOHSCROLL | NOT WS_BORDER
+  LTEXT "", IDC_ADDRESS_TEXT, 34, 77, 160, 28, SS_NOPREFIX
+  PUSHBUTTON "&Other ways to connect", IDC_OTHER, 34, 106, 160, 11, BS_OWNERDRAW
+  EDITTEXT IDC_OTHER_LIST, 34, 119, 160, 42, ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | NOT WS_BORDER
+  PUSHBUTTON "&Start with the computer (administrator)", IDC_START_SERVICE, 34, 106, 160, 11, BS_OWNERDRAW
+  PUSHBUTTON "Share only &this desktop, until you log off", IDC_START_USER, 34, 121, 160, 11, BS_OWNERDRAW
+  LTEXT "", IDC_GUESTS_ICON, 14, 166, 12, 12
+  LTEXT "", IDC_GUESTS, 34, 167, 160, 10
+  LTEXT "", IDC_GUEST_LIST, 34, 180, 160, 28, SS_NOPREFIX
+  PUSHBUTTON "&Disconnect all users", IDC_DISCONNECT, 34, 211, 160, 11, BS_OWNERDRAW
+
+  LTEXT "", IDC_DIVIDER, 206, 38, 1, 182
+
+  LTEXT "Security", IDC_SECURITY, 220, 36, 170, 20
+  LTEXT "", IDC_IDENTITY_ICON, 220, 63, 12, 12
+  LTEXT "Identity check", IDC_IDENTITY, 240, 64, 152, 10
+  LTEXT "Before the first connection, the client shows these values. They must be the same.", IDC_IDENTITY_TEXT, 240, 77, 152, 18
+  EDITTEXT IDC_CATCHPHRASE, 240, 99, 152, 10, ES_READONLY | ES_AUTOHSCROLL | NOT WS_BORDER
+  EDITTEXT IDC_SIGNATURE, 240, 111, 152, 28, ES_READONLY | ES_MULTILINE | NOT WS_BORDER
+  LTEXT "", IDC_SIGN_IN_ICON, 220, 146, 12, 12
+  LTEXT "Authentication", IDC_SIGN_IN, 240, 147, 152, 10
+  LTEXT "Sign in with a user name and a password of this computer.", IDC_SIGN_IN_TEXT, 240, 160, 152, 18
+  LTEXT "", IDC_ENCRYPTION_ICON, 220, 184, 12, 12
+  LTEXT "Encryption", IDC_ENCRYPTION, 240, 185, 152, 10
+  LTEXT "", IDC_ENCRYPTION_TEXT, 240, 198, 152, 18
+END
+
+IDD_CONNECTIONS_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Connections"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  LTEXT "&Port:", -1, 7, 10, 70, 10
+  EDITTEXT IDC_PORT, 80, 8, 40, 13, ES_NUMBER | ES_AUTOHSCROLL
+  LTEXT "&Encryption:", -1, 7, 28, 70, 10
+  COMBOBOX IDC_ENCRYPTION_MODE, 80, 26, 163, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+  LTEXT "&Computers:", -1, 7, 46, 70, 10
+  EDITTEXT IDC_ADDRESS_RULES, 80, 44, 163, 13, ES_AUTOHSCROLL
+  LTEXT "For example +192.168.0.0/16, -*. If the field is empty, all computers can connect.", -1, 80, 60, 163, 18
+  LTEXT "&Accept:", -1, 7, 86, 70, 10
+  COMBOBOX IDC_APPROVAL, 80, 84, 163, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+  LTEXT "&Refuse after:", -1, 7, 104, 70, 10
+  EDITTEXT IDC_APPROVAL_SECONDS, 80, 102, 40, 13, ES_NUMBER | ES_AUTOHSCROLL
+  LTEXT "seconds without an answer", -1, 125, 104, 118, 10
+  LTEXT "&Disconnect after:", -1, 7, 122, 70, 10
+  EDITTEXT IDC_IDLE_MINUTES, 80, 120, 40, 13, ES_NUMBER | ES_AUTOHSCROLL
+  LTEXT "minutes without input (0 is off)", -1, 125, 122, 118, 10
+  AUTOCHECKBOX "&Show a message when a user connects or disconnects", IDC_NOTIFY, 7, 142, 236, 10
+END
+
+IDD_USERS_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Users"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  LTEXT "&Users and groups:", -1, 7, 8, 110, 10
+  LISTBOX IDC_USER_LIST, 7, 20, 110, 92, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+  PUSHBUTTON "&Remove", IDC_USER_REMOVE, 7, 116, 50, 14
+  LTEXT "&Name (@ for a group, * for all):", -1, 7, 138, 110, 10
+  EDITTEXT IDC_USER_NAME, 7, 150, 110, 13, ES_AUTOHSCROLL
+  PUSHBUTTON "&Add", IDC_USER_ADD, 122, 149, 50, 14
+  GROUPBOX "This user can", -1, 126, 8, 117, 104
+  AUTOCHECKBOX "&See the screen", IDC_MAY_VIEW, 134, 22, 104, 10
+  AUTOCHECKBOX "Use the &keyboard", IDC_MAY_TYPE, 134, 38, 104, 10
+  AUTOCHECKBOX "Use the &mouse", IDC_MAY_POINT, 134, 54, 104, 10
+  AUTOCHECKBOX "&Copy and paste", IDC_MAY_COPY, 134, 70, 104, 10
+  AUTOCHECKBOX "Connect without a &question", IDC_MAY_SKIP, 134, 86, 104, 10
+  LTEXT "", IDC_USERS_EMPTY, 126, 117, 117, 28
+END
+
+IDD_PRIVACY_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Privacy"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  GROUPBOX "While a user is connected", -1, 7, 6, 236, 60
+  AUTOCHECKBOX "Make the screen of this computer &black", IDC_BLANK_SCREEN, 15, 20, 220, 10
+  AUTOCHECKBOX "Stop the keyboard and the mouse of this &computer", IDC_BLOCK_INPUT, 15, 34, 220, 10
+  LTEXT "If the system does not permit this, the server tells the user.", -1, 15, 50, 220, 10
+  LTEXT "&After the last user:", -1, 7, 78, 80, 10
+  COMBOBOX IDC_LAST_USER, 90, 76, 153, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+  AUTOCHECKBOX "&Unlock the computer with the sign-in of the user", IDC_PASS_SIGN_IN, 7, 98, 236, 10
+  LTEXT "This is only for a server that starts with the computer. The server does not keep the password.", -1, 19, 111, 224, 18
+END
+
+IDD_DESKTOP_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Desktop"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  GROUPBOX "While a user is connected", -1, 7, 6, 236, 46
+  AUTOCHECKBOX "&Remove the desktop picture", IDC_REMOVE_BACKGROUND, 15, 20, 220, 10
+  AUTOCHECKBOX "&Stop the visual effects", IDC_DISABLE_EFFECTS, 15, 34, 220, 10
+  AUTOCHECKBOX "Use &DirectX to read the screen (Windows 8 and later)", IDC_DIRECTX, 7, 62, 236, 10
+END
+
+STRINGTABLE
+BEGIN
+  IDR_MAINFRAME "SolidVNC Server"
+END

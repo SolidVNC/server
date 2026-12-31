@@ -111,6 +111,8 @@ private:
             const auto [end, error] = std::from_chars(guest.data(), guest.data() + guest.size(), number);
             if (error != std::errc{} || end != guest.data() + guest.size()) throw std::runtime_error("The number is not correct.");
             target_.disconnect(number);
+        } else if (request.type == "stop") {
+            target_.stop();
         } else {
             throw std::runtime_error("This server does not know the request \"" + request.type + "\".");
         }

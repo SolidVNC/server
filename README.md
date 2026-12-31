@@ -10,8 +10,12 @@ control it from a different place. It is a part of
 can connect with the SolidVNC client or with TigerVNC, and sign in with a user
 name and a password of the computer. The connection has 256-bit encryption.
 
-**It is not ready for daily use.** It shares only the desktop of the user that
-starts it, and there is no window for the settings.
+A window shows the address, the identity check and the connected users, and
+changes the settings. The server can start with the computer and show the logon
+screen, or share only your desktop.
+
+**It is not ready for daily use.** The tests of the service on macOS and on
+some versions of Windows are not complete.
 
 **The trials work on current Windows, macOS and Linux.** macOS and most Linux
 desktops first ask the person at the computer for permission.
@@ -26,6 +30,8 @@ Windows.
 - [Who can connect](docs/access.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
+- [The settings window](docs/window.md)
+- [The channel to the window](docs/control-channel.md)
 - [The channel to the helper](docs/helper-channel.md)
 - [How to use the trial program](docs/sharetrial.md)
 - [How to contribute](CONTRIBUTING.md)

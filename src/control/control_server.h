@@ -38,6 +38,12 @@ public:
      * @param guest  The number of the connection, or 0 for all of them.
      */
     virtual void disconnect(int guest) = 0;
+
+    /**
+     * Stop the server.
+     * @throws std::exception  Only the system can stop a service.
+     */
+    virtual void stop() = 0;
 };
 
 /** Answers the windows and the commands that connect to the server on this computer. */

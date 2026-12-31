@@ -31,6 +31,7 @@ jobs:
       linux: ${{ steps.find.outputs.linux }}
       windows: ${{ steps.find.outputs.windows }}
       macos: ${{ steps.find.outputs.macos }}
+      window: ${{ steps.find.outputs.window }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,14 +46,17 @@ jobs:
           #   $2  The pattern of its files.
           select_system() {
             local result=false
-            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/(platform|tests|dependencies)|src/(service|server)/|packaging/|tests/(service|support)/|tests/[^/]*$|\.github/|include/|src/[^/]*$|tools/|$2)" <<<"$files"; then
+            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/dependencies|\.github/|src/control/|$2)" <<<"$files"; then
               result=true
             fi
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
-          select_system linux 'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
-          select_system windows 'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
-          select_system macos 'src/platform/(macos|keyboard_input)|tests/rigs/(connect|service-macos)'
+          # The files of the server for all systems.
+          server='cmake/(platform|tests)|src/(service|server)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
+          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
+          select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
+          select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|service-macos)'
+          select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
 
   linux:
     needs: changes
@@ -168,10 +172,55 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Windows 95 to 11, with the clang-retro compiler.
-  windows-build:
+  # The settings window on Linux.
+  window-linux:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.window == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: window-linux-${{ github.sha }}
+          restore-keys: window-linux-
+      # The MFC library changes only when the version of the client changes.
+      - uses: actions/cache@v6
+        with:
+          path: .mfc
+          key: mfc-linux-${{ hashFiles('cmake/dependencies.cmake') }}
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build clang llvm libx11-dev \
+            xvfb xdotool imagemagick fonts-liberation libpam0g-dev libsystemd-dev libxtst-dev \
+            libxdamage-dev libxrandr-dev libxi-dev libxext-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libpipewire-0.3-dev libglib2.0-dev
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+            -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build --target solidvnc-server solidvnc-server-window
+      - name: Test the window
+        run: tests/window/run.sh build pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-window-linux
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Windows 95 to 11, with the clang-retro compiler. For macOS, it builds only the window.
+  retro-build:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.window == 'true'
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -179,6 +228,8 @@ jobs:
           - { target: win95, sysroot: win9x-msvcrt }
           - { target: winxp, sysroot: win2k-xp }
           - { target: win7-x64, sysroot: win-vista-x64 }
+          - { target: macos11-arm64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
+          - { target: macos11-x86_64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
     steps:
       - uses: actions/checkout@v7
       - name: Find the clang-retro release
@@ -200,6 +251,10 @@ jobs:
             ~/.cache/ccache
           key: ccache-${{ matrix.target }}-${{ github.sha }}
           restore-keys: ccache-${{ matrix.target }}-
+      - uses: actions/cache@v6
+        with:
+          path: .mfc
+          key: mfc-${{ matrix.target }}-${{ hashFiles('cmake/dependencies.cmake') }}-${{ steps.release.outputs.key }}
       - name: Install clang-retro
         if: steps.toolchain.outputs.cache-hit != 'true'
         run: curl -fsSL --retry 3 https://clang-retro.github.io/install.sh | sh -s -- ${{ matrix.sysroot }}
@@ -207,8 +262,16 @@ jobs:
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
             -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }} \
+            -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc ${{ matrix.options }} \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build
+      # MFC has functions with Unicode names that the program does not use.
+      - name: Examine the imports for Windows 95
+        if: matrix.target == 'win95'
+        run: |
+          tool=$(find ~/.local/opt/clang-retro -name check-imports.py | head -n 1)
+          python3 "$tool" build/solidvnc-server.exe build/sharetrial.exe
+          python3 "$tool" --allow-unicode build/solidvnc-server-window.exe
       - uses: actions/upload-artifact@v7
         with:
           name: sharetrial-${{ matrix.target }}
@@ -216,13 +279,50 @@ jobs:
             build/sharetrial.exe
             build/test_service.exe
             build/solidvnc-server.exe
+            build/solidvnc-server-window
+            build/solidvnc-server-window.exe
             build/vncprobe.exe
             build/sendkeys.exe
             build/solidvnc-logon.dll
           retention-days: 30
 
+  # The settings window on current systems.
+  window:
+    needs: [changes, retro-build]
+    if: needs.changes.outputs.window == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: winxp, os: windows-2025 }
+          - { target: win7-x64, os: windows-2025 }
+          - { target: macos11-arm64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: sharetrial-${{ matrix.target }}
+          path: programs
+      - name: Test the window
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh tests/window/windows.ps1 -Programs programs -Pictures pictures
+          else
+            tests/window/macos.sh programs/solidvnc-server-window pictures
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-window-${{ matrix.target }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
   windows:
-    needs: windows-build
+    needs: [changes, retro-build]
+    if: needs.changes.outputs.windows == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -324,7 +424,7 @@ jobs:
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, unit, wayland, windows-build, windows, macos]
+    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

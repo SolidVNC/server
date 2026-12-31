@@ -10,7 +10,7 @@ include(FetchContent)
 # To use a local copy, set FETCHCONTENT_SOURCE_DIR_SOLIDVNC_CORE.
 FetchContent_Declare(solidvnc_core
   GIT_REPOSITORY https://github.com/SolidVNC/core.git
-  GIT_TAG 46d8d3d4405a309deb7eedccdb363f9ee0ab1271
+  GIT_TAG bde86dd6b5912843d14e438fa3d3a93c12e3ee35
   EXCLUDE_FROM_ALL)
 
 # Get the core without its own tests. They have the same options as this
@@ -32,4 +32,20 @@ if(SOLIDVNC_TESTS)
     SOURCE_SUBDIR solidvnc-not-used
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(doctest)
+endif()
+
+# The settings window has the same appearance as the client, and uses its MFC
+# library. Get the client without its programs and tests.
+if(SOLIDVNC_WINDOW)
+  FetchContent_Declare(solidvnc_client
+    GIT_REPOSITORY https://github.com/SolidVNC/client.git
+    GIT_TAG 407ae4e5562e260e2422239014365f893589e13b
+    EXCLUDE_FROM_ALL)
+  function(solidvnc_get_client)
+    foreach(option TESTS BENCH)
+      set(SOLIDVNC_${option} OFF)
+    endforeach()
+    FetchContent_MakeAvailable(solidvnc_client)
+  endfunction()
+  solidvnc_get_client()
 endif()

@@ -36,7 +36,7 @@ void ServerHost::run(const std::atomic<bool>& stop) {
         report(std::string("The settings window cannot connect. ") + error.what());
     }
     std::string reported;
-    while (!stop) {
+    while (!mustStop()) {
         again_ = false;
         try {
             if (!credentials_) {
@@ -140,6 +140,11 @@ void ServerHost::change(const ControlMessage& change) {
 void ServerHost::disconnect(int guest) {
     const std::scoped_lock lock(mutex_);
     if (server_) server_->disconnect(guest);
+}
+
+void ServerHost::stop() {
+    if (mode_ == ServerMode::Service) throw std::runtime_error("Use --uninstall to stop the service.");
+    stopWanted_ = true;
 }
 
 void ServerHost::onGuestsChanged() {

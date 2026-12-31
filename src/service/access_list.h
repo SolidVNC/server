@@ -42,6 +42,30 @@ constexpr bool permits(Permission set, Permission item) {
            static_cast<std::uint32_t>(item);
 }
 
+/** One entry of the setting "permissions". */
+struct AccessEntry {
+    std::string name;  ///< A user name, "@" and a group name, or "*" for all users.
+    Permission permission = Permission::None;
+
+    bool operator==(const AccessEntry&) const = default;
+};
+
+/**
+ * Read the entries of the setting "permissions".
+ *
+ * An entry has a name. Then comes ":" and a preset (none, view, normal or
+ * admin) or a list of permissions, for example "alice:view+clipboard".
+ * @param text  The entries, with a comma between them.
+ * @throws SettingError  An entry is not correct.
+ */
+std::vector<AccessEntry> parseAccess(std::string_view text);
+
+/**
+ * Make the text for the setting "permissions".
+ * @param entries  The entries.
+ */
+std::string formatAccess(const std::vector<AccessEntry>& entries);
+
 /** A user that signed in with an account of the computer. */
 struct Account {
     std::string name;
@@ -49,21 +73,15 @@ struct Account {
     bool administrator = false;  ///< The user can change the full computer.
 };
 
-/**
- * The permissions of the users.
- *
- * An entry is a user name, "@" and a group name, or "*" for all users. Then
- * comes ":" and a preset (none, view, normal or admin) or a list of
- * permissions, for example "alice:view+clipboard".
- */
+/** The permissions of the users. */
 class AccessList {
 public:
     /**
      * Read the entries.
-     * @param text  The entries, with a comma between them.
+     * @param text  The text for parseAccess().
      * @throws SettingError  An entry is not correct.
      */
-    explicit AccessList(std::string_view text);
+    explicit AccessList(std::string_view text) : entries_(parseAccess(text)) {}
 
     /** Tell if there are no entries. The server then uses the default of its mode. */
     bool empty() const { return entries_.empty(); }
@@ -77,13 +95,7 @@ public:
     Permission find(const Account& account) const;
 
 private:
-    enum class Kind { User, Group, Everyone };
-    struct Entry {
-        Kind kind;
-        std::string name;
-        Permission permission;
-    };
-    std::vector<Entry> entries_;
+    std::vector<AccessEntry> entries_;
 };
 
 }  // namespace solidvnc::server

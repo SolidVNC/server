@@ -69,9 +69,26 @@ The installation adds the service `com.solidvnc.server`, and the helper
 
 ## The settings of the service
 
-The service reads its settings only from `server.conf`. Start the command
-`--install` again after a change. If the setting `permissions` is empty, only
+Change the settings in [the window](window.md), or with a command:
+
+    solidvnc-server --change --port=5901
+
+Only an administrator can change the service. The server then starts again and
+disconnects the users. If you edit the file `server.conf`, start the command
+`--install` again. If the setting `permissions` is empty, only
 the administrators of the computer can connect.
+
+## Examine and control a server that operates
+
+| Command | Result |
+| --- | --- |
+| `--state` | Shows the state, the addresses, the catchphrase and the connected users |
+| `--change --name=value` | Changes one or more settings |
+| `--disconnect` | Disconnects all users |
+
+These commands go to the service. If there is no service, they go to the
+server in user mode. If the server cannot start, for example because a
+different program uses the port, it tries again each 5 seconds.
 
 ## The logon screen
 
@@ -149,7 +166,9 @@ connect them to one thread. A slow client does not stop the other clients.
 - On Linux, the question of the setting `approval` needs `zenity`, `kdialog` or
   `xmessage`. The messages of the setting `notify` need `notify-send`. If the
   server cannot ask, it refuses the user.
-- On Windows, the setting `notify` has no effect.
+- On Windows, only the open settings window shows the messages of the setting
+  `notify`. The window can be in the notification area.
+- The settings window cannot connect to the server on Windows 95, 98 and ME.
 - On Wayland, the server does not share the clipboard.
 - The server does not share the shape of the pointer or more than one monitor.
 - The server knows the Unicode key symbols. Some old clients send different

@@ -48,28 +48,44 @@ Permission parsePermission(std::string_view text) {
 
 }  // namespace
 
-AccessList::AccessList(std::string_view text) {
-    if (trim(text).empty()) return;
+std::vector<AccessEntry> parseAccess(std::string_view text) {
+    std::vector<AccessEntry> result;
+    if (trim(text).empty()) return result;
     for (const std::string_view part : split(text, ",")) {
         const std::string_view entry = trim(part);
         const std::size_t colon = entry.rfind(':');
-        std::string_view name = trim(entry.substr(0, colon));
-        Kind kind = Kind::User;
-        if (name == "*") {
-            kind = Kind::Everyone;
-        } else if (name.starts_with('@')) {
-            kind = Kind::Group;
-            name.remove_prefix(1);
-        }
-        if (colon == entry.npos || name.empty()) {
+        const std::string_view name = trim(entry.substr(0, colon));
+        if (colon == entry.npos || name.empty() || name == "@") {
             throw SettingError("The permission entry \"" + std::string(entry) + "\" is not correct.");
         }
         Permission permission = Permission::None;
         for (const std::string_view item : split(entry.substr(colon + 1), "+")) {
             permission = permission | parsePermission(trim(item));
         }
-        entries_.push_back({kind, std::string(name), permission});
+        result.push_back({std::string(name), permission});
     }
+    return result;
+}
+
+std::string formatAccess(const std::vector<AccessEntry>& entries) {
+    std::string result;
+    for (const AccessEntry& entry : entries) {
+        std::string items;
+        for (const auto& known : kNames) {
+            // Use a preset if it has the same permissions. If not, name each one.
+            if (known.permission == entry.permission) {
+                items = known.name;
+                break;
+            }
+            const auto bits = static_cast<std::uint32_t>(known.permission);
+            const bool single = bits != 0 && (bits & (bits - 1)) == 0;
+            if (single && permits(entry.permission, known.permission)) {
+                items += (items.empty() ? "" : "+") + std::string(known.name);
+            }
+        }
+        result += (result.empty() ? "" : ", ") + entry.name + ":" + items;
+    }
+    return result;
 }
 
 Permission AccessList::find(const Account& account) const {
@@ -79,20 +95,14 @@ Permission AccessList::find(const Account& account) const {
     const auto add = [](std::optional<Permission>& set, Permission permission) {
         set = set.value_or(Permission::None) | permission;
     };
-    for (const Entry& entry : entries_) {
-        switch (entry.kind) {
-            case Kind::User:
-                if (sameName(entry.name, account.name)) add(user, entry.permission);
-                break;
-            case Kind::Group:
-                if (std::any_of(account.groups.begin(), account.groups.end(),
-                                [&](const std::string& group) { return sameName(entry.name, group); })) {
-                    add(groups, entry.permission);
-                }
-                break;
-            case Kind::Everyone:
-                add(everyone, entry.permission);
-                break;
+    for (const AccessEntry& entry : entries_) {
+        const std::string_view name = entry.name;
+        if (name == "*") {
+            add(everyone, entry.permission);
+        } else if (!name.starts_with('@')) {
+            if (sameName(name, account.name)) add(user, entry.permission);
+        } else if (std::ranges::any_of(account.groups, [&](const auto& group) { return sameName(name.substr(1), group); })) {
+            add(groups, entry.permission);
         }
     }
     const Permission result = user ? *user : groups ? *groups : everyone.value_or(Permission::None);

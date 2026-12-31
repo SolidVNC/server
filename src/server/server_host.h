@@ -83,6 +83,7 @@ private:
     ControlMessage settings() override;
     void change(const ControlMessage& change) override;
     void disconnect(int guest) override;
+    void stop() override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
 
@@ -93,12 +94,16 @@ private:
     void setProblem(const std::string& problem);
 
     /** Tell if the server must stop now. */
-    bool mustEnd() const { return *stop_ || again_; }
+    bool mustEnd() const { return mustStop() || again_; }
+
+    /** Tell if the host must stop now. */
+    bool mustStop() const { return *stop_ || stopWanted_; }
 
     const ServerMode mode_;
     const std::string directory_;
     ActivityLog& log_;
     const std::atomic<bool>* stop_ = nullptr;
+    std::atomic<bool> stopWanted_{false};  ///< The window wants the end of the server.
     std::atomic<bool> again_{false};  ///< The settings are different now.
     std::atomic<int> port_{0};
     std::mutex changeMutex_;  ///< Only one change at a time can write the file.

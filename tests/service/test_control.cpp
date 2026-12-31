@@ -26,6 +26,7 @@ public:
         port_ = change.value("port");
     }
     void disconnect(int guest) override { disconnected = guest; }
+    void stop() override { stopped = true; }
 
     /** Get the setting. */
     std::string port() {
@@ -35,6 +36,7 @@ public:
 
     std::atomic<bool> connected{false};
     std::atomic<int> disconnected{-1};
+    std::atomic<bool> stopped{false};
 
 private:
     std::mutex mutex_;
@@ -83,6 +85,8 @@ TEST_CASE("the window reads and changes the server") {
     CHECK(f.target.disconnected == -1);
     window.ask({"disconnect", {{"guest", "7"}}});
     CHECK(f.target.disconnected == 7);
+    window.ask({"stop", {}});
+    CHECK(f.target.stopped);
 }
 
 TEST_CASE("the server sends the state only when it changes") {

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The resource numbers. The resource compiler also reads this file.
+#pragma once
+
+#define IDR_MAINFRAME 128
+#define IDR_MENU 129
+
+// The icons for the notification area. The numbers have the sequence of the
+// Condition type, first for a light taskbar and then for a dark one.
+#define IDI_READY_LIGHT 140
+#define IDI_CONNECTED_LIGHT 141
+#define IDI_PROBLEM_LIGHT 142
+#define IDI_READY_DARK 143
+#define IDI_CONNECTED_DARK 144
+#define IDI_PROBLEM_DARK 145
+
+#define IDD_SERVER 200
+#define IDD_CONNECTIONS_PAGE 201
+#define IDD_USERS_PAGE 202
+#define IDD_PRIVACY_PAGE 203
+#define IDD_DESKTOP_PAGE 204
+
+#define IDC_STATE 1000
+#define IDC_MENU 1001
+#define IDC_CONNECTIVITY 1002
+#define IDC_ADDRESS_ICON 1003
+#define IDC_ADDRESS 1004
+#define IDC_ADDRESS_TEXT 1005
+#define IDC_OTHER 1006
+#define IDC_OTHER_LIST 1007
+#define IDC_START_SERVICE 1008
+#define IDC_START_USER 1009
+#define IDC_GUESTS_ICON 1010
+#define IDC_GUESTS 1011
+#define IDC_GUEST_LIST 1012
+#define IDC_DISCONNECT 1013
+#define IDC_DIVIDER 1014
+#define IDC_SECURITY 1015
+#define IDC_IDENTITY_ICON 1016
+#define IDC_IDENTITY 1017
+#define IDC_IDENTITY_TEXT 1018
+#define IDC_CATCHPHRASE 1019
+#define IDC_SIGNATURE 1020
+#define IDC_SIGN_IN_ICON 1021
+#define IDC_SIGN_IN 1022
+#define IDC_SIGN_IN_TEXT 1023
+#define IDC_ENCRYPTION_ICON 1024
+#define IDC_ENCRYPTION 1025
+#define IDC_ENCRYPTION_TEXT 1026
+
+#define IDC_PORT 1100
+#define IDC_ENCRYPTION_MODE 1101
+#define IDC_ADDRESS_RULES 1102
+#define IDC_APPROVAL 1103
+#define IDC_APPROVAL_SECONDS 1104
+#define IDC_IDLE_MINUTES 1105
+#define IDC_NOTIFY 1106
+#define IDC_USER_LIST 1110
+#define IDC_USER_NAME 1111
+#define IDC_USER_ADD 1112
+#define IDC_USER_REMOVE 1113
+#define IDC_MAY_VIEW 1114
+#define IDC_MAY_TYPE 1115
+#define IDC_MAY_POINT 1116
+#define IDC_MAY_COPY 1117
+#define IDC_MAY_SKIP 1118
+#define IDC_USERS_EMPTY 1119
+#define IDC_BLANK_SCREEN 1120
+#define IDC_BLOCK_INPUT 1121
+#define IDC_LAST_USER 1122
+#define IDC_PASS_SIGN_IN 1123
+#define IDC_REMOVE_BACKGROUND 1130
+#define IDC_DISABLE_EFFECTS 1131
+#define IDC_DIRECTX 1132
+
+#define ID_SERVER_OPEN 32771
+#define ID_SERVER_SETTINGS 32772
+#define ID_SERVER_DISCONNECT 32773
+#define ID_SERVER_ABOUT 32774
+#define ID_SERVER_EXIT 32775
+#define ID_SERVER_SERVICE 32776

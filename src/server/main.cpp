@@ -23,7 +23,7 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change, Disconnect };
 
 /** The values from the command line. */
 struct Options {
@@ -45,7 +45,8 @@ Options readOptions(int count, char** arguments) {
                                                                          {"--uninstall", Command::Uninstall},
                                                                          {"--service", Command::Service},
                                                                          {"--state", Command::State},
-                                                                         {"--change", Command::Change}};
+                                                                         {"--change", Command::Change},
+                                                                         {"--disconnect", Command::Disconnect}};
     Options options;
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
@@ -76,7 +77,8 @@ void showHelp() {
               "  --install            Install the service, which operates without a user\n"
               "  --uninstall          Remove the service\n"
               "  --state              Show the state of the server that operates\n"
-              "  --change             Change its settings, for example --change --port=5901\n");
+              "  --change             Change its settings, for example --change --port=5901\n"
+              "  --disconnect         Disconnect all users\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
@@ -124,6 +126,7 @@ int perform(const Options& options) {
         case Command::Helper: return runHelper(options.connection, options.system);
         case Command::State: showState(); break;
         case Command::Change: askServer({"change", options.settings}); break;
+        case Command::Disconnect: askServer({"disconnect", {{"guest", "0"}}}); break;
         case Command::ShareDesktop: shareDesktop(options); break;
     }
     return 0;

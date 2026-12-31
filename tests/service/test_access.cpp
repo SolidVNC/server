@@ -64,6 +64,13 @@ TEST_CASE("AccessList gives nothing to a user who cannot see the screen") {
     CHECK(AccessList("alice:keyboard").find({"alice", {}}) == Permission::None);
 }
 
+TEST_CASE("the text for the permissions keeps each entry") {
+    const std::string text = "alice:admin, @helpers:view, DOMAIN\\bob:view+mouse, carol:normal, eve:none, *:view+keyboard+skip-approval";
+    CHECK(formatAccess(parseAccess(text)) == "alice:admin, @helpers:view, DOMAIN\\bob:view+mouse, carol:normal, eve:none, "
+                                             "*:view+keyboard+skip-approval");
+    CHECK(formatAccess({}).empty());
+}
+
 TEST_CASE("AccessList refuses an incorrect entry") {
     for (const char* text : {"alice", "alice:", ":view", "@:view", "alice:all", "alice:view+", "alice:view,"}) {
         CAPTURE(text);
