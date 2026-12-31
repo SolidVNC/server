@@ -36,6 +36,7 @@ enum class Message : std::uint8_t {
     Reply = 67,        ///< The answer to a request: number (u32), result (u8), cause.
     Problem = 68,      ///< Some work without an answer failed: cause.
     Pointer = 69,      ///< The new shape of the pointer: width, height (u32), hotspot x, y (s32), pixels.
+    Monitors = 70,     ///< The areas of the monitors: x, y, width, height (s32) for each. It follows the rows.
 };
 
 /** The work of a request. */

@@ -5,6 +5,7 @@
 #include "windows.h"
 
 #include "keyboard_input.h"
+#include "solidvnc/server/joined_capture.h"
 #include "solidvnc/base/text.h"
 #include "solidvnc/base/unicode.h"
 
@@ -78,6 +79,39 @@ void pumpMessages(milliseconds time) {
     }
 }
 
+/** Get the area of all monitors. Windows 95 has only one monitor. */
+Rect desktopArea() {
+    // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN and SM_CYVIRTUALSCREEN.
+    const Rect all{GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)};
+    return all.width > 0 ? all : Rect{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+}
+
+/**
+ * Add one monitor to a list. EnumDisplayMonitors() calls this function.
+ * @param area  The area of the monitor.
+ * @param list  The list, as std::vector<Rect>*.
+ */
+BOOL CALLBACK addMonitor(HMONITOR, HDC, RECT* area, LPARAM list) {
+    reinterpret_cast<std::vector<Rect>*>(list)->push_back(
+        {area->left, area->top, area->right - area->left, area->bottom - area->top});
+    return TRUE;
+}
+
+/**
+ * Get the areas of the monitors in the picture.
+ * @param desktop  The area of all monitors.
+ */
+std::vector<Rect> monitorAreas(const Rect& desktop) {
+    using Enumerate = BOOL WINAPI(HDC, const RECT*, decltype(&addMonitor), LPARAM);
+    const auto enumerate = findFunction<Enumerate>("user32.dll", "EnumDisplayMonitors");
+    std::vector<Rect> areas;
+    if (!enumerate) return areas;
+    enumerate(nullptr, nullptr, addMonitor, reinterpret_cast<LPARAM>(&areas));
+    // The monitors can change between the two questions to Windows.
+    if (joinAreas(areas) != desktop) return {};
+    return areas;
+}
+
 /** Reads the screen with BitBlt, which all versions of Windows have. */
 class GdiCapture : public ScreenCapture {
 public:
@@ -92,12 +126,11 @@ public:
         close();
         screen_ = GetDC(nullptr);
         memory_ = CreateCompatibleDC(screen_);
-        width_ = GetSystemMetrics(SM_CXSCREEN);
-        height_ = GetSystemMetrics(SM_CYSCREEN);
+        area_ = desktopArea();
         BITMAPINFO format{};
         format.bmiHeader.biSize = sizeof format.bmiHeader;
-        format.bmiHeader.biWidth = width_;
-        format.bmiHeader.biHeight = -height_;  // the first row is at the top
+        format.bmiHeader.biWidth = area_.width;
+        format.bmiHeader.biHeight = -area_.height;  // the first row is at the top
         format.bmiHeader.biPlanes = 1;
         format.bmiHeader.biBitCount = 32;
         bitmap_ = CreateDIBSection(screen_, &format, DIB_RGB_COLORS, &pixels_, nullptr, 0);
@@ -106,11 +139,13 @@ public:
     }
 
     bool grab(Image& image, milliseconds) override {
-        if (!BitBlt(memory_, 0, 0, width_, height_, screen_, 0, 0, SRCCOPY | (layered_ ? kCaptureLayered : 0))) {
+        if (desktopArea() != area_) open();
+        if (!BitBlt(memory_, 0, 0, area_.width, area_.height, screen_, area_.x, area_.y, SRCCOPY | (layered_ ? kCaptureLayered : 0))) {
             throw windowsError("BitBlt");
         }
         GdiFlush();
-        image.copyFrom(pixels_, width_ * 4, width_, height_);
+        image.copyFrom(pixels_, area_.width * 4, area_.width, area_.height);
+        image.setMonitors(monitorAreas(area_));
         return true;
     }
 
@@ -136,8 +171,7 @@ private:
     HBITMAP bitmap_ = nullptr;
     HGDIOBJ previous_ = nullptr;
     void* pixels_ = nullptr;
-    int width_ = 0;
-    int height_ = 0;
+    Rect area_;
 };
 
 /** The conversion from VNC input to Windows input. A derived class sends the result. */
@@ -146,10 +180,12 @@ public:
     using KeyboardInput::KeyboardInput;
 
     void move(Point position) override {
-        // Windows uses 65536 steps for the width and for the height of the screen.
+        // Windows uses 65536 steps for the width and for the height of all monitors together.
+        const Rect desktop = desktopArea();
+        constexpr DWORD kAllMonitors = 0x4000;  // MOUSEEVENTF_VIRTUALDESK
         const auto scale = [](int value, int size) { return (value * 65536 + size / 2) / size + 1; };
-        sendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, scale(position.x, GetSystemMetrics(SM_CXSCREEN)),
-                  scale(position.y, GetSystemMetrics(SM_CYSCREEN)), 0);
+        sendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | kAllMonitors, scale(position.x, desktop.width),
+                  scale(position.y, desktop.height), 0);
     }
 
     void button(Button button, bool down) override {
@@ -334,9 +370,9 @@ public:
     void apply() override {
         const auto setAlpha = findFunction<BOOL WINAPI(HWND, COLORREF, BYTE, DWORD)>("user32.dll", "SetLayeredWindowAttributes");
         if (!setAlpha) throw NotAvailable("This Windows has no layered windows.");
+        const Rect desktop = desktopArea();
         window_ = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | kLayered | kNoActivate, kClassName,
-                                  "SolidVNC cover", WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN),
-                                  GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+                                  "SolidVNC cover", WS_POPUP, desktop.x, desktop.y, desktop.width, desktop.height, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
         if (!window_) throw windowsError("CreateWindowEx");
         setAlpha(window_, 0, 255, kOpaque);
         excluded_ = false;
@@ -837,8 +873,13 @@ constexpr int kQuestionIcon = 2;
 class WindowsPlatform : public Platform {
 public:
     WindowsPlatform() {
-        // Without this call, Windows gives a scaled picture on a monitor with a high resolution.
-        if (const auto setAware = findFunction<BOOL WINAPI()>("user32.dll", "SetProcessDPIAware")) setAware();
+        // Without these calls, Windows gives a scaled picture on a monitor with a high resolution. The first one is
+        // for monitors with different resolutions, from Windows 10. The value -4 is for version 2 of this function.
+        const auto setForMonitors = findFunction<BOOL WINAPI(HANDLE)>("user32.dll", "SetProcessDpiAwarenessContext");
+        const auto setAware = findFunction<BOOL WINAPI()>("user32.dll", "SetProcessDPIAware");
+        if (!setForMonitors || !setForMonitors(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) {
+            if (setAware) setAware();
+        }
         WNDCLASSA description{};
         description.lpfnWndProc = windowProcedure;
         description.hInstance = GetModuleHandleA(nullptr);

@@ -19,6 +19,7 @@ constexpr auto kAnswerTime = 10s;  ///< The maximum time for work that needs no 
 
 // A helper of a usual user can send wrong data. The limits protect the service.
 constexpr std::uint32_t kMaxSide = 0xFFFF;
+constexpr std::size_t kMaxMonitors = 64;
 constexpr std::uint64_t kMaxPixels = 64ULL * 1024 * 1024;
 
 /**
@@ -161,6 +162,7 @@ private:
             const std::scoped_lock lock(mutex_);
             switch (frame.type()) {
                 case Message::Rows: copyRows(frame); return;
+                case Message::Monitors: picture_.setMonitors(readMonitors(frame)); return;
                 case Message::Grabbed: grabbed_ = readAnswer(frame); break;
                 case Message::Reply: {
                     const std::uint32_t number = frame.u32();
@@ -203,6 +205,27 @@ private:
         const auto pixels = frame.take(frame.left());
         if (!pixels.empty()) std::memcpy(shape.pixels.data(), pixels.data(), pixels.size());
         return shape;
+    }
+
+    /**
+     * Read the areas of the monitors.
+     * @param frame  The message.
+     */
+    std::vector<Rect> readMonitors(Frame& frame) const {
+        std::vector<Rect> monitors;
+        while (frame.left() > 0) {
+            Rect area;
+            for (int* value : {&area.x, &area.y, &area.width, &area.height}) *value = frame.s32();
+            const auto fits = [](int position, int length, int limit) {
+                return position >= 0 && length > 0 && length <= limit && position <= limit - length;
+            };
+            if (monitors.size() >= kMaxMonitors || !fits(area.x, area.width, picture_.width()) ||
+                !fits(area.y, area.height, picture_.height())) {
+                throw ProtocolError("The areas of the monitors are not correct.");
+            }
+            monitors.push_back(area);
+        }
+        return monitors;
     }
 
     /**

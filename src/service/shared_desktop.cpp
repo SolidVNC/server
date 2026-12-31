@@ -199,7 +199,14 @@ void SharedDesktop::readScreen() {
 
 void SharedDesktop::show(const Image& image) {
     const Size size{image.width(), image.height()};
-    if (screen_.layout().size != size) screen_.resize(size);
+    if (screen_.layout().size != size || monitors_ != image.monitors()) {
+        monitors_ = image.monitors();
+        std::vector<Monitor> monitors;
+        for (const Rect& area : monitors_) {
+            monitors.push_back({static_cast<std::uint32_t>(monitors.size()), {area.x, area.y, area.width, area.height}, 0});
+        }
+        screen_.resize(size, std::move(monitors));
+    }
     // The screen object compares the pixels, thus the full area is correct.
     const solidvnc::Rect all{0, 0, size.width, size.height};
     screen_.update(image.row(0), image.width(), {&all, 1});

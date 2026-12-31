@@ -48,6 +48,7 @@ The buttons are 1 (left), 2 (middle), 4 (right), 8 (wheel up) and 16 (wheel down
 | 67 | Reply | number `u32`, result `u8`, cause |
 | 68 | Problem | cause |
 | 69 | Pointer | width `u32`, height `u32`, hotspot x `s32`, hotspot y `s32`, pixels |
+| 70 | Monitors | x, y, width and height as `s32` for each monitor |
 
 A pixel has the bytes blue, green, red and one byte without a function. In the
 shape of the pointer, the last byte is 255 for a visible pixel and 0 for a
@@ -64,7 +65,9 @@ The results are 0 (yes), 1 (no), 2 (not available), 3 (not permitted) and 4 (fai
 4. The helper sends Grabbed. The result is 0 if the screen changed, or 1 if not.
 5. The service sends Grab again when it wants the next picture.
 
-If the size changes, the helper sends all rows with the new size.
+If the size changes, the helper sends all rows with the new size. After the rows,
+it sends Monitors if the areas of the monitors changed. An empty list is one
+monitor with the full picture.
 
 ## Requests
 

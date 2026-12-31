@@ -75,18 +75,78 @@ private:
     std::unique_ptr<Connection> connection_;
 };
 
-/** Reads the screen through the network protocol. It also works with a remote X server. */
-class PlainCapture : public ScreenCapture, protected WithConnection {
+/** A base class for the captures. It knows the size of the screen and the monitors. */
+class RootCapture : public ScreenCapture, protected WithConnection {
 public:
-    PlainCapture() : ScreenCapture("x11-getimage") {}
-    void open() override { x(); }
+    using ScreenCapture::ScreenCapture;
+
+protected:
+    /** Ask for an event when the size of the screen changes. */
+    void watchSize() {
+        int error = 0;
+        int major = 0;
+        int minor = 0;
+        if (!XRRQueryExtension(display(), &sizeEvent_, &error) || !XRRQueryVersion(display(), &major, &minor)) return;
+        hasSize_ = true;
+        hasMonitors_ = major > 1 || minor >= 5;
+        XRRSelectInput(display(), x().root(), RRScreenChangeNotifyMask);
+    }
+
+    /**
+     * Use an event.
+     * @param event  The event.
+     * @return True if it tells a new size of the screen.
+     */
+    bool changesSize(XEvent& event) const {
+        if (!hasSize_ || event.type != sizeEvent_ + RRScreenChangeNotify) return false;
+        XRRUpdateConfiguration(&event);  // Without this call, the library continues to tell the old size.
+        return true;
+    }
+
+    /** Get the areas of the monitors. */
+    std::vector<Rect> monitors() {
+        std::vector<Rect> areas;
+        int count = 0;
+        const std::unique_ptr<XRRMonitorInfo, void (*)(XRRMonitorInfo*)> list(
+            hasMonitors_ ? XRRGetMonitors(display(), x().root(), True, &count) : nullptr, XRRFreeMonitors);
+        const int width = x().width();
+        const int height = x().height();
+        for (int i = 0; i < count; ++i) {
+            const XRRMonitorInfo& monitor = list.get()[i];
+            // The size can change between the two questions to the X server.
+            if (monitor.x < 0 || monitor.y < 0 || monitor.width <= 0 || monitor.height <= 0 ||
+                monitor.x + monitor.width > width || monitor.y + monitor.height > height) {
+                return {};
+            }
+            areas.push_back({monitor.x, monitor.y, monitor.width, monitor.height});
+        }
+        return areas;
+    }
+
+private:
+    int sizeEvent_ = 0;
+    bool hasSize_ = false;
+    bool hasMonitors_ = false;
+};
+
+/** Reads the screen through the network protocol. It also works with a remote X server. */
+class PlainCapture : public RootCapture {
+public:
+    PlainCapture() : RootCapture("x11-getimage") {}
+    void open() override { watchSize(); }
 
     bool grab(Image& image, milliseconds) override {
+        while (XPending(display()) > 0) {
+            XEvent event;
+            XNextEvent(display(), &event);
+            changesSize(event);
+        }
         XImage* picture = XGetImage(display(), x().root(), 0, 0, static_cast<unsigned>(x().width()),
                                     static_cast<unsigned>(x().height()), AllPlanes, ZPixmap);
         if (!picture) throw std::runtime_error("XGetImage gives no picture.");
         const bool usable = picture->bits_per_pixel == 32;
         if (usable) image.copyFrom(picture->data, picture->bytes_per_line, picture->width, picture->height);
+        image.setMonitors(monitors());
         XDestroyImage(picture);
         if (!usable) throw NotAvailable("The screen does not have 32 bits for each pixel.");
         return true;
@@ -94,13 +154,14 @@ public:
 };
 
 /** Reads the screen through shared memory, and only after the X server reports a change. */
-class SharedCapture : public ScreenCapture, protected WithConnection {
+class SharedCapture : public RootCapture {
 public:
-    SharedCapture() : ScreenCapture("x11-shm-damage") {}
+    SharedCapture() : RootCapture("x11-shm-damage") {}
     ~SharedCapture() override { close(); }
 
     void open() override {
         close();
+        watchSize();
         int error = 0;
         if (!XShmQueryExtension(display())) throw NotAvailable("The X server has no MIT-SHM extension.");
         if (!XDamageQueryExtension(display(), &damageEvent_, &error)) {
@@ -132,12 +193,16 @@ public:
         while (!changed && x().wait(std::chrono::duration_cast<milliseconds>(end - Clock::now()))) {
             XEvent event;
             XNextEvent(display(), &event);
+            if (changesSize(event)) throw std::runtime_error("The size of the screen changed.");
             changed = event.type == damageEvent_ + XDamageNotify;
         }
         if (!changed) return false;
         XDamageSubtract(display(), damage_, None, None);
-        XShmGetImage(display(), x().root(), picture_, 0, 0, AllPlanes);
+        if (!XShmGetImage(display(), x().root(), picture_, 0, 0, AllPlanes)) {
+            throw std::runtime_error("The size of the screen changed.");
+        }
         image.copyFrom(picture_->data, picture_->bytes_per_line, picture_->width, picture_->height);
+        image.setMonitors(monitors());
         return true;
     }
 
@@ -636,6 +701,11 @@ private:
 /** Makes the parts for X11. */
 class X11Platform : public LinuxPlatform {
 public:
+    X11Platform() {
+        // Without this function, an error stops the program. An error can occur when the size of the screen changes.
+        XSetErrorHandler([](Display*, XErrorEvent*) { return 0; });
+    }
+
     std::vector<std::string> describe() override {
         std::vector<std::string> lines = describeLinux();
         lines.push_back(std::string("X server: ") + ServerVendor(x_.display) + " " +

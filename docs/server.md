@@ -169,6 +169,15 @@ Only administrators can open the directory of the service.
 The input and the changes must be in the main thread, because macOS and Windows
 connect them to one thread. A slow client does not stop the other clients.
 
+## The monitors
+
+The server shares all monitors as one picture. It tells the clients the area of
+each monitor. Parts of the picture that no monitor shows are black. If a monitor
+comes or goes, the size changes and the clients stay connected.
+
+On Windows, DirectX reads the monitors of one graphics adapter. If the monitors
+use two adapters, or if a monitor is turned, the server reads them with GDI.
+
 ## The pointer
 
 The picture has no pointer. The server sends the shape of the pointer, and each
@@ -195,7 +204,7 @@ server uses black with a white edge.
   `notify`. The window can be in the notification area.
 - The settings window cannot connect to the server on Windows 95, 98 and ME.
 - On Wayland, the server does not share the clipboard.
-- The server shares only the main monitor.
+- On Wayland, the server shares only one monitor.
 - The server does not tell the shape of the pointer on Wayland desktops without
   a portal for it, such as sway, and on Windows 95.
 - The server knows the Unicode key symbols. Some old clients send different

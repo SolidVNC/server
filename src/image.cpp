@@ -19,6 +19,12 @@ void Image::copyFrom(const void* data, std::ptrdiff_t stride, int width, int hei
     }
 }
 
+void Image::copyPart(const Image& picture, const Rect& area) {
+    const int width = std::min({picture.width(), area.width, width_ - area.x});
+    const int height = std::min({picture.height(), area.height, height_ - area.y});
+    for (int y = 0; y < height; ++y) std::copy_n(picture.row(y), std::max(width, 0), row(area.y + y) + area.x);
+}
+
 std::uint32_t Image::at(Point point) const {
     if (point.x < 0 || point.y < 0 || point.x >= width_ || point.y >= height_) return 0;
     return row(point.y)[point.x];

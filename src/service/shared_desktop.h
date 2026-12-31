@@ -155,6 +155,8 @@ private:
     std::unique_ptr<Clipboard> clipboard_;
     std::unique_ptr<PointerWatch> pointer_;  ///< It exists only while there are users.
 
+    std::vector<Rect> monitors_;  ///< The monitors in screen_. Only the screen thread uses this list.
+
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;
     int viewers_ = 0;           ///< The users that need the picture.

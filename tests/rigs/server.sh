@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, and look at the picture. The script needs Xvfb, xterm
-# and xclip.
+# computer, type a text, and look at the picture. The script needs Xvfb, xterm,
+# xclip and xrandr.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -32,13 +32,14 @@ fail() {
   exit 1
 }
 
-Xvfb "$DISPLAY" -screen 0 800x600x24 -ac >/dev/null 2>&1 & programs+=($!)
+Xvfb "$DISPLAY" -screen 0 800x600x24 -ac -noreset >/dev/null 2>&1 & programs+=($!)
 for _ in {1..50}; do [ -S /tmp/.X11-unix/X95 ] && break; sleep 0.1; done
 xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 
 setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups \
   env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
   >"$work/log" 2>&1 & programs+=($!)
+server=$!
 for _ in {1..50}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
 
 probe=$build/vncprobe
@@ -65,13 +66,33 @@ printf 'from the desktop' | xclip -i -selection clipboard
 wait "$client"
 grep -q 'clipboard: from the desktop' "$work/probe" || fail 'The client did not get the clipboard.'
 
+# Use two monitors while a client is connected. Then make the screen smaller.
+"$probe" -q 6000 127.0.0.1::$port >"$work/probe" & client=$!
+sleep 1
+xrandr --setmonitor left 400/100x600/150+0+0 screen
+xrandr --setmonitor right 400/100x600/150+400+0 none
+sleep 0.5
+# The server reads the screen again only after a change.
+xterm -geometry 10x5+500+300 -e sleep 60 & programs+=($!)
+sleep 1.5
+xrandr --delmonitor right
+xrandr --delmonitor left
+xrandr --newmode 640x480 25 640 656 752 800 480 490 492 525
+xrandr --addmode screen 640x480
+xrandr --output screen --off --fb 640x480
+xrandr --output screen --mode 640x480
+wait "$client"
+cat "$work/probe"
+grep -q 'size: 800x600, 2 screens' "$work/probe" || fail 'The client did not get two monitors.'
+grep -q 'size: 640x480, 1 screens' "$work/probe" || fail 'The client did not get the new size.'
+
 if VNC_PASSWORD=wrong "$probe" 127.0.0.1::$port >"$work/probe"; then fail 'A wrong password works.'; fi
 grep -q ' sign-in-failed ' "$work/log" || fail 'The log does not have the wrong password.'
 if grep -qF "$SOLIDVNC_TEST_PASSWORD" "$work/log"; then fail 'The log has the password.'; fi
 [ "$(stat -c %a "$work/settings/server.key")" = 600 ] || fail 'Other users can read the key.'
 
-kill -TERM "${programs[-1]}"
-wait "${programs[-1]}" || fail 'The server did not stop correctly.'
+kill -TERM "$server"
+wait "$server" || fail 'The server did not stop correctly.'
 grep -q ' stopped' "$work/log" || fail 'The server did not write its stop to the log.'
 cat "$work/log"
 echo 'PASSED'

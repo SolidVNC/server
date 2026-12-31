@@ -266,6 +266,12 @@ void HelperHost::sendRows(const Image& image) {
         channel_.send(Message::Rows, contents, {reinterpret_cast<const std::uint8_t*>(image.row(first)), bytes});
         std::memcpy(last_.row(first), image.row(first), bytes);
     }
+    if (all || image.monitors() != last_.monitors()) {
+        ByteWriter contents;
+        for (const Rect& area : image.monitors()) contents.s32(area.x).s32(area.y).s32(area.width).s32(area.height);
+        channel_.send(Message::Monitors, contents);
+        last_.setMonitors(image.monitors());
+    }
 }
 
 }  // namespace solidvnc::server

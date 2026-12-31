@@ -2,8 +2,10 @@
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
 // It can also move the pointer, and show the shape of the pointer as text.
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>

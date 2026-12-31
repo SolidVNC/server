@@ -108,6 +108,7 @@ public:
     std::atomic<bool> locked{false};
     StepList messages;
     std::vector<Screen> screens;
+    std::vector<Rect> monitors;
     int failNextGrabs = 0;
 
 private:
@@ -132,6 +133,7 @@ private:
             }
             image.resize(kWidth, kHeight);
             std::fill_n(image.row(0), kWidth * kHeight, kColor);
+            image.setMonitors(owner_.monitors);
             return true;
         }
 

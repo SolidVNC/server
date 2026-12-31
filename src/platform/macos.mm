@@ -21,7 +21,7 @@
 
 #include "icon_bytes.h"
 #include "keyboard_input.h"
-#include "solidvnc/server/platform.h"
+#include "solidvnc/server/joined_capture.h"
 
 using solidvnc::server::Image;
 using std::chrono::milliseconds;
@@ -112,27 +112,106 @@ void requireScreenRecording() {
     }
 }
 
-/** Reads the screen with ScreenCaptureKit, from macOS 12.3. */
-class KitCapture : public ScreenCapture {
+/** Get the active monitors. The first one is the main monitor. */
+std::vector<CGDirectDisplayID> activeDisplays() {
+    CGDirectDisplayID displays[32] = {};
+    std::uint32_t count = 0;
+    if (CGGetActiveDisplayList(32, displays, &count) != kCGErrorSuccess || count == 0) return {CGMainDisplayID()};
+    return {displays, displays + count};
+}
+
+/**
+ * Get the position of a monitor on the desktop, in points.
+ * @param display  The monitor.
+ */
+Rect displayArea(CGDirectDisplayID display) {
+    const CGRect bounds = CGDisplayBounds(display);
+    return {static_cast<int>(bounds.origin.x), static_cast<int>(bounds.origin.y), static_cast<int>(bounds.size.width),
+            static_cast<int>(bounds.size.height)};
+}
+
+/** Get the position of the picture on the desktop. */
+Point desktopOrigin() {
+    std::vector<Rect> areas;
+    for (const CGDirectDisplayID display : activeDisplays()) areas.push_back(displayArea(display));
+    const Rect all = joinAreas(areas);
+    return {all.x, all.y};
+}
+
+/**
+ * Do work that ends in a different thread.
+ * @param work  Starts the work. It must call its parameter at the end.
+ */
+void waitFor(void (^work)(void (^done)(NSError*))) {
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    __block NSError* problem = nil;
+    work(^(NSError* error) {
+        problem = error;
+        dispatch_semaphore_signal(ready);
+    });
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) != 0) {
+        throw NotPermitted("macOS did not answer. A permission prompt can be open.");
+    }
+    if (problem) throw NotPermitted(problem.localizedDescription.UTF8String);
+}
+
+/** Reads one monitor with ScreenCaptureKit. */
+class API_AVAILABLE(macos(12.3)) DisplayStream : public MonitorSource {
 public:
-    KitCapture() : ScreenCapture("ScreenCaptureKit") {}
-    ~KitCapture() override { close(); }
+    /** @param display  The monitor. */
+    explicit DisplayStream(SCDisplay* display) : output_([SolidStreamOutput new]) {
+        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
+        // One pixel for each point keeps the positions the same as for the input.
+        configuration.width = static_cast<std::size_t>(display.width);
+        configuration.height = static_cast<std::size_t>(display.height);
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+        configuration.minimumFrameInterval = CMTimeMake(1, 60);
+        configuration.showsCursor = NO;
+        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output_];
+        NSError* error = nil;
+        [stream addStreamOutput:output_ type:SCStreamOutputTypeScreen
+             sampleHandlerQueue:dispatch_queue_create("solidvnc.capture", DISPATCH_QUEUE_SERIAL) error:&error];
+        waitFor(^(void (^done)(NSError*)) { [stream startCaptureWithCompletionHandler:done]; });
+        stream_ = stream;
+    }
+
+    ~DisplayStream() override {
+        SCStream* stream = stream_;
+        try {
+            waitFor(^(void (^done)(NSError*)) { [stream stopCaptureWithCompletionHandler:done]; });
+        } catch (const std::exception&) {
+            // The stream stopped before, for example because the monitor is gone.
+        }
+    }
+
+    bool grab(Image& image, milliseconds timeout) override { return [output_ take:image timeout:timeout]; }
+
+private:
+    SolidStreamOutput* output_;
+    SCStream* stream_ = nil;
+};
+
+/** Reads the screen with ScreenCaptureKit, from macOS 12.3. */
+class KitCapture : public JoinedCapture {
+public:
+    KitCapture() : JoinedCapture("ScreenCaptureKit") {}
 
     void open() override {
-        close();
+        clear();
         if (@available(macOS 12.3, *)) start();
         else throw NotAvailable("ScreenCaptureKit needs macOS 12.3.");
     }
 
     bool grab(Image& image, milliseconds timeout) override {
-        if (@available(macOS 12.3, *)) return [static_cast<SolidStreamOutput*>(output_) take:image timeout:timeout];
-        return false;
+        if (activeDisplays() != displays_) throw std::runtime_error("The monitors changed.");
+        return JoinedCapture::grab(image, timeout);
     }
 
     bool reportsChanges() const override { return true; }
 
 private:
-    /** Start the stream of the main monitor. */
+    /** Start the streams of all monitors. */
     API_AVAILABLE(macos(12.3)) void start() {
         requireScreenRecording();
         __block SCShareableContent* content = nil;
@@ -142,89 +221,74 @@ private:
                 done(error);
             }];
         });
-        if (content.displays.count == 0) throw NotAvailable("There is no monitor.");
-        SCDisplay* display = content.displays.firstObject;
-        for (SCDisplay* candidate in content.displays) {
-            if (candidate.displayID == CGMainDisplayID()) display = candidate;
+        displays_ = activeDisplays();
+        bool found = false;
+        for (SCDisplay* display in content.displays) {
+            if (std::ranges::find(displays_, display.displayID) == displays_.end()) continue;
+            add(std::make_unique<DisplayStream>(display), displayArea(display.displayID));
+            found = true;
         }
-        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
-        // One pixel for each point keeps the positions the same as for the input.
-        configuration.width = static_cast<std::size_t>(display.width);
-        configuration.height = static_cast<std::size_t>(display.height);
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        configuration.minimumFrameInterval = CMTimeMake(1, 60);
-        configuration.showsCursor = NO;
-        SolidStreamOutput* output = [SolidStreamOutput new];
-        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output];
-        NSError* error = nil;
-        [stream addStreamOutput:output type:SCStreamOutputTypeScreen
-             sampleHandlerQueue:dispatch_queue_create("solidvnc.capture", DISPATCH_QUEUE_SERIAL) error:&error];
-        waitFor(^(void (^done)(NSError*)) { [stream startCaptureWithCompletionHandler:done]; });
-        output_ = output;
-        stream_ = stream;
+        if (!found) throw NotAvailable("There is no monitor.");
     }
 
-    /**
-     * Do work that ends in a different thread.
-     * @param work  Starts the work. It must call its parameter at the end.
-     */
-    static void waitFor(void (^work)(void (^done)(NSError*))) {
-        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
-        __block NSError* problem = nil;
-        work(^(NSError* error) {
-            problem = error;
-            dispatch_semaphore_signal(ready);
-        });
-        if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) != 0) {
-            throw NotPermitted("macOS did not answer. A permission prompt can be open.");
-        }
-        if (problem) throw NotPermitted(problem.localizedDescription.UTF8String);
-    }
-
-    /** Stop the stream. */
-    void close() {
-        if (@available(macOS 12.3, *)) {
-            if (stream_) waitFor(^(void (^done)(NSError*)) { [static_cast<SCStream*>(stream_) stopCaptureWithCompletionHandler:done]; });
-        }
-        stream_ = nil;
-        output_ = nil;
-    }
-
-    id stream_ = nil;
-    id output_ = nil;
+    std::vector<CGDirectDisplayID> displays_;
 };
 
 /** Reads the screen with the function of old versions. The headers of macOS 15 do not have it. */
-class DisplayImageCapture : public ScreenCapture {
+class DisplayImageCapture : public JoinedCapture {
 public:
-    DisplayImageCapture() : ScreenCapture("CGDisplayCreateImage") {}
+    DisplayImageCapture() : JoinedCapture("CGDisplayCreateImage") {}
 
     void open() override {
-        create_ = reinterpret_cast<CGImageRef (*)(CGDirectDisplayID)>(dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
-        if (!create_) throw NotAvailable("This macOS does not have CGDisplayCreateImage.");
+        clear();
+        const auto create = reinterpret_cast<Create*>(dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
+        if (!create) throw NotAvailable("This macOS does not have CGDisplayCreateImage.");
         requireScreenRecording();
+        displays_ = activeDisplays();
+        for (const CGDirectDisplayID display : displays_) add(std::make_unique<Source>(create, display), displayArea(display));
     }
 
-    bool grab(Image& image, milliseconds) override {
-        CGImageRef picture = create_(CGMainDisplayID());
-        if (!picture) throw NotPermitted("macOS gives no picture.");
-        // Draw the picture with one pixel for each point.
-        const CGRect bounds = CGDisplayBounds(CGMainDisplayID());
-        image.resize(static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height));
-        CGColorSpaceRef colors = CGImageGetColorSpace(picture);
-        CGContextRef context = CGBitmapContextCreate(
-            image.row(0), static_cast<std::size_t>(image.width()), static_cast<std::size_t>(image.height()), 8,
-            static_cast<std::size_t>(image.width()) * 4, colors,
-            static_cast<std::uint32_t>(kCGImageAlphaNoneSkipFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
-        CGContextDrawImage(context, CGRectMake(0, 0, image.width(), image.height()), picture);
-        CGContextRelease(context);
-        CGImageRelease(picture);
-        return true;
+    bool grab(Image& image, milliseconds timeout) override {
+        if (activeDisplays() != displays_) throw std::runtime_error("The monitors changed.");
+        return JoinedCapture::grab(image, timeout);
     }
 
 private:
-    CGImageRef (*create_)(CGDirectDisplayID) = nullptr;
+    using Create = CGImageRef(CGDirectDisplayID);
+
+    /** Reads one monitor. */
+    class Source : public MonitorSource {
+    public:
+        /**
+         * Prepare the source.
+         * @param create   The function CGDisplayCreateImage().
+         * @param display  The monitor.
+         */
+        Source(Create* create, CGDirectDisplayID display) : create_(create), display_(display) {}
+
+        bool grab(Image& image, milliseconds) override {
+            CGImageRef picture = create_(display_);
+            if (!picture) throw NotPermitted("macOS gives no picture.");
+            // Draw the picture with one pixel for each point.
+            const Rect area = displayArea(display_);
+            image.resize(area.width, area.height);
+            CGColorSpaceRef colors = CGImageGetColorSpace(picture);
+            CGContextRef context = CGBitmapContextCreate(
+                image.row(0), static_cast<std::size_t>(image.width()), static_cast<std::size_t>(image.height()), 8,
+                static_cast<std::size_t>(image.width()) * 4, colors,
+                static_cast<std::uint32_t>(kCGImageAlphaNoneSkipFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
+            CGContextDrawImage(context, CGRectMake(0, 0, image.width(), image.height()), picture);
+            CGContextRelease(context);
+            CGImageRelease(picture);
+            return true;
+        }
+
+    private:
+        Create* const create_;
+        const CGDirectDisplayID display_;
+    };
+
+    std::vector<CGDirectDisplayID> displays_;
 };
 
 /** Sends input as events of the HID system. */
@@ -243,7 +307,8 @@ public:
     }
 
     void move(Point position) override {
-        position_ = CGPointMake(position.x, position.y);
+        const Point origin = desktopOrigin();
+        position_ = CGPointMake(position.x + origin.x, position.y + origin.y);
         // A program sees a drag only if the event has the type for the button.
         const CGEventType type = buttons_ & kLeft    ? kCGEventLeftMouseDragged
                                  : buttons_ & kRight ? kCGEventRightMouseDragged
@@ -487,18 +552,21 @@ class GammaBlank : public SessionEffect {
 public:
     GammaBlank() : SessionEffect("gamma") {}
     void apply() override {
-        if (CGSetDisplayTransferByFormula(CGMainDisplayID(), 0, 0, 1, 0, 0, 1, 0, 0, 1) != kCGErrorSuccess) {
-            throw NotAvailable("The monitor has no gamma tables.");
+        for (const CGDirectDisplayID display : activeDisplays()) {
+            if (CGSetDisplayTransferByFormula(display, 0, 0, 1, 0, 0, 1, 0, 0, 1) == kCGErrorSuccess) continue;
+            restore();
+            throw NotAvailable("A monitor has no gamma tables.");
         }
     }
     void restore() override { CGDisplayRestoreColorSyncSettings(); }
     std::string evidence() override {
-        CGGammaValue red[256], green[256], blue[256];
-        std::uint32_t count = 0;
-        CGGetDisplayTransferByTable(CGMainDisplayID(), 256, red, green, blue, &count);
-        if (count == 0) return "";
-        const CGGammaValue largest = std::max({red[count - 1], green[count - 1], blue[count - 1]});
-        return largest < 0.01F ? "the gamma table of the monitor is black" : "";
+        for (const CGDirectDisplayID display : activeDisplays()) {
+            CGGammaValue red[256], green[256], blue[256];
+            std::uint32_t count = 0;
+            CGGetDisplayTransferByTable(display, 256, red, green, blue, &count);
+            if (count == 0 || std::max({red[count - 1], green[count - 1], blue[count - 1]}) >= 0.01F) return "";
+        }
+        return "the gamma tables of all monitors are black";
     }
 };
 

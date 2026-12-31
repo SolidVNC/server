@@ -12,6 +12,7 @@ add_executable(test_service
   tests/service/test_helper.cpp
   tests/service/test_pointer_shape.cpp
   tests/service/test_input_control.cpp
+  tests/service/test_joined_capture.cpp
   tests/service/test_keyboard_input.cpp
   tests/service/test_local_addresses.cpp
   tests/service/test_router.cpp
@@ -26,6 +27,6 @@ target_link_libraries(test_service PRIVATE solidvnc_service)
 add_executable(sendkeys tests/rigs/sendkeys.cpp)
 target_link_libraries(sendkeys PRIVATE solidvnc::rfb)
 # tests/rigs/server.sh uses this client.
-add_dependencies(test_service vncprobe)
+add_dependencies(test_service vncprobe sendkeys)
 set_target_properties(vncprobe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME service COMMAND test_service)

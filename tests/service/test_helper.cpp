@@ -64,6 +64,23 @@ TEST_CASE("the service gets the picture through the helper") {
     service.attach(nullptr);
 }
 
+TEST_CASE("the service gets the areas of the monitors") {
+    HelperPlatform service(true);
+    StreamPair pair = makeStreamPair();
+    FakePlatform platform;
+    platform.screens = {{"gdi", true}};
+    platform.monitors = {{0, 0, 20, 30}, {20, 5, 20, 25}};
+    std::thread thread([&] { HelperHost(platform, std::move(pair.helper)).run(); });
+    service.attach(std::move(pair.service));
+    const auto capture = std::move(service.captures()[0]);
+    capture->open();
+    Image image;
+    REQUIRE(grab(*capture, image));
+    CHECK(image.monitors() == platform.monitors);
+    service.attach(nullptr);
+    thread.join();
+}
+
 TEST_CASE("the service sends the input through the helper, which releases it at the end") {
     HelperPlatform service(true);
     Helper helper(service);
