@@ -6,9 +6,10 @@ control it from a different place. It is a part of
 
 ## Status
 
-**There is no server yet.** This repository has a trial program, which finds
-out if a computer can share its screen and accept a remote keyboard and
-mouse.
+**You cannot connect to the server yet.** The settings, the sign-in and the
+access rules are ready, and the encrypted connections are next. A trial
+program finds out if a computer can share its screen and accept a remote
+keyboard and mouse.
 
 **The trials work on current Windows, macOS and Linux.** macOS and most Linux
 desktops first ask the person at the computer for permission.
@@ -20,6 +21,8 @@ Windows.
 ## More information
 
 - [What each system permits](docs/screen-sharing.md)
+- [Who can connect](docs/access.md)
+- [The settings](docs/settings.md)
 - [How to use the trial program](docs/sharetrial.md)
 - [How to contribute](CONTRIBUTING.md)
 
