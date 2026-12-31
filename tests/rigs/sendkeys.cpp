@@ -108,15 +108,22 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
  * Do one argument of the command line.
  * @param session   The session.
  * @param listener  The listener of the session.
- * @param step      "wait=MILLISECONDS", "text=TEXT", "move=X,Y", "pointer" to show its shape, or hexadecimal key
- *                  symbols with "+" between them.
+ * @param step      "wait=MILLISECONDS", "text=TEXT", "move=X,Y", "click=X,Y", "pointer" to show its shape, or
+ *                  hexadecimal key symbols with "+" between them.
  */
 void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
     if (step == "pointer") return listener.showPointer();
-    if (step.starts_with("move=")) {
+    const bool click = step.starts_with("click=");
+    if (click || step.starts_with("move=")) {
+        step.remove_prefix(step.find('=') + 1);
         const auto comma = step.find(',');
         if (comma == step.npos) throw std::invalid_argument("A position has two numbers.");
-        session.sendPointer({std::stoi(std::string(step.substr(5, comma - 5))), std::stoi(std::string(step.substr(comma + 1)))}, 0);
+        const Point place{std::stoi(std::string(step.substr(0, comma))), std::stoi(std::string(step.substr(comma + 1)))};
+        session.sendPointer(place, 0);
+        if (click) {
+            session.sendPointer(place, 1);
+            session.sendPointer(place, 0);
+        }
         return;
     }
     if (step.starts_with("wait=")) {

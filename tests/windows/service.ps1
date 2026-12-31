@@ -177,6 +177,9 @@ if (-not $unlocked) {
     $null = Get-Picture new-logon-screen -PermitOneColor
     & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000
     $null = Get-Picture new-password -PermitOneColor
+    # The name of the user is in the lower left corner, but the box for the password is absent. Select the user.
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" click=72,720 wait=5000
+    $null = Get-Picture selected-user -PermitOneColor
     & "$programs\sendkeys.exe" "127.0.0.1::$port" "text=$password" ff0d wait=2000
     Write-Host "A new logon screen accepts the password: $(Wait-HelperOwner $env:USERNAME)"
 }
