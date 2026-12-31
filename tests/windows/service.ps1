@@ -119,6 +119,24 @@ function Wait-HelperOwner([string] $Name) {
     return $false
 }
 
+<#
+.SYNOPSIS
+  Write the sign-ins that Windows refused to the log. The events do not contain a password.
+#>
+function Show-RefusedLogon {
+    Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4625 } -MaxEvents 10 -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $data = @{}
+            ([xml] $_.ToXml()).Event.EventData.Data | ForEach-Object { $data[$_.Name] = $_.'#text' }
+            $names = 'TargetDomainName', 'TargetUserName', 'LogonType', 'Status', 'SubStatus',
+                'AuthenticationPackageName', 'ProcessName'
+            Write-Host "Refused at $($_.TimeCreated): $(($names | ForEach-Object { "$_=$($data[$_])" }) -join ' ')"
+        }
+}
+
+# Record the sign-ins that Windows refuses. The number is the subcategory "Logon", in all languages.
+auditpol /set '/subcategory:{0CCE9215-69AE-11D9-BED3-505054503030}' /failure:enable
+
 # The first installation makes the directory, and the second one replaces the service.
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The first installation does not work.'
@@ -175,6 +193,7 @@ if (Test-Path "$programs\solidvnc-logon.dll") {
     & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=15000
     $unlocked = Wait-HelperOwner $env:USERNAME
     $null = Get-Picture signed-in -PermitOneColor
+    if (-not $unlocked) { Show-RefusedLogon }
     Confirm-That $unlocked 'The service did not unlock the computer.'
 }
 Confirm-That $typed 'The keyboard of the client did not unlock the computer.'
