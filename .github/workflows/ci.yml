@@ -163,6 +163,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: programs
+      # The build machine shows the first-run page, which covers all windows.
+      - name: Close the first-run page of Windows 11
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          Get-Process | Where-Object SessionId -ne 0 | Format-Table -AutoSize Id, SessionId, ProcessName
+          Stop-Process -Force -ErrorAction SilentlyContinue -Name WWAHost, UserOOBEBroker
+          Start-Sleep 5
       - name: Share the desktop
         shell: pwsh
         run: |
