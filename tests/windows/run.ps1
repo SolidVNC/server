@@ -36,7 +36,7 @@ Write-Host '== Lock the computer'
 Write-Host '== Lock screen, as SYSTEM in the session of the monitor'
 $log = "$folder\secure.log"
 $helper = "$folder\helper.cmd"
-"`"$program`" --secure-desktop --save `"$folder\`" > `"$log`" 2>&1" | Set-Content -Encoding ascii $helper
+"`"$program`" --secure-desktop --save `"$folder\logon-`" > `"$log`" 2>&1" | Set-Content -Encoding ascii $helper
 $action = New-ScheduledTaskAction -Execute powershell.exe -Argument `
     "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\start-in-session.ps1`" -Command `"$helper`""
 $system = New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest

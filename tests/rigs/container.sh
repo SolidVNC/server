@@ -37,12 +37,16 @@ gnome-shell --version
 "$source/tests/rigs/portal.sh" gnome "$build" 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
 kwin_wayland --version 2>/dev/null
 if [ -n "${DEBUG_KDE:-}" ]; then  # TEMPORARY
+  set +e
   apt-get install -y -qq --no-install-recommends kde-spectacle >/dev/null 2>&1
+  export QT_LOGGING_RULES='kwin*=true;xdp*=true'
   KDE_VERSION=6 RIG_FULL_ACCESS=1 timeout 60 "$source/tests/rigs/wayland.sh" kde bash -c "
     timeout 25 '$build/sharetrial' --only portal & sleep 6
     for k in 1 2 3 4 5; do timeout 8 spectacle -b -n -f -o /tmp/k\$k.png; '$build/press' 0 - 0xff09; done; wait"
   for k in 1 2 3 4 5; do convert /tmp/k$k.png -resize 640x ppm:/tmp/kde$k.ppm; done
   python3 "$source/tests/show.py" /tmp/kde*.ppm
-  tail -n 15 "$LOGS"/kde-desktop.log "$LOGS"/kde-services.log | cut -c1-300
+  grep -vE 'xkbcommon|plugin effect' "$LOGS"/kde-desktop.log | head -n 60 | cut -c1-250
+  grep -v dbus-daemon "$LOGS"/kde-services.log | head -n 60 | cut -c1-250
+  set -e
 fi
 KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" ${KDE_KEYS:-0xff0d}

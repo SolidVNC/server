@@ -329,12 +329,14 @@ private:
         report_.run(check, [&] {
             effect.apply();
             window_->pump(500ms);
-            const std::string evidence = effect.evidence();
-            bool good = !evidence.empty();
-            std::string detail = good ? evidence : "the system did not make the change";
-            if (entry.kind == Kind::Blank) good = captureDuringBlank(detail) && good;
-            if (entry.kind == Kind::BlockInput) good = inputDuringBlock(detail) && good;
+            std::string detail;
+            bool good = true;
+            if (entry.kind == Kind::Blank) good = captureDuringBlank(detail);
+            if (entry.kind == Kind::BlockInput) good = inputDuringBlock(detail);
             window_->pump(options_.hold);
+            const std::string evidence = effect.evidence();
+            good = good && !evidence.empty();
+            detail = (evidence.empty() ? "the system did not make the change" : evidence) + detail;
             effect.restore();
             const bool restored = waitFor([&] { return effect.evidence().empty(); });
             if (!restored) detail += "; NOT RESTORED";

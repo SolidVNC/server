@@ -354,6 +354,7 @@ public:
         saved_ = current();
         NSURL* plain = [NSURL fileURLWithPath:@"/System/Library/Desktop Pictures/Solid Colors/Black.png"];
         if (![NSFileManager.defaultManager fileExistsAtPath:plain.path]) throw NotAvailable("There is no picture with one color.");
+        if ([saved_ isEqual:plain]) throw NotAvailable("The desktop picture is already black.");
         set(plain);
         plain_ = plain;
     }

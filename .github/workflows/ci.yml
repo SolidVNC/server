@@ -168,7 +168,7 @@ jobs:
         run: |
           tests/windows/run.ps1 -Programs programs -Pictures pictures
           $code = $LASTEXITCODE
-          python tests/show.py (Get-ChildItem pictures/secure-*.ppm,pictures/sharetrial-win7-x64-gdi.ppm).FullName
+          python tests/show.py (Get-ChildItem pictures/logon-*.ppm,pictures/sharetrial-win7-x64-gdi.ppm).FullName
           exit $code
       - uses: actions/upload-artifact@v7
         if: always()
