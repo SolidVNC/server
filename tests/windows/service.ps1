@@ -176,25 +176,12 @@ foreach ($attempt in 1..3) {
     $unlocked = Wait-HelperOwner $env:USERNAME
     if ($unlocked) { break }
 }
-if (-not $unlocked) {
-    # On Windows Server 2022, the logon screen can show only its background. Find out if a new start repairs it.
-    Get-Process LogonUI -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Sleep 5
-    $null = Get-Picture new-logon-screen -PermitOneColor
-    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000
-    $null = Get-Picture new-password -PermitOneColor
-    # The name of the user is in the lower left corner, but the box for the password is absent. Select the user.
-    & "$programs\sendkeys.exe" "127.0.0.1::$port" click=72,720 wait=5000
-    $null = Get-Picture selected-user -PermitOneColor
-    & "$programs\sendkeys.exe" "127.0.0.1::$port" "text=$password" ff0d wait=2000
-    Write-Host "A new logon screen accepts the password: $(Wait-HelperOwner $env:USERNAME)"
-}
-$typed = $unlocked
 $null = Get-Picture unlocked -PermitOneColor
+Confirm-That $unlocked 'The keyboard of the client did not unlock the computer.'
 
 # The user of the computer connects. The service must unlock the computer without the keyboard.
 if (Test-Path "$programs\solidvnc-logon.dll") {
-    if ((Get-HelperOwner) -eq $env:USERNAME) { rundll32.exe user32.dll,LockWorkStation }
+    rundll32.exe user32.dll,LockWorkStation
     Confirm-That (Wait-HelperOwner SYSTEM) 'The computer is not locked.'
     Start-Sleep 3
     # Leave a message about an incorrect password on the screen. The service must continue in spite of it.
@@ -208,7 +195,6 @@ if (Test-Path "$programs\solidvnc-logon.dll") {
     if (-not $unlocked) { Show-RefusedLogon }
     Confirm-That $unlocked 'The service did not unlock the computer.'
 }
-Confirm-That $typed 'The keyboard of the client did not unlock the computer.'
 
 Get-Content "$settings\activity.log"
 & "$programs\solidvnc-server.exe" --uninstall

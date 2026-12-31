@@ -39,7 +39,7 @@ endif()
 if(SOLIDVNC_WINDOW)
   FetchContent_Declare(solidvnc_client
     GIT_REPOSITORY https://github.com/SolidVNC/client.git
-    GIT_TAG 407ae4e5562e260e2422239014365f893589e13b
+    GIT_TAG 8b1b6ae00873fb0c1e3c046ffaad1c03ecd6e479
     EXCLUDE_FROM_ALL)
   function(solidvnc_get_client)
     foreach(option TESTS BENCH)
