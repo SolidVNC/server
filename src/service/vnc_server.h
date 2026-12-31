@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "activity_log.h"
 #include "gatekeeper.h"
@@ -17,6 +18,28 @@
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
+
+/** A connected user. */
+struct GuestInfo {
+    int number;  ///< The number of the connection.
+    std::string user;
+    std::string address;
+};
+
+/** Receives the events that a window shows. All threads of the server can call the functions. */
+class ServerObserver {
+public:
+    virtual ~ServerObserver() = default;
+
+    /** A user connected or disconnected. */
+    virtual void onGuestsChanged() = 0;
+
+    /**
+     * There is a message for the person at the computer.
+     * @param text  The message.
+     */
+    virtual void onNotice(const std::string& text) = 0;
+};
 
 /**
  * Accepts connections, and gives each one a session.
@@ -35,11 +58,13 @@ public:
      * @param credentials  The certificate. It must exist longer than this object.
      * @param log          The activity log. It must exist longer than this object.
      * @param name         The name of the computer for the clients.
+     * @param observer     Receives the events, or null. It must exist longer than this object.
      * @throws SettingError              An access rule is not correct.
      * @throws solidvnc::NetworkError    A different program uses the port.
      */
     VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
-              const tls::Credentials& credentials, ActivityLog& log, const std::string& name);
+              const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
+              ServerObserver* observer = nullptr);
     ~VncServer() override;
     VncServer(const VncServer&) = delete;
     VncServer& operator=(const VncServer&) = delete;
@@ -52,6 +77,15 @@ public:
 
     /** Make run() end. Any thread can call this function, but not a signal handler. */
     void stop();
+
+    /** Get the connected users. */
+    std::vector<GuestInfo> guests();
+
+    /**
+     * Disconnect a user. The function does not wait.
+     * @param number  The number of the connection, or 0 for all of them.
+     */
+    void disconnect(int number);
 
 private:
     class Guest;
@@ -78,18 +112,34 @@ private:
      */
     void tellPerson(const Visitor& visitor, const std::string& event);
 
+    /**
+     * Add a user to the list of the connected users.
+     * @param guest  The user.
+     */
+    void addPresent(GuestInfo guest);
+
+    /**
+     * Remove a user from the list of the connected users.
+     * @param number  The number of the connection.
+     */
+    void removePresent(int number);
+
     const ServerSettings settings_;
     Platform& platform_;
     Doorway& doorway_;
     const tls::Credentials& credentials_;
     ActivityLog& log_;
+    ServerObserver* const observer_;
     Gatekeeper gate_;
     TcpListener listener_;
     SharedDesktop desktop_;
-    std::mutex mutex_;  ///< Protects the two values below.
+    std::mutex mutex_;  ///< Protects the values up to lastNumber_.
     std::condition_variable changed_;
     std::list<std::unique_ptr<Guest>> guests_;
     bool stopped_ = false;
+    int lastNumber_ = 0;  ///< The number of the newest connection.
+    std::mutex presentMutex_;
+    std::vector<GuestInfo> present_;  ///< The connected users.
 };
 
 }  // namespace solidvnc::server

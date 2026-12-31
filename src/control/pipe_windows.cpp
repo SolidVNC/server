@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
-#include "pipe_windows.h"
+#include "control/pipe_windows.h"
 
 #include <algorithm>
 #include <atomic>
@@ -71,12 +71,12 @@ std::size_t PipeStream::readSome(std::span<std::uint8_t> out) {
 void PipeStream::write(std::span<const std::uint8_t> data) {
     const Use use(*this);
     while (!data.empty()) {
-        if (!use.open()) throw std::runtime_error("The connection to the helper is closed.");
+        if (!use.open()) throw std::runtime_error("The local connection is closed.");
         OVERLAPPED operation{};
         operation.hEvent = writeEvent_.get();
         const auto part = static_cast<DWORD>(std::min<std::size_t>(data.size(), 64 * 1024));
         const DWORD count = finish(WriteFile(pipe_.get(), data.data(), part, nullptr, &operation), operation);
-        if (count == 0) throw std::runtime_error("The connection to the helper ended.");
+        if (count == 0) throw std::runtime_error("The local connection ended.");
         data = data.subspan(count);
     }
 }

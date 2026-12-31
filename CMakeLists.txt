@@ -16,6 +16,20 @@ target_link_libraries(solidvnc_platform PRIVATE solidvnc::base ${SOLIDVNC_PLATFO
 add_executable(sharetrial tools/sharetrial.cpp)
 target_link_libraries(sharetrial PRIVATE solidvnc_platform)
 
+# The local connection between the server and its window.
+add_library(solidvnc_control STATIC
+  src/control/control_client.cpp
+  src/control/control_server.cpp
+  src/control/message.cpp)
+target_include_directories(solidvnc_control PUBLIC include src)
+target_link_libraries(solidvnc_control PUBLIC solidvnc_platform solidvnc::base)
+if(WIN32)
+  target_sources(solidvnc_control PRIVATE src/control/local_socket_windows.cpp src/control/pipe_windows.cpp)
+  target_link_libraries(solidvnc_control PRIVATE advapi32)
+else()
+  target_sources(solidvnc_control PRIVATE src/control/local_socket_unix.cpp src/control/socket_stream.cpp)
+endif()
+
 add_library(solidvnc_service STATIC
   src/service/access_list.cpp
   src/service/accounts_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp
@@ -28,6 +42,7 @@ add_library(solidvnc_service STATIC
   src/service/helper_keeper.cpp
   src/service/helper_platform.cpp
   src/service/input_control.cpp
+  src/service/local_addresses.cpp
   src/service/log_file.cpp
   src/service/screen_reader.cpp
   src/service/session_effects.cpp
@@ -38,12 +53,11 @@ add_library(solidvnc_service STATIC
   src/service/vnc_server.cpp
   src/service/work_queue.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
-target_link_libraries(solidvnc_service PUBLIC solidvnc_platform solidvnc::rfb)
+target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc::rfb)
 if(WIN32)
-  target_sources(solidvnc_service PRIVATE src/service/pipe_windows.cpp src/service/seat_windows.cpp)
-  target_link_libraries(solidvnc_service PRIVATE advapi32)
+  target_sources(solidvnc_service PRIVATE src/service/seat_windows.cpp)
+  target_link_libraries(solidvnc_service PRIVATE advapi32 wsock32)
 else()
-  target_sources(solidvnc_service PRIVATE src/service/socket_stream.cpp)
   target_link_libraries(solidvnc_service PRIVATE pam)
   if(APPLE)
     target_sources(solidvnc_service PRIVATE src/service/seat_macos.cpp)
@@ -56,7 +70,7 @@ else()
   endif()
 endif()
 
-add_executable(solidvnc-server src/server/main.cpp src/server/run_server.cpp)
+add_executable(solidvnc-server src/server/main.cpp src/server/run_server.cpp src/server/server_host.cpp)
 if(WIN32)
   target_sources(solidvnc-server PRIVATE src/server/service_windows.cpp)
 else()
@@ -74,7 +88,7 @@ endif()
 target_include_directories(solidvnc-server PRIVATE src/server)
 target_link_libraries(solidvnc-server PRIVATE solidvnc_service)
 
-set(targets solidvnc_platform sharetrial solidvnc_service solidvnc-server)
+set(targets solidvnc_platform sharetrial solidvnc_control solidvnc_service solidvnc-server)
 if(WIN32)
   target_sources(solidvnc_service PRIVATE src/logon/logon_pipe.cpp)
   # The logon screen of Windows Vista and later loads this library.

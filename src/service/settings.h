@@ -86,6 +86,14 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
 std::string getSetting(const ServerSettings& settings, const SettingInfo& info);
 
 /**
+ * Get the value of one setting as text.
+ * @param settings  The settings.
+ * @param name      The name of the setting.
+ * @throws SettingError  There is no such setting.
+ */
+std::string getSetting(const ServerSettings& settings, std::string_view name);
+
+/**
  * Read the contents of a settings file. An incorrect line stops the function,
  * because a server must not start with only a part of its access rules.
  * @param text  The contents.

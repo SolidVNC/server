@@ -43,8 +43,10 @@ function Confirm-That([bool] $Good, [string] $Message) {
   Connect to the service until there is a picture with more than one color, and show a small copy in the log.
 .PARAMETER Name
   The name of the picture.
+.PARAMETER PermitOneColor
+  Continue if the picture stays empty.
 #>
-function Get-Picture([string] $Name) {
+function Get-Picture([string] $Name, [switch] $PermitOneColor) {
     $picture = "$folder\service-$Name.ppm"
     foreach ($i in 1..10) {
         & "$programs\vncprobe.exe" -b 256 -o $picture "127.0.0.1::$port" | Out-Host
@@ -54,13 +56,13 @@ function Get-Picture([string] $Name) {
             for ($i = 20; $i + 2 -lt $bytes.Length; $i += 3 * 97) {
                 [void] $colors.Add($bytes[$i] * 65536 + $bytes[$i + 1] * 256 + $bytes[$i + 2])
             }
-            Write-Host "$Name`: $($colors.Count) colors"
+            Write-Host "$Name`: $($colors.Count) colors, for example $('{0:x6}' -f @($colors)[0])"
             if ($colors.Count -gt 1) { break }
         }
         Start-Sleep 2
     }
     Confirm-That ($LASTEXITCODE -eq 0) "The client cannot connect ($Name)."
-    Confirm-That ($colors.Count -gt 1) "The picture has only one color ($Name)."
+    Confirm-That ($PermitOneColor -or $colors.Count -gt 1) "The picture has only one color ($Name)."
     Show-Picture $bytes
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
@@ -136,12 +138,16 @@ Start-Sleep 3
 Confirm-That ((Get-Picture lock-screen) -ne $desktop) 'The two pictures are equal.'
 
 # Unlock the computer with the keyboard of the client: Ctrl+Alt+Delete, the password, Enter.
+# If Windows did not complete the lock at that time, it shows a menu, and Enter locks the computer. Thus try again.
 $password = "Un1ock-$(Get-Random)"
 net user $env:USERNAME $password
-& "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000 "text=$password"
-$null = Get-Picture password
-& "$programs\sendkeys.exe" "127.0.0.1::$port" ff0d wait=2000
-$unlocked = Wait-HelperOwner $env:USERNAME
+foreach ($attempt in 1..3) {
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=12000 "text=$password"
+    $null = Get-Picture password -PermitOneColor
+    & "$programs\sendkeys.exe" "127.0.0.1::$port" ff0d wait=2000
+    $unlocked = Wait-HelperOwner $env:USERNAME
+    if ($unlocked) { break }
+}
 $null = Get-Picture unlocked
 Confirm-That $unlocked 'The computer is still locked.'
 

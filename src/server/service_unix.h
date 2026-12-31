@@ -23,6 +23,13 @@ void needRoot();
 void makeRootDirectory(const std::string& path);
 
 /**
+ * Make a directory for local sockets, if it does not exist. All users can open it, but only root can change it.
+ * @param path  The directory.
+ * @throws std::runtime_error  A different user owns the directory.
+ */
+void makePublicDirectory(const std::string& path);
+
+/**
  * Start a program, and wait for its end.
  * @param command  The name of the program, and its arguments.
  * @return False if the program did not give the exit code 0.

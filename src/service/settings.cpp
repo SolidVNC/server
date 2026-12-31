@@ -153,6 +153,10 @@ std::string getSetting(const ServerSettings& settings, const SettingInfo& info) 
         info.member);
 }
 
+std::string getSetting(const ServerSettings& settings, std::string_view name) {
+    return getSetting(settings, findSetting(name));
+}
+
 ServerSettings parseSettings(std::string_view text) {
     ServerSettings settings;
     int number = 0;

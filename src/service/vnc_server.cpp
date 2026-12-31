@@ -37,9 +37,11 @@ public:
      * Start the session.
      * @param server  The server.
      * @param stream  The connection.
+     * @param number  The number of the connection.
      */
-    Guest(VncServer& server, std::unique_ptr<TcpStream> stream)
+    Guest(VncServer& server, std::unique_ptr<TcpStream> stream, int number)
         : server_(server),
+          number_(number),
           address_(stream->remote().host),
           session_(std::move(stream), server.desktop_.screen(), server.credentials_, *this,
                    protocolOptions(server.settings_)),
@@ -63,6 +65,9 @@ public:
         if (connected_ && sharesClipboard() && *user_ != author) session_.sendClipboard(text);
     }
 
+    /** Get the number of the connection. */
+    int number() const { return number_; }
+
     /** Tell if the session ended. */
     bool ended() const { return ended_; }
 
@@ -77,6 +82,7 @@ private:
         if (user_) server_.desktop_.leave(*user_);
         if (connected_) {
             server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
+            server_.removePresent(number_);
             server_.tellPerson(visitor_, "disconnected");
         }
         ended_ = true;
@@ -116,6 +122,7 @@ private:
         lastInput_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
+        server_.addPresent({number_, visitor_.account.name, address_});
         server_.tellPerson(visitor_, "connected");
         passSignIn();
     }
@@ -155,6 +162,7 @@ private:
     bool sharesClipboard() const { return permits(visitor_.permission, Permission::Clipboard); }
 
     VncServer& server_;
+    const int number_;
     const std::string address_;
     Visitor visitor_;
     std::string protection_;
@@ -168,12 +176,14 @@ private:
 };
 
 VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
-                     const tls::Credentials& credentials, ActivityLog& log, const std::string& name)
+                     const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
+                     ServerObserver* observer)
     : settings_(settings),
       platform_(platform),
       doorway_(doorway),
       credentials_(credentials),
       log_(log),
+      observer_(observer),
       gate_(settings, doorway, log),
       listener_({"", static_cast<std::uint16_t>(settings.port)}),
       desktop_(platform, settings, name, *this) {}
@@ -189,10 +199,42 @@ void VncServer::onClipboard(const std::string& text, SharedDesktop::User author)
 
 void VncServer::tellPerson(const Visitor& visitor, const std::string& event) {
     if (!settings_.notify) return;
+    const std::string text = visitor.account.name + " (" + visitor.address + ") " + event + ".";
+    if (observer_) observer_->onNotice(text);
     try {
-        platform_.notify("SolidVNC", visitor.account.name + " (" + visitor.address + ") " + event + ".");
+        platform_.notify("SolidVNC", text);
+    } catch (const NotAvailable&) {
+        // On this system, the window with the settings shows the text.
     } catch (const std::exception& error) {
         onProblem(error.what());
+    }
+}
+
+void VncServer::addPresent(GuestInfo guest) {
+    {
+        const std::scoped_lock lock(presentMutex_);
+        present_.push_back(std::move(guest));
+    }
+    if (observer_) observer_->onGuestsChanged();
+}
+
+void VncServer::removePresent(int number) {
+    {
+        const std::scoped_lock lock(presentMutex_);
+        std::erase_if(present_, [&](const GuestInfo& guest) { return guest.number == number; });
+    }
+    if (observer_) observer_->onGuestsChanged();
+}
+
+std::vector<GuestInfo> VncServer::guests() {
+    const std::scoped_lock lock(presentMutex_);
+    return present_;
+}
+
+void VncServer::disconnect(int number) {
+    const std::scoped_lock lock(mutex_);
+    for (const auto& guest : guests_) {
+        if (number == 0 || guest->number() == number) guest->stop();
     }
 }
 
@@ -205,8 +247,14 @@ void VncServer::run() {
     acceptor.join();
     watcher.join();
     // The desktop does no more work, thus the sessions end quickly.
-    for (const auto& guest : guests_) guest->stop();
-    guests_.clear();
+    std::list<std::unique_ptr<Guest>> guests;
+    {
+        // A session that ends uses the mutex, thus do not wait for it here.
+        const std::scoped_lock lock(mutex_);
+        guests.swap(guests_);
+    }
+    for (const auto& guest : guests) guest->stop();
+    guests.clear();
     log_.add({Activity::Stopped, {}, {}, {}});
 }
 
@@ -244,7 +292,7 @@ void VncServer::welcome(std::unique_ptr<TcpStream> stream) {
         log_.add({Activity::Refused, address, {}, "There are too many connections."});
         return;
     }
-    guests_.push_back(std::make_unique<Guest>(*this, std::move(stream)));
+    guests_.push_back(std::make_unique<Guest>(*this, std::move(stream), ++lastNumber_));
 }
 
 void VncServer::watchGuests() {

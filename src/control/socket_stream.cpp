@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
-#include "socket_stream.h"
+#include "control/socket_stream.h"
 
 #include <sys/socket.h>
 #include <unistd.h>
@@ -27,7 +27,7 @@ void SocketStream::write(std::span<const std::uint8_t> data) {
     while (!data.empty()) {
         const ssize_t count = send(socket_, data.data(), data.size(), MSG_NOSIGNAL);
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) throw std::runtime_error("The connection to the helper ended.");
+        if (count <= 0) throw std::runtime_error("The local connection ended.");
         data = data.subspan(static_cast<std::size_t>(count));
     }
 }

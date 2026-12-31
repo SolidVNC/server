@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+
+#include "control/control_server.h"
+#include "service/activity_log.h"
+#include "service/gatekeeper.h"
+#include "service/seat.h"
+#include "service/settings.h"
+#include "service/vnc_server.h"
+#include "solidvnc/server/platform.h"
+#include "solidvnc/tls/tls_stream.h"
+
+namespace solidvnc::server {
+
+/**
+ * Keeps the server in operation, and answers the window with the settings.
+ *
+ * After a change of the settings, or after a problem, the host starts the
+ * server again with the new settings. User mode and service mode each have a
+ * class that connects the server to the computer.
+ */
+class ServerHost : private ControlTarget, private ServerObserver {
+public:
+    ~ServerHost() override = default;
+
+    /**
+     * Operate the server. On macOS, this must be the main thread in user mode.
+     * @param stop  True to stop. A signal handler can change it.
+     * @throws AlreadyOperates  A different server of the same mode operates on this computer.
+     */
+    void run(const std::atomic<bool>& stop);
+
+protected:
+    /**
+     * Prepare the host.
+     * @param mode       The mode.
+     * @param directory  The directory with the settings and the certificate.
+     * @param log        The activity log. It must exist longer than this object.
+     */
+    ServerHost(ServerMode mode, std::string directory, ActivityLog& log)
+        : mode_(mode), directory_(std::move(directory)), log_(log) {}
+
+    /** Read the settings. */
+    virtual ServerSettings load() const;
+
+    /**
+     * Connect the computer, and call serve().
+     * @param settings  The settings.
+     */
+    virtual void operate(const ServerSettings& settings) = 0;
+
+    /** Do some work when the server accepts connections, or when it could not start. */
+    virtual void onStarted() {}
+
+    /**
+     * Accept connections until the host must stop, or start the server again.
+     * @param settings  The settings.
+     * @param platform  The computer.
+     * @param doorway   Examines the users.
+     */
+    void serve(const ServerSettings& settings, Platform& platform, Doorway& doorway);
+
+    /**
+     * Write a problem to the log.
+     * @param text  The problem.
+     */
+    void report(const std::string& text) { log_.add({Activity::Problem, "", "", text}); }
+
+    /** Get the certificate. Use this function only after the start. */
+    const tls::Credentials& credentials() const { return *credentials_; }
+
+    /** Get the port of the server. */
+    int port() const { return port_; }
+
+private:
+    ControlMessage state() override;
+    ControlMessage settings() override;
+    void change(const ControlMessage& change) override;
+    void disconnect(int guest) override;
+    void onGuestsChanged() override;
+    void onNotice(const std::string& text) override;
+
+    /**
+     * Keep the problem that stops the server, and tell the windows.
+     * @param problem  The problem, or an empty text if the server operates.
+     */
+    void setProblem(const std::string& problem);
+
+    /** Tell if the server must stop now. */
+    bool mustEnd() const { return *stop_ || again_; }
+
+    const ServerMode mode_;
+    const std::string directory_;
+    ActivityLog& log_;
+    const std::atomic<bool>* stop_ = nullptr;
+    std::atomic<bool> again_{false};  ///< The settings are different now.
+    std::atomic<int> port_{0};
+    std::mutex changeMutex_;  ///< Only one change at a time can write the file.
+    std::mutex mutex_;        ///< Protects the values below.
+    std::optional<tls::Credentials> credentials_;
+    ServerSettings current_;
+    std::string problem_ = "The server starts.";
+    VncServer* server_ = nullptr;
+    std::unique_ptr<ControlServer> control_;  ///< The last member, because its threads use the others.
+};
+
+/** Shares the desktop of the current user. */
+class UserHost : public ServerHost {
+public:
+    using Values = std::vector<std::pair<std::string, std::string>>;
+
+    /**
+     * Prepare the host.
+     * @param directory  The directory with the settings and the certificate.
+     * @param log        The activity log. It must exist longer than this object.
+     * @param values     The settings from the command line. They have priority over the file.
+     * @throws SettingError  A value is not correct.
+     */
+    UserHost(std::string directory, ActivityLog& log, Values values);
+
+protected:
+    ServerSettings load() const override;
+    void operate(const ServerSettings& settings) override;
+    void onStarted() override;
+
+private:
+    const Values values_;
+    std::unique_ptr<Platform> platform_;
+};
+
+/** Shares the monitor of the computer, as a service. */
+class SeatHost : public ServerHost {
+public:
+    /**
+     * Prepare the host.
+     * @param directory  The directory with the settings and the certificate.
+     * @param seat       The monitor. It must exist longer than this object.
+     * @param log        The activity log. It must exist longer than this object.
+     * @param started    Called one time or more, when the service operates.
+     */
+    SeatHost(std::string directory, Seat& seat, ActivityLog& log, std::function<void()> started = [] {})
+        : ServerHost(ServerMode::Service, std::move(directory), log), seat_(seat), started_(std::move(started)) {}
+
+protected:
+    void operate(const ServerSettings& settings) override;
+    void onStarted() override { started_(); }
+
+private:
+    Seat& seat_;
+    const std::function<void()> started_;
+};
+
+}  // namespace solidvnc::server

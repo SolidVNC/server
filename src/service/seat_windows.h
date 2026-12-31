@@ -6,7 +6,7 @@
 #include <mutex>
 #include <thread>
 
-#include "pipe_windows.h"
+#include "control/pipe_windows.h"
 #include "seat.h"
 
 namespace solidvnc::server {

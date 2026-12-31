@@ -10,10 +10,9 @@
 #include <utility>
 #include <vector>
 
-#include "run_server.h"
+#include "control/control_client.h"
+#include "server_host.h"
 #include "service.h"
-#include "service/credentials.h"
-#include "service/user_doorway.h"
 #include "solidvnc/base/files.h"
 
 using namespace solidvnc;
@@ -24,7 +23,7 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change };
 
 /** The values from the command line. */
 struct Options {
@@ -44,7 +43,9 @@ Options readOptions(int count, char** arguments) {
     static constexpr std::pair<std::string_view, Command> kCommands[] = {{"--help", Command::Help},
                                                                          {"--install", Command::Install},
                                                                          {"--uninstall", Command::Uninstall},
-                                                                         {"--service", Command::Service}};
+                                                                         {"--service", Command::Service},
+                                                                         {"--state", Command::State},
+                                                                         {"--change", Command::Change}};
     Options options;
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
@@ -63,7 +64,7 @@ Options readOptions(int count, char** arguments) {
             throw SettingError("The option \"" + std::string(argument) + "\" is not correct. Use --name=value.");
         }
     }
-    if (options.command != Command::ShareDesktop && !options.settings.empty()) {
+    if (options.command != Command::ShareDesktop && options.command != Command::Change && !options.settings.empty()) {
         throw SettingError("The service reads its settings only from the file server.conf.");
     }
     return options;
@@ -73,7 +74,9 @@ Options readOptions(int count, char** arguments) {
 void showHelp() {
     std::puts("solidvnc-server shares the desktop of the current user.\n\nUsage: solidvnc-server [--name=value ...]\n\n"
               "  --install            Install the service, which operates without a user\n"
-              "  --uninstall          Remove the service\n");
+              "  --uninstall          Remove the service\n"
+              "  --state              Show the state of the server that operates\n"
+              "  --change             Change its settings, for example --change --port=5901\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
@@ -82,18 +85,29 @@ void showHelp() {
  * @param options  The values from the command line.
  */
 void shareDesktop(const Options& options) {
-    const std::string directory = settingsDirectory();
-    ServerSettings settings = loadSettings(directory);
-    for (const auto& [name, value] : options.settings) setSetting(settings, name, value);
-    const tls::Credentials credentials = loadCredentials(directory, computerName());
     ActivityLog log([](std::string_view line) {
         std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
         std::fflush(stdout);
     });
-    const auto platform = makePlatform();
-    UserDoorway doorway(*platform);
-    runServer({settings, *platform, doorway, credentials, log, [&](int port) { showIdentity(credentials, port); }},
-              g_stop);
+    UserHost(settingsDirectory(), log, options.settings).run(g_stop);
+}
+
+/**
+ * Send a request to the server on this computer. The service has priority over a server in user mode.
+ * @param request  The request.
+ * @return The answer.
+ */
+ControlMessage askServer(const ControlMessage& request) {
+    auto client = ControlClient::connect(ServerMode::Service);
+    if (!client) client = ControlClient::connect(ServerMode::User);
+    if (!client) throw std::runtime_error("There is no SolidVNC server in operation.");
+    return client->ask(request);
+}
+
+/** Write the state of the server on this computer to the terminal. */
+void showState() {
+    const std::string text = formatControl(askServer({"state", {}}));
+    std::printf("%s", text.c_str());
 }
 
 /**
@@ -108,6 +122,8 @@ int perform(const Options& options) {
         case Command::Uninstall: removeService(); break;
         case Command::Service: return runService();
         case Command::Helper: return runHelper(options.connection, options.system);
+        case Command::State: showState(); break;
+        case Command::Change: askServer({"change", options.settings}); break;
         case Command::ShareDesktop: shareDesktop(options); break;
     }
     return 0;

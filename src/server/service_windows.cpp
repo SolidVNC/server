@@ -19,6 +19,7 @@
 
 #include "logon/logon_pipe.h"
 #include "run_server.h"
+#include "server_host.h"
 #include "service/credentials.h"
 #include "service/log_file.h"
 #include "service/seat_windows.h"
@@ -127,7 +128,7 @@ void serve() {
     LogFile file(joinPath(directory, "activity.log"));
     ActivityLog log([&](std::string_view line) { file.add(line); });
     WindowsSeat seat;
-    runSeatServer(directory, seat, log, [](int) { reportState(SERVICE_RUNNING); }, g_stop);
+    SeatHost(directory, seat, log, [] { reportState(g_stop ? SERVICE_STOP_PENDING : SERVICE_RUNNING); }).run(g_stop);
 }
 
 /**

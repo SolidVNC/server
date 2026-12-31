@@ -119,7 +119,8 @@ private:
 class Fixture {
 public:
     /** @param settings  The settings. */
-    explicit Fixture(ServerSettings settings = {}) : server_(onFreePort(settings), platform, doorway_, credentials(), log_, "fake") {
+    explicit Fixture(ServerSettings settings = {})
+        : server_(onFreePort(settings), platform, doorway, credentials(), log_, "fake", &observer) {
         platform.screens = {{"gdi", true}};
         thread_ = std::thread([this] { server_.run(); });
     }
@@ -133,7 +134,18 @@ public:
 
     int port() const { return server_.port(); }
 
+    /** Keeps the messages for the person at the computer. */
+    struct Observer : ServerObserver {
+        void onGuestsChanged() override {}
+        void onNotice(const std::string& notice) override { notices.add(notice); }
+        StepList notices;
+    };
+
+    VncServer& server() { return server_; }
+
     FakePlatform platform;
+    OneUser doorway;
+    Observer observer;
     std::string text;
 
 private:
@@ -147,7 +159,6 @@ private:
     }
 
     ActivityLog log_{[this](std::string_view line) { text += std::string(line) + "\n"; }};
-    OneUser doorway_;
     VncServer server_;
     std::thread thread_;
 };
@@ -195,6 +206,41 @@ TEST_CASE("the server releases the keys if it stops first") {
     REQUIRE(f.platform.steps.waitFor(3));
     f.stop();
     CHECK(f.platform.steps.list() == Steps{"+key 65", "move 5,6", "+button 1", "-key 65", "-button 1"});
+}
+
+TEST_CASE("the server gives the sign-in to the logon screen only if the user can use the keyboard") {
+    ServerSettings settings;
+    Steps expected;
+    SUBCASE("a user with all permissions") { expected = {"alice good"}; }
+    SUBCASE("a user who can only view") { settings.permissions = "alice:view"; }
+    SUBCASE("the setting is off") { settings.passSignIn = false; }
+    Fixture f(settings);
+    {
+        Client client(f.port());
+        REQUIRE(client.seesDesktop());
+        client.session().stop();
+        client.result();
+    }
+    f.stop();
+    CHECK(f.doorway.passed.list() == expected);
+}
+
+TEST_CASE("the window sees the users and can disconnect one") {
+    Fixture f;
+    Client client(f.port());
+    REQUIRE(client.seesDesktop());
+    REQUIRE(f.observer.notices.waitFor(1));
+    const auto guests = f.server().guests();
+    REQUIRE(guests.size() == 1);
+    CHECK(guests[0].user == "alice");
+    CHECK(guests[0].address == "127.0.0.1");
+    f.server().disconnect(guests[0].number + 1);
+    CHECK(f.server().guests().size() == 1);
+    f.server().disconnect(guests[0].number);
+    client.result();
+    REQUIRE(f.observer.notices.waitFor(2));
+    CHECK(f.server().guests().empty());
+    CHECK(f.observer.notices.list() == Steps{"alice (127.0.0.1) connected.", "alice (127.0.0.1) disconnected."});
 }
 
 TEST_CASE("the users and the computer share the clipboard") {

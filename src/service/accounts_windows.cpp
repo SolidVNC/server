@@ -3,7 +3,7 @@
 // The accounts of Windows NT 4.0 and later, also from a domain.
 #include "accounts_windows.h"
 
-#include "pipe_windows.h"
+#include "control/pipe_windows.h"
 #include "solidvnc/base/unicode.h"
 
 #include <memory>

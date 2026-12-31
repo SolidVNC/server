@@ -18,7 +18,7 @@
 #include <thread>
 
 #include "helper_host.h"
-#include "socket_stream.h"
+#include "control/socket_stream.h"
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {

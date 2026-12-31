@@ -5,10 +5,11 @@
 #include <filesystem>
 
 #include "run_server.h"
+#include "server_host.h"
 #include "service/credentials.h"
 #include "service/helper_host.h"
 #include "service/seat_linux.h"
-#include "service/socket_stream.h"
+#include "control/socket_stream.h"
 #include "service_files.h"
 #include "service_unix.h"
 #include "solidvnc/base/files.h"
@@ -21,6 +22,7 @@ constexpr char kUnitFile[] = "/etc/systemd/system/solidvnc-server.service";
 constexpr char kSignInFile[] = "/etc/pam.d/solidvnc";
 
 constexpr char kDirectory[] = "/etc/solidvnc";
+constexpr char kSocketDirectory[] = "/var/run/solidvnc";
 
 /** Get the path of this program. */
 std::string programPath() { return std::filesystem::read_symlink("/proc/self/exe"); }
@@ -43,7 +45,8 @@ int runService() {
         std::fflush(stdout);
     });
     LinuxSeat seat;
-    runSeatServer(kDirectory, seat, log, [](int) {}, stopOnSignal());
+    makePublicDirectory(kSocketDirectory);
+    SeatHost(kDirectory, seat, log).run(stopOnSignal());
     return 0;
 }
 

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "control/local_socket.h"
+#include "control/message.h"
+
+namespace solidvnc::server {
+
+/** What the window can see and change. Many threads can call the functions at the same time. */
+class ControlTarget {
+public:
+    virtual ~ControlTarget() = default;
+
+    /** Get the state, as a message with the type "state". */
+    virtual ControlMessage state() = 0;
+
+    /** Get the settings, as a message with the type "settings". */
+    virtual ControlMessage settings() = 0;
+
+    /**
+     * Change some settings.
+     * @param change  The new values. The settings that it does not contain stay the same.
+     * @throws std::exception  A value is not correct. Then no setting changes.
+     */
+    virtual void change(const ControlMessage& change) = 0;
+
+    /**
+     * Disconnect a user.
+     * @param guest  The number of the connection, or 0 for all of them.
+     */
+    virtual void disconnect(int guest) = 0;
+};
+
+/** Answers the windows and the commands that connect to the server on this computer. */
+class ControlServer {
+public:
+    static constexpr std::size_t kMaxConnections = 16;  ///< The limit protects the memory of the computer.
+
+    /**
+     * Start to accept connections.
+     * @param address  The address from controlAddress().
+     * @param mode     The mode of the server.
+     * @param target   The server. It must exist longer than this object.
+     * @throws AlreadyOperates     A different server uses the address.
+     * @throws std::runtime_error  The system does not permit the address.
+     */
+    ControlServer(const std::string& address, ServerMode mode, ControlTarget& target);
+    ~ControlServer();
+    ControlServer(const ControlServer&) = delete;
+    ControlServer& operator=(const ControlServer&) = delete;
+
+    /** Send the state to the windows, if it changed. The function does not wait. */
+    void stateChanged();
+
+    /**
+     * Send a text that the windows show to the person at the computer. The function does not wait.
+     * @param text  The text.
+     */
+    void tell(const std::string& text);
+
+private:
+    class Connection;
+
+    /** Accept connections until the end of this object. */
+    void accept();
+
+    /**
+     * Do some work for each connection.
+     * @param action  The work. It must not wait.
+     */
+    void forEach(const std::function<void(Connection&)>& action);
+
+    ControlTarget& target_;
+    LocalListener listener_;
+    std::mutex mutex_;  ///< Protects the list.
+    std::list<std::unique_ptr<Connection>> connections_;
+    std::thread thread_;
+};
+
+}  // namespace solidvnc::server

@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include "server_host.h"
+
+#include <chrono>
+#include <thread>
+
+#include "run_server.h"
+#include "service/credentials.h"
+#include "service/helper_keeper.h"
+#include "service/local_addresses.h"
+#include "service/service_doorway.h"
+#include "solidvnc/base/files.h"
+
+namespace solidvnc::server {
+namespace {
+
+using namespace std::chrono_literals;
+constexpr auto kPace = 100ms;  ///< A signal handler can only change a value, thus the threads look at it.
+
+/** The time between two attempts to start the server. */
+constexpr auto kRetry = 5s;
+
+}  // namespace
+
+ServerSettings ServerHost::load() const { return loadSettings(directory_); }
+
+void ServerHost::run(const std::atomic<bool>& stop) {
+    stop_ = &stop;
+    try {
+        ControlTarget& target = *this;
+        control_ = std::make_unique<ControlServer>(controlAddress(mode_), mode_, target);
+    } catch (const AlreadyOperates&) {
+        throw;
+    } catch (const std::exception& error) {
+        // The clients can connect without the window.
+        report(std::string("The settings window cannot connect. ") + error.what());
+    }
+    std::string reported;
+    while (!stop) {
+        again_ = false;
+        try {
+            if (!credentials_) {
+                auto credentials = loadCredentials(directory_, computerName());
+                const std::scoped_lock lock(mutex_);
+                credentials_ = std::move(credentials);
+            }
+            const ServerSettings settings = load();
+            {
+                const std::scoped_lock lock(mutex_);
+                current_ = settings;
+            }
+            operate(settings);
+            reported.clear();
+        } catch (const std::exception& error) {
+            if (error.what() != reported) report(error.what());
+            reported = error.what();
+            setProblem(reported);
+            onStarted();
+            const auto next = std::chrono::steady_clock::now() + kRetry;
+            while (!mustEnd() && std::chrono::steady_clock::now() < next) std::this_thread::sleep_for(kPace);
+        }
+    }
+    control_.reset();
+}
+
+void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorway& doorway) {
+    VncServer server(settings, platform, doorway, credentials(), log_, computerName(), this);
+    port_ = server.port();
+    {
+        const std::scoped_lock lock(mutex_);
+        server_ = &server;
+    }
+    setProblem({});
+    onStarted();
+    std::atomic<bool> ended{false};
+    std::thread watcher([&] {
+        while (!mustEnd() && !ended) std::this_thread::sleep_for(kPace);
+        server.stop();
+    });
+    server.run();
+    ended = true;
+    watcher.join();
+    const std::scoped_lock lock(mutex_);
+    server_ = nullptr;
+}
+
+void ServerHost::setProblem(const std::string& problem) {
+    {
+        const std::scoped_lock lock(mutex_);
+        problem_ = problem;
+    }
+    onGuestsChanged();
+}
+
+ControlMessage ServerHost::state() {
+    const std::scoped_lock lock(mutex_);
+    const std::vector<GuestInfo> guests = server_ ? server_->guests() : std::vector<GuestInfo>{};
+    const char* const condition = !problem_.empty() ? "problem" : guests.empty() ? "ready" : "connected";
+    ControlMessage message{"state",
+                           {{"version", std::to_string(kControlVersion)},
+                            {"mode", mode_ == ServerMode::Service ? "service" : "user"},
+                            {"condition", condition},
+                            {"computer", computerName()},
+                            {"port", std::to_string(port_ != 0 ? port_.load() : current_.port)},
+                            {"encryption", getSetting(current_, "encryption")}}};
+    auto& values = message.values;
+    if (!problem_.empty()) values.emplace_back("problem", problem_);
+    if (credentials_) {
+        const ServerIdentity identity = credentials_->identity();
+        values.emplace_back("signature", identity.fingerprint);
+        values.emplace_back("catchphrase", identity.catchphrase);
+    }
+    for (const std::string& address : localAddresses()) {
+        values.emplace_back(isTailscale(address) ? "tailscale-address" : "address", address);
+    }
+    for (const GuestInfo& guest : guests) {
+        values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
+    }
+    return message;
+}
+
+ControlMessage ServerHost::settings() {
+    const ServerSettings settings = load();
+    ControlMessage message{"settings", {}};
+    for (const SettingInfo& info : settingTable()) message.values.emplace_back(info.name, getSetting(settings, info));
+    return message;
+}
+
+void ServerHost::change(const ControlMessage& change) {
+    const std::scoped_lock lock(changeMutex_);
+    ServerSettings settings = loadSettings(directory_);
+    const ServerSettings old = settings;
+    for (const auto& [name, value] : change.values) setSetting(settings, name, value);
+    if (settings == old) return;
+    writeFile(joinPath(directory_, "server.conf"), formatSettings(settings), FileAccess::Owner);
+    log_.add({Activity::SettingsChanged, "", "", ""});
+    again_ = true;
+}
+
+void ServerHost::disconnect(int guest) {
+    const std::scoped_lock lock(mutex_);
+    if (server_) server_->disconnect(guest);
+}
+
+void ServerHost::onGuestsChanged() {
+    if (control_) control_->stateChanged();
+}
+
+void ServerHost::onNotice(const std::string& text) {
+    if (control_) control_->tell(text);
+}
+
+UserHost::UserHost(std::string directory, ActivityLog& log, Values values)
+    : ServerHost(ServerMode::User, std::move(directory), log), values_(std::move(values)) {
+    // Find a wrong value now. A later start again could not correct it.
+    ServerSettings settings;
+    for (const auto& [name, value] : values_) setSetting(settings, name, value);
+}
+
+ServerSettings UserHost::load() const {
+    ServerSettings settings = ServerHost::load();
+    for (const auto& [name, value] : values_) setSetting(settings, name, value);
+    return settings;
+}
+
+void UserHost::operate(const ServerSettings& settings) {
+    // Keep the connection to the desktop, because some systems ask the person for each new one.
+    if (!platform_) platform_ = makePlatform();
+    UserDoorway doorway(*platform_);
+    serve(settings, *platform_, doorway);
+}
+
+void UserHost::onStarted() {
+    if (port() != 0) showIdentity(credentials(), port());
+}
+
+void SeatHost::operate(const ServerSettings& settings) {
+    const auto problem = [this](const std::string& text) { report(text); };
+    HelperPlatform platform(settings.directX, problem, [this] { seat_.pressSecureAttention(); });
+    const HelperKeeper keeper(seat_, platform, problem);
+    ServiceDoorway doorway(platform, seat_);
+    serve(settings, platform, doorway);
+}
+
+}  // namespace solidvnc::server

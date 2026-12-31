@@ -4,13 +4,13 @@
 #include <memory>
 
 #ifdef _WIN32
-#include "service/pipe_windows.h"
+#include "control/pipe_windows.h"
 #else
 #include <sys/socket.h>
 
 #include <stdexcept>
 
-#include "service/socket_stream.h"
+#include "control/socket_stream.h"
 #endif
 
 namespace solidvnc::server {

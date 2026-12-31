@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "run_server.h"
+#include "server_host.h"
 #include "service/credentials.h"
 #include "service/log_file.h"
 #include "service/seat_macos.h"
@@ -74,9 +75,9 @@ int runService() {
     makeRootDirectory(kDirectory);
     LogFile file(joinPath(kDirectory, "activity.log"));
     ActivityLog log([&](std::string_view line) { file.add(line); });
-    mkdir(kSocketDirectory, 0755);
+    makePublicDirectory(kSocketDirectory);
     MacSeat seat(kSocket);
-    runSeatServer(kDirectory, seat, log, [](int) {}, stopOnSignal());
+    SeatHost(kDirectory, seat, log).run(stopOnSignal());
     return 0;
 }
 

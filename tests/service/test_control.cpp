@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <stdexcept>
+
+#include "control/control_client.h"
+#include "control/control_server.h"
+
+using namespace solidvnc::server;
+
+namespace {
+
+/** A server that keeps one setting. */
+class FakeTarget : public ControlTarget {
+public:
+    ControlMessage state() override {
+        return {"state", {{"condition", connected ? "connected" : "ready"}, {"address", "192.0.2.1"}, {"address", "192.0.2.2"}}};
+    }
+    ControlMessage settings() override { return {"settings", {{"port", port()}}}; }
+    void change(const ControlMessage& change) override {
+        if (change.value("port") == "0") throw std::runtime_error("The port is not correct.");
+        const std::scoped_lock lock(mutex_);
+        port_ = change.value("port");
+    }
+    void disconnect(int guest) override { disconnected = guest; }
+
+    /** Get the setting. */
+    std::string port() {
+        const std::scoped_lock lock(mutex_);
+        return port_;
+    }
+
+    std::atomic<bool> connected{false};
+    std::atomic<int> disconnected{-1};
+
+private:
+    std::mutex mutex_;
+    std::string port_ = "5900";
+};
+
+/** Get an address that no server of this computer uses. */
+std::string testAddress() { return controlAddress(ServerMode::User) + "-test"; }
+
+/** A server and its address. */
+struct Fixture {
+    FakeTarget target;
+    ControlServer server{testAddress(), ServerMode::User, target};
+
+    /** Connect a window. */
+    static ControlClient connect() {
+        auto stream = connectLocal(testAddress(), ServerMode::User);
+        REQUIRE(stream);
+        return ControlClient(std::move(stream));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a message keeps its values") {
+    const ControlMessage message{"state", {{"address", "a"}, {"address", "b = c"}, {"empty", ""}}};
+    CHECK(formatControl(message) == "state\naddress = a\naddress = b = c\nempty = \n\n");
+    CHECK(message.all("address") == std::vector<std::string>{"a", "b = c"});
+    CHECK(message.value("missing").empty());
+}
+
+TEST_CASE("a value cannot add a line") {
+    CHECK(formatControl({"event", {{"text", "a\r\nb\x7F"}}}) == "event\ntext = a  b \n\n");
+}
+
+TEST_CASE("the window reads and changes the server") {
+    Fixture f;
+    auto window = Fixture::connect();
+    CHECK(window.ask({"state", {}}) == f.target.state());
+    CHECK(window.ask({"settings", {}}).value("port") == "5900");
+    CHECK(window.ask({"change", {{"port", "5901"}}}).type == "done");
+    CHECK(f.target.port() == "5901");
+    CHECK_THROWS_WITH(window.ask({"change", {{"port", "0"}}}), "The port is not correct.");
+    CHECK_THROWS_WITH(window.ask({"fly", {}}), "This server does not know the request \"fly\".");
+    CHECK_THROWS(window.ask({"disconnect", {{"guest", "x"}}}));
+    CHECK(f.target.disconnected == -1);
+    window.ask({"disconnect", {{"guest", "7"}}});
+    CHECK(f.target.disconnected == 7);
+}
+
+TEST_CASE("the server sends the state only when it changes") {
+    Fixture f;
+    auto window = Fixture::connect();
+    window.send({"watch", {}});
+    CHECK(window.receive()->value("condition") == "ready");
+    f.server.stateChanged();  // Nothing changed, thus the window gets no message.
+    f.target.connected = true;
+    f.server.stateChanged();
+    CHECK(window.receive()->value("condition") == "connected");
+    f.server.tell("alice connected.");
+    CHECK(window.receive() == ControlMessage{"event", {{"text", "alice connected."}}});
+}
+
+TEST_CASE("a window that does not read cannot stop the server") {
+    Fixture f;
+    auto slow = Fixture::connect();
+    slow.send({"watch", {}});
+    REQUIRE(slow.receive());
+    const std::string text(100 * 1024, 'x');
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 200; ++i) f.server.tell(text);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    CHECK(Fixture::connect().ask({"state", {}}).type == "state");
+}
+
+TEST_CASE("wrong data ends the connection") {
+    Fixture f;
+    auto window = Fixture::connect();
+    window.send({"state\nnot a value", {}});
+    CHECK_FALSE(window.receive());
+}
+
+TEST_CASE("only one server can use the address") {
+    FakeTarget target;
+    {
+        Fixture f;
+        CHECK_THROWS(ControlServer(testAddress(), ServerMode::User, target));
+    }
+    CHECK_FALSE(connectLocal(testAddress(), ServerMode::User));
+    ControlServer(testAddress(), ServerMode::User, target);
+}
