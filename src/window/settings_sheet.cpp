@@ -181,7 +181,9 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                           {IDC_DISABLE_EFFECTS, "disable-effects"},
                           {IDC_DIRECTX, "directx"}});
     CPropertySheet sheet(_T("SolidVNC Server settings"), parent);
-    sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW;
+    // There is no help, thus Windows must not show its button.
+    constexpr DWORD kNoContextHelp = 0x02000000;
+    sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW | kNoContextHelp;
     for (CPropertyPage* page : {static_cast<CPropertyPage*>(&connections), static_cast<CPropertyPage*>(&users),
                                 static_cast<CPropertyPage*>(&privacy), static_cast<CPropertyPage*>(&desktop)}) {
         page->m_psp.dwFlags &= ~static_cast<DWORD>(PSP_HASHELP);

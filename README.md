@@ -14,7 +14,7 @@ A window shows the address, the identity check and the connected users, and
 changes the settings. The server can start with the computer and show the logon
 screen, or share only your desktop.
 
-![The window of the server](docs/images/server-window.png)
+![The window of the server](docs/images/server-window-windows.png)
 
 **It is not ready for daily use.** The tests of the service on macOS and on
 some versions of Windows are not complete.
