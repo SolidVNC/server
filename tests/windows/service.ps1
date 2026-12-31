@@ -97,7 +97,8 @@ function Show-Picture([byte[]] $Bytes) {
 function Get-HelperOwner {
     Get-CimInstance Win32_Process -Filter "Name = 'solidvnc-server.exe'" |
         Where-Object CommandLine -Like '*--helper*' |
-        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User }
+        # A helper can end between the two calls.
+        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue).User }
 }
 
 <#
