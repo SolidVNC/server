@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The monitor of a Mac, and the helper programs on its desktops.
+#pragma once
+
+#include <string>
+
+
+#include "seat.h"
+
+namespace solidvnc::server {
+
+/**
+ * Operates in the service, which has the account root.
+ *
+ * A service cannot start a program on a desktop of macOS. Thus launchd starts
+ * a helper in each session, also in the session of the logon screen. A helper
+ * connects to this object when its session gets the monitor.
+ */
+class MacSeat : public Seat {
+public:
+    /**
+     * Start to listen for helpers.
+     * @param path  The path of the local socket. Only root must be able to change its directory.
+     * @throws std::runtime_error  The system did not open the socket.
+     */
+    explicit MacSeat(std::string path);
+    ~MacSeat() override;
+    MacSeat(const MacSeat&) = delete;
+    MacSeat& operator=(const MacSeat&) = delete;
+
+    std::string desktop() override;
+    StartedHelper startHelper() override;
+    bool someoneLoggedOn() override;
+
+private:
+    std::string path_;
+    int socket_ = -1;
+};
+
+/**
+ * Do the work of a helper that launchd started. The function never ends, because the session can get the
+ * monitor again.
+ * @param path  The path of the local socket.
+ */
+[[noreturn]] void runMacHelper(const std::string& path);
+
+}  // namespace solidvnc::server

@@ -52,7 +52,7 @@ jobs:
           }
           select_system linux 'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows 'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
-          select_system macos 'src/platform/(macos|keyboard_input)|tests/rigs/connect'
+          select_system macos 'src/platform/(macos|keyboard_input)|tests/rigs/(connect|service-macos)'
 
   linux:
     needs: changes
@@ -75,14 +75,19 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway \
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
-            libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev
+            libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
+            lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy
+          sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
+          echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          cmake --build build
+          cmake --build build --target sharetrial solidvnc-server vncprobe sendkeys
       - name: X11
         run: xvfb-run -s '-screen 0 1280x720x24' build/sharetrial
+      - name: Install the service
+        run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-rig/service
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
@@ -298,9 +303,12 @@ jobs:
           sudo -E build/test_service
       - name: Connect to the server
         run: tests/rigs/connect.sh build
-      - name: Share the desktop
+      - name: Install the service
         run: |
           mkdir -p pictures
+          tests/rigs/service-macos.sh build pictures/service.ppm
+      - name: Share the desktop
+        run: |
           build/sharetrial --save pictures/ --lock
       - uses: actions/upload-artifact@v7
         if: always()

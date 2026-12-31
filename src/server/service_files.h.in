@@ -5,6 +5,9 @@
 
 namespace solidvnc::server::files {
 
+inline constexpr char kDaemon[] = R"file(@SOLIDVNC_DAEMON@)file";
+inline constexpr char kAgent[] = R"file(@SOLIDVNC_AGENT@)file";
+inline constexpr char kMacSignIn[] = R"file(@SOLIDVNC_PAM_MACOS@)file";
 inline constexpr char kUnit[] = R"file(@SOLIDVNC_UNIT@)file";
 inline constexpr char kDebianSignIn[] = R"file(@SOLIDVNC_PAM_DEBIAN@)file";
 inline constexpr char kFedoraSignIn[] = R"file(@SOLIDVNC_PAM_FEDORA@)file";

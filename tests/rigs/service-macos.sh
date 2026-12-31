@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# Install the service on macOS, and connect to it on the desktop.
+#
+# Usage: service-macos.sh BUILD_DIRECTORY PICTURE
+#
+# The script changes the computer and its privacy settings, thus use it only on
+# a test machine. A user must be logged on, and the script uses sudo.
+# SOLIDVNC_TEST_USER and SOLIDVNC_TEST_PASSWORD give the account.
+set -euo pipefail
+
+build=$1
+picture=$2
+port=5997
+program=/usr/local/sbin/solidvnc-server
+settings='/Library/Application Support/SolidVNC'
+export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+
+# Stop with a message and the logs.
+#   $1  The message.
+fail() {
+  echo "FAILED: $1"
+  sudo cat "$settings/activity.log" || true
+  sudo launchctl print system/com.solidvnc.server | head -40 || true
+  launchctl print "gui/$(id -u)/com.solidvnc.server.helper" | head -40 || true
+  exit 1
+}
+
+sudo mkdir -p /usr/local/sbin
+sudo install -m 755 "$build/solidvnc-server" "$program"
+
+# A person gives these permissions in System Settings. The build machine has
+# them for its own programs, thus copy the entries.
+for permission in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent; do
+  sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "
+    CREATE TEMP TABLE entry AS SELECT * FROM access WHERE auth_value = 2 AND client_type = 1 LIMIT 1;
+    UPDATE entry SET service = '$permission', client = '$program', csreq = NULL;
+    INSERT OR REPLACE INTO access SELECT * FROM entry;"
+done
+
+sudo "$program" --install
+printf 'port = %s\npermissions = %s:normal\n' $port "$VNC_USER" | sudo tee "$settings/server.conf" >/dev/null
+sudo "$program" --install
+[ "$(sudo stat -f '%Su %Lp' "$settings")" = 'root 700' ] || fail 'Other users can read the secret key.'
+
+for _ in {1..50}; do pgrep -u "$(id -u)" -f 'solidvnc-server --helper' >/dev/null && break; sleep 0.2; done
+pgrep -u "$(id -u)" -f 'solidvnc-server --helper' >/dev/null || fail 'There is no helper with the account of the user.'
+sleep 2
+"$build/vncprobe" -b 256 -m 100,100 -o "$picture" 127.0.0.1::$port || fail 'The client cannot connect.'
+[ "$(tail -c +20 "$picture" | xxd -p -c 3 | sort -u | wc -l)" -gt 1 ] || fail 'The picture has only one color.'
+
+sudo cat "$settings/activity.log"
+sudo "$program" --uninstall
+sleep 1
+if pgrep -f 'solidvnc-server --'; then fail 'A program of the service still operates.'; fi
+echo 'PASSED'

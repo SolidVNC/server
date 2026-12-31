@@ -7,8 +7,6 @@
 | User mode | Shares the desktop of the user that starts it, until this user logs off |
 | Service mode | Starts with the computer, and also shares the logon screen and the lock screen |
 
-This version has service mode only on Windows.
-
 ## Start the server in user mode
 
 1. On Linux and macOS, install the PAM file. Refer to [Access to the server](access.md).
@@ -38,23 +36,57 @@ The installation makes these changes:
 `solidvnc-server --uninstall` removes the service and the firewall rule. The
 settings and the policy stay.
 
-The service reads its settings only from `server.conf`. Stop and start the
-service after a change. If the setting `permissions` is empty, only the
-administrators of the computer can connect.
+## Install the service on Linux
 
-### The helper
+The computer must have systemd and a graphical logon screen.
+
+1. Put the program in a directory that only root can change, for example
+   `/usr/local/sbin`.
+2. Start `sudo solidvnc-server --install`.
+3. Write down the catchphrase.
+
+The installation adds the service `solidvnc-server.service`. It also adds the
+file `/etc/pam.d/solidvnc`, if there is none. To see the activity log, use
+`journalctl -u solidvnc-server`. `sudo solidvnc-server --uninstall` removes
+the service.
+
+If the monitor shows a text console, the client gets no new picture.
+
+## Install the service on macOS
+
+1. Put the program in a directory that only root can change, for example
+   `/usr/local/sbin`.
+2. Start `sudo solidvnc-server --install`.
+3. Write down the catchphrase.
+4. Open System Settings, then Privacy & Security. Permit `solidvnc-server` for
+   Screen & System Audio Recording and for Accessibility.
+
+The installation adds the service `com.solidvnc.server`, and the helper
+`com.solidvnc.server.helper` for each user and for the logon screen.
+`sudo solidvnc-server --uninstall` removes them.
+
+## The settings of the service
+
+The service reads its settings only from `server.conf`. Start the command
+`--install` again after a change. If the setting `permissions` is empty, only
+the administrators of the computer can connect.
+
+## The helper of the service
 
 A service cannot open a desktop, thus it starts a helper. Refer to
 [The channel between the service and the helper](helper-channel.md).
 
-| Desktop | Account of the helper |
-| --- | --- |
-| The desktop of a user | This user |
-| The logon screen, the lock screen and the administrator question | `SYSTEM` |
+| System | Desktop | Account of the helper |
+| --- | --- | --- |
+| Windows | The desktop of a user | This user |
+| Windows | The logon screen, the lock screen and the administrator question | `SYSTEM` |
+| Linux | The desktop and the lock screen of a user | This user |
+| Linux | The logon screen | The account of the logon screen, for example `gdm` |
+| macOS | The desktop and the lock screen of a user | This user |
+| macOS | The logon screen | `root` |
 
-Windows permits only `SYSTEM` on the second group of desktops. When the
-monitor changes from one group to the other, the service changes the helper.
-The clients stay connected. In privacy mode, the monitor can show the desktop
+When the monitor shows a desktop for a different account, the service changes
+the helper. The clients stay connected. In privacy mode, the monitor can show the desktop
 for a short time during this change.
 
 ## Files
@@ -62,7 +94,9 @@ for a short time during this change.
 | System | Directory |
 | --- | --- |
 | Linux | `~/.config/solidvnc` |
+| Linux, service mode | `/etc/solidvnc` |
 | macOS | `~/Library/Application Support/SolidVNC` |
+| macOS, service mode | `/Library/Application Support/SolidVNC` |
 | Windows | `%APPDATA%\SolidVNC` |
 | Windows, service mode | `%ProgramData%\SolidVNC` |
 
@@ -71,10 +105,10 @@ The variable `SOLIDVNC_CONFIG_DIR` selects a different directory.
 - `server.conf` has the settings.
 - `server.crt` is the certificate, and `server.key` is its secret key. The first
   start makes them. If you delete them, each client warns its user.
-- `activity.log` has the events of the service. If the file is larger than 1 MiB,
+- `activity.log` has the events of the service on Windows and macOS. If the file is larger than 1 MiB,
   it becomes `activity.log.old`.
 
-On Windows, only administrators can open the directory of the service.
+Only administrators can open the directory of the service.
 
 ## The threads
 
