@@ -50,9 +50,9 @@ jobs:
             fi
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
-          select_system linux 'src/platform/(linux|x11|wayland|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
-          select_system windows 'src/platform/(windows|dxgi)|cmake/clang-retro|tests/windows/'
-          select_system macos 'src/platform/macos'
+          select_system linux 'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
+          select_system windows 'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
+          select_system macos 'src/platform/(macos|keyboard_input)|tests/rigs/connect'
 
   linux:
     needs: changes
@@ -209,6 +209,7 @@ jobs:
             build/sharetrial.exe
             build/test_service.exe
             build/solidvnc-server.exe
+            build/vncprobe.exe
           retention-days: 30
 
   windows:
@@ -241,6 +242,13 @@ jobs:
             if ($LASTEXITCODE) { $failed = 1 }
           }
           exit $failed
+      - name: Connect to the server
+        shell: bash
+        run: |
+          for target in winxp win7-x64; do
+            echo "== $target"
+            tests/rigs/connect.sh "programs/sharetrial-$target"
+          done
       - name: Share the desktop
         shell: pwsh
         run: |
@@ -284,6 +292,8 @@ jobs:
           sudo cp packaging/pam/solidvnc.macos /etc/pam.d/solidvnc
           sudo sysadminctl -addUser "$SOLIDVNC_TEST_USER" -password "$SOLIDVNC_TEST_PASSWORD"
           sudo -E build/test_service
+      - name: Connect to the server
+        run: tests/rigs/connect.sh build
       - name: Share the desktop
         run: |
           mkdir -p pictures

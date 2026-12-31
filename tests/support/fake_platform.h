@@ -2,10 +2,50 @@
 #pragma once
 
 #include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <utility>
 
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
+
+/** A list of actions. The thread of the test and the threads of the server can use it. */
+class StepList {
+public:
+    /**
+     * Add an action.
+     * @param step  The text.
+     */
+    void add(std::string step) {
+        {
+            const std::scoped_lock lock(mutex_);
+            steps_.push_back(std::move(step));
+        }
+        changed_.notify_all();
+    }
+
+    /**
+     * Wait for a number of actions.
+     * @param count  The number.
+     * @return False if this uses too much time.
+     */
+    bool waitFor(std::size_t count) {
+        std::unique_lock lock(mutex_);
+        return changed_.wait_for(lock, std::chrono::seconds(20), [&] { return steps_.size() >= count; });
+    }
+
+    /** Get a copy of the actions. */
+    std::vector<std::string> list() const {
+        const std::scoped_lock lock(mutex_);
+        return steps_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<std::string> steps_;
+};
 
 /** A computer for the tests. It writes its actions to the list "steps". */
 class FakePlatform : public Platform {
@@ -27,7 +67,7 @@ public:
         return result;
     }
     std::unique_ptr<TestWindow> testWindow() override { return nullptr; }
-    void lock() override { steps.push_back("lock"); }
+    void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
@@ -46,7 +86,7 @@ public:
         return result;
     }
 
-    std::vector<std::string> steps;
+    StepList steps;
     std::vector<Screen> screens;
     int failNextGrabs = 0;
 
@@ -84,12 +124,12 @@ private:
     class Sender : public InputSender {
     public:
         /** @param steps  Gets the input. */
-        explicit Sender(std::vector<std::string>& steps) : InputSender("fake"), steps_(steps) {}
+        explicit Sender(StepList& steps) : InputSender("fake"), steps_(steps) {}
 
         void open() override {}
         void key(std::uint32_t keysym, bool down) override { add("key " + std::to_string(keysym), down); }
         void move(Point position) override {
-            steps_.push_back("move " + std::to_string(position.x) + "," + std::to_string(position.y));
+            steps_.add("move " + std::to_string(position.x) + "," + std::to_string(position.y));
         }
         void button(Button button, bool down) override { add("button " + std::to_string(button), down); }
 
@@ -99,9 +139,9 @@ private:
          * @param name  The key or the button.
          * @param down  True for a press.
          */
-        void add(const std::string& name, bool down) { steps_.push_back((down ? "+" : "-") + name); }
+        void add(const std::string& name, bool down) { steps_.add((down ? "+" : "-") + name); }
 
-        std::vector<std::string>& steps_;
+        StepList& steps_;
     };
 
     /** Writes its actions to a list. */
@@ -113,19 +153,19 @@ private:
          * @param works  False to fail.
          * @param steps  Gets the actions.
          */
-        Effect(std::string name, bool works, std::vector<std::string>& steps)
+        Effect(std::string name, bool works, StepList& steps)
             : SessionEffect(std::move(name)), works_(works), steps_(steps) {}
 
         void apply() override {
             if (!works_) throw NotPermitted(name() + " is not permitted.");
-            steps_.push_back("+" + name());
+            steps_.add("+" + name());
         }
-        void restore() override { steps_.push_back("-" + name()); }
+        void restore() override { steps_.add("-" + name()); }
         std::string evidence() override { return {}; }
 
     private:
         bool works_;
-        std::vector<std::string>& steps_;
+        StepList& steps_;
     };
 };
 

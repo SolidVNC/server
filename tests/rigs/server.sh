@@ -40,8 +40,8 @@ setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups \
   >"$work/log" 2>&1 & programs+=($!)
 for _ in {1..50}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
 
-probe=$(find "$build" -name vncprobe -type f | head -1)
-[ -n "$probe" ] || fail 'There is no vncprobe. Build the target test_service.'
+probe=$build/vncprobe
+[ -x "$probe" ] || fail 'There is no vncprobe. Build the target test_service.'
 "$probe" -b 256 -m 100,100 -k "$text"$'\n' -o "$work/picture.ppm" 127.0.0.1::$port | tee "$work/probe"
 grep -q '256-bit' "$work/probe" || fail 'The connection does not have 256-bit encryption.'
 [ "$(cat "$work/typed")" = "$text" ] || fail "The desktop received: $(cat "$work/typed")"

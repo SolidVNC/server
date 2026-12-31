@@ -15,11 +15,11 @@ TEST_CASE("the effects start with the first user and end after the last user") {
     settings.lastUser = LastUserAction::Lock;
     CHECK(effects.userConnected(settings).empty());
     CHECK(effects.userConnected(settings).empty());
-    CHECK(platform.steps == Steps{"+blank", "+input-2"});
+    CHECK(platform.steps.list() == Steps{"+blank", "+input-2"});
     CHECK(effects.userDisconnected(settings).empty());
-    CHECK(platform.steps.size() == 2);
+    CHECK(platform.steps.list().size() == 2);
     CHECK(effects.userDisconnected(settings).empty());
-    CHECK(platform.steps == Steps{"+blank", "+input-2", "lock", "-input-2", "-blank"});
+    CHECK(platform.steps.list() == Steps{"+blank", "+input-2", "lock", "-input-2", "-blank"});
     CHECK(effects.userDisconnected(settings).empty());
     CHECK(effects.users() == 0);
 }
@@ -41,5 +41,5 @@ TEST_CASE("the effects end if the server stops") {
     ServerSettings settings;
     settings.blankScreen = true;
     { SessionEffects(platform).userConnected(settings); }
-    CHECK(platform.steps == Steps{"+blank", "-blank"});
+    CHECK(platform.steps.list() == Steps{"+blank", "-blank"});
 }

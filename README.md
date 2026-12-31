@@ -11,8 +11,7 @@ with the SolidVNC client or with TigerVNC, and sign in with your usual user
 name and password. The connection has 256-bit encryption.
 
 **It is not ready for daily use.** It shares only the desktop of the user that
-starts it. The Windows and macOS versions do not accept all keys yet. There is
-no window for the settings.
+starts it, and there is no window for the settings.
 
 **The trials work on current Windows, macOS and Linux.** macOS and most Linux
 desktops first ask the person at the computer for permission.

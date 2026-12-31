@@ -4,9 +4,6 @@
 #include <atomic>
 #include <csignal>
 #include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <iterator>
 #include <thread>
 
 #ifndef _WIN32
@@ -16,6 +13,7 @@
 #include "service/credentials.h"
 #include "service/user_doorway.h"
 #include "service/vnc_server.h"
+#include "solidvnc/base/files.h"
 
 using namespace solidvnc;
 using namespace solidvnc::server;
@@ -26,27 +24,10 @@ std::atomic<bool> g_stop{false};
 
 /** The values from the command line. */
 struct Options {
-    std::filesystem::path directory;
+    std::string directory;
     solidvnc::server::ServerSettings settings;
     bool help = false;
 };
-
-/** Get the directory for the settings and the certificate. */
-std::filesystem::path settingsDirectory() {
-#ifdef _WIN32
-    constexpr const char* kVariables[][2] = {{"SOLIDVNC_CONFIG_DIR", ""}, {"APPDATA", "SolidVNC"}, {"windir", "SolidVNC"}};
-#elif defined(__APPLE__)
-    constexpr const char* kVariables[][2] = {{"SOLIDVNC_CONFIG_DIR", ""},
-                                             {"HOME", "Library/Application Support/SolidVNC"}};
-#else
-    constexpr const char* kVariables[][2] = {
-        {"SOLIDVNC_CONFIG_DIR", ""}, {"XDG_CONFIG_HOME", "solidvnc"}, {"HOME", ".config/solidvnc"}};
-#endif
-    for (const auto& [variable, name] : kVariables) {
-        if (const char* value = std::getenv(variable); value && *value) return std::filesystem::path(value) / name;
-    }
-    return ".";
-}
 
 /**
  * Read the settings file and the command line.
@@ -57,9 +38,7 @@ std::filesystem::path settingsDirectory() {
 Options readOptions(int count, char** arguments) {
     Options options;
     options.directory = settingsDirectory();
-    if (std::ifstream file(options.directory / "server.conf"); file) {
-        options.settings = parseSettings(std::string(std::istreambuf_iterator<char>(file), {}));
-    }
+    if (const auto text = readFile(joinPath(options.directory, "server.conf"))) options.settings = parseSettings(*text);
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
         const auto equals = argument.find('=');
@@ -83,7 +62,7 @@ void showHelp() {
 /** Get the name of this computer. */
 std::string computerName() {
     for (const char* variable : {"COMPUTERNAME", "HOSTNAME"}) {
-        if (const char* value = std::getenv(variable); value && *value) return value;
+        if (std::string value = environment(variable); !value.empty()) return value;
     }
     std::string name;
 #ifndef _WIN32

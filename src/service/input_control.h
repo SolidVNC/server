@@ -42,6 +42,9 @@ public:
      */
     void remove(User user);
 
+    /** Remove all users, and release all that they pressed. */
+    void removeAll();
+
     /**
      * Press or release a key.
      * @param user    The user.

@@ -9,6 +9,7 @@ add_executable(test_service
   tests/service/test_activity_log.cpp
   tests/service/test_gatekeeper.cpp
   tests/service/test_input_control.cpp
+  tests/service/test_keyboard_input.cpp
   tests/service/test_screen_reader.cpp
   tests/service/test_session_effects.cpp
   tests/service/test_settings.cpp
@@ -18,4 +19,5 @@ target_include_directories(test_service PRIVATE tests)
 target_link_libraries(test_service PRIVATE solidvnc_service)
 # tests/rigs/server.sh uses this client.
 add_dependencies(test_service vncprobe)
+set_target_properties(vncprobe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME service COMMAND test_service)

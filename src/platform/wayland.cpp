@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "desktop_session.h"
+#include "keyboard_input.h"
 #include "linux.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
@@ -227,9 +228,9 @@ private:
 };
 
 /** Sends input with the virtual keyboard and virtual pointer protocols. */
-class VirtualInput : public InputSender {
+class VirtualInput : public KeyboardInput {
 public:
-    VirtualInput() : InputSender("wlr-virtual-input") {}
+    VirtualInput() : KeyboardInput("wlr-virtual-input") {}
 
     void open() override {
         wayland_ = std::make_unique<Connection>();
@@ -255,24 +256,6 @@ public:
         wl_display_roundtrip(wayland_->display);
     }
 
-    void key(std::uint32_t keysym, bool down) override {
-        for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap_.get()); code <= xkb_keymap_max_keycode(keymap_.get()); ++code) {
-            for (xkb_level_index_t level = 0; level < 2; ++level) {
-                const xkb_keysym_t* symbols = nullptr;
-                if (xkb_keymap_key_get_syms_by_level(keymap_.get(), code, 0, level, &symbols) != 1 ||
-                    symbols[0] != keysym) continue;
-                // The numbers of the X11 key codes are 8 more than those of Linux.
-                zwp_virtual_keyboard_v1_key(keyboard_, eventTime(), code - 8, down);
-                xkb_state_update_key(keys_.get(), code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
-                zwp_virtual_keyboard_v1_modifiers(keyboard_, xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_DEPRESSED),
-                                                  0, 0, 0);
-                wl_display_roundtrip(wayland_->display);
-                return;
-            }
-        }
-        throw std::runtime_error("The keyboard layout does not have this key.");
-    }
-
     void move(Point position) override {
         zwlr_virtual_pointer_v1_motion_absolute(pointer_, eventTime(), static_cast<std::uint32_t>(position.x),
                                                 static_cast<std::uint32_t>(position.y), static_cast<std::uint32_t>(screen_.x),
@@ -294,7 +277,44 @@ public:
         finishFrame();
     }
 
+protected:
+    Stroke find(std::uint32_t keysym) override {
+        if (const Stroke stroke = findKey(keysym); stroke.code) return stroke;
+        throw std::runtime_error("The keyboard layout does not have this key.");
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        // The numbers of the X11 key codes are 8 more than those of Linux.
+        zwp_virtual_keyboard_v1_key(keyboard_, eventTime(), code - 8, down);
+        xkb_state_update_key(keys_.get(), code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
+        zwp_virtual_keyboard_v1_modifiers(keyboard_, xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_DEPRESSED), 0,
+                                          xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_LOCKED), 0);
+    }
+
+    void finishStroke() override { wl_display_roundtrip(wayland_->display); }
+
 private:
+    /**
+     * Find a key of the layout, and tell if Shift must change.
+     * @param keysym  The X11 key symbol.
+     * @return The stroke. The code is 0 if the layout does not have the key.
+     */
+    Stroke findKey(std::uint32_t keysym) {
+        const auto shift = held({symbol::kShiftLeft, symbol::kShiftRight});
+        for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap_.get()); code <= xkb_keymap_max_keycode(keymap_.get()); ++code) {
+            for (xkb_level_index_t level = 0; level < 2; ++level) {
+                const xkb_keysym_t* symbols = nullptr;
+                if (xkb_keymap_key_get_syms_by_level(keymap_.get(), code, 0, level, &symbols) != 1 ||
+                    symbols[0] != keysym) continue;
+                // For keys without a character, the client controls Shift.
+                if (findSpecialKey(keysym) || (level == 1) == !shift.empty()) return {code, {}, false};
+                if (level == 0) return {code, shift, true};
+                return {code, {findKey(symbol::kShiftLeft).code}, false};
+            }
+        }
+        return {};
+    }
+
     /** Tell the compositor that the pointer event is complete. */
     void finishFrame() {
         zwlr_virtual_pointer_v1_frame(pointer_);

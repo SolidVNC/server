@@ -48,7 +48,8 @@ connect them to one thread. A slow client does not stop the other clients.
 - The setting `notify` has no effect.
 - The server does not share the clipboard, the shape of the pointer or more
   than one monitor.
-- On Windows and macOS, only letters, digits and some other keys operate.
+- The server knows the Unicode key symbols. Some old clients send different
+  symbols for Greek, Cyrillic and other letters, and those do not operate.
 - Windows 95, 98 and ME refuse all users, because they have no accounts with
   passwords.
 - If a client asks to disconnect the other users, the server ignores this.

@@ -153,9 +153,20 @@ TEST_CASE("a client signs in, sees the desktop and controls it") {
     }
     f.stop();
     // The server receives a message before it sees the end of the connection.
-    CHECK(f.platform.steps == Steps{"move 5,6", "+button 1", "+key 65", "-key 65", "-button 1"});
+    CHECK(f.platform.steps.list() == Steps{"move 5,6", "+button 1", "+key 65", "-key 65", "-button 1"});
     CHECK(contains(f.text, " connected address=\"127.0.0.1\" user=\"alice\""));
     CHECK(contains(f.text, " disconnected address=\"127.0.0.1\" user=\"alice\""));
+}
+
+TEST_CASE("the server releases the keys if it stops first") {
+    Fixture f;
+    Client client(f.port());
+    REQUIRE(client.seesDesktop());
+    client.session().sendKey(65, true);
+    client.session().sendPointer({5, 6}, solidvnc::kLeftButton);
+    REQUIRE(f.platform.steps.waitFor(3));
+    f.stop();
+    CHECK(f.platform.steps.list() == Steps{"+key 65", "move 5,6", "+button 1", "-key 65", "-button 1"});
 }
 
 TEST_CASE("the server refuses a wrong password") {
@@ -195,7 +206,7 @@ TEST_CASE("a user that can only see has no control") {
         client.result();
     }
     f.stop();
-    CHECK(f.platform.steps.empty());
+    CHECK(f.platform.steps.list().empty());
 }
 
 TEST_CASE("two users share one desktop, and the changes end after the last one") {
@@ -210,7 +221,7 @@ TEST_CASE("two users share one desktop, and the changes end after the last one")
         REQUIRE(second.seesDesktop());
     }
     f.stop();
-    CHECK(f.platform.steps == Steps{"+blank", "lock", "-blank"});
+    CHECK(f.platform.steps.list() == Steps{"+blank", "lock", "-blank"});
 }
 
 TEST_CASE("a client learns that privacy mode is not complete") {

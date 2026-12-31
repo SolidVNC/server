@@ -4,6 +4,8 @@
 // is not in Windows 95 when it operates.
 #include "windows.h"
 
+#include "keyboard_input.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <utility>
@@ -30,6 +32,7 @@ constexpr DWORD kExcludeFromCapture = 0x11;         // WDA_EXCLUDEFROMCAPTURE
 constexpr DWORD kOpaque = 2;                        // LWA_ALPHA
 constexpr DWORD kInjected = 0x10;                   // LLKHF_INJECTED
 constexpr DWORD kInjectedMouse = 0x01;              // LLMHF_INJECTED
+constexpr DWORD kUnicodeKey = 0x0004;                // KEYEVENTF_UNICODE
 constexpr UINT kMessageWheel = 0x020A;              // WM_MOUSEWHEEL
 constexpr int kKeyboardHook = 13, kMouseHook = 14;  // WH_KEYBOARD_LL, WH_MOUSE_LL
 
@@ -133,20 +136,9 @@ private:
 };
 
 /** The conversion from VNC input to Windows input. A derived class sends the result. */
-class WindowsInput : public InputSender {
+class WindowsInput : public KeyboardInput {
 public:
-    using InputSender::InputSender;
-
-    void key(std::uint32_t keysym, bool down) override {
-        BYTE code = 0;
-        switch (keysym) {
-            case 0xFFE1: code = VK_SHIFT; break;
-            case 0xFF0D: code = VK_RETURN; break;
-            case 0xFF1B: code = VK_ESCAPE; break;
-            default: code = LOBYTE(VkKeyScanA(static_cast<char>(keysym)));
-        }
-        sendKey(code, static_cast<BYTE>(MapVirtualKeyA(code, 0)), down ? 0 : KEYEVENTF_KEYUP);
-    }
+    using KeyboardInput::KeyboardInput;
 
     void move(Point position) override {
         // Windows uses 65536 steps for the width and for the height of the screen.
@@ -166,8 +158,98 @@ public:
     }
 
 protected:
-    virtual void sendKey(BYTE code, BYTE scan, DWORD flags) = 0;
+    static constexpr std::uint32_t kExtendedKey = 0x100;      ///< The code of an extended key has this bit.
+    static constexpr std::uint32_t kCharacter = 0x80000000U;  ///< The code is a character, and not a key.
+
+    Stroke find(std::uint32_t keysym) override {
+        if (const SpecialKey* special = findSpecialKey(keysym)) return {codeOf(*special), {}, false};
+        const char32_t character = characterOf(keysym);
+        if (!character) throw std::runtime_error("Windows does not have the key " + std::to_string(keysym) + ".");
+        const SHORT key = scanCharacter(character);
+        if (key == -1) return {kCharacter | character, {}, false};
+        return withModifiers(LOBYTE(key), HIBYTE(key));
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        const DWORD up = down ? 0 : KEYEVENTF_KEYUP;
+        if (code & kCharacter) return sendCharacter(code & ~kCharacter, up);
+        BYTE key = LOBYTE(code);
+        // The right Shift key has its own scan code, and is not an extended key.
+        const UINT scan = key == VK_RSHIFT ? 0x36 : MapVirtualKeyA(key, 0);
+        // Windows 95 knows only one number for the left key and the right key.
+        if (isWindows9x() && key >= VK_LSHIFT && key <= VK_RMENU) key = static_cast<BYTE>(VK_SHIFT + (key - VK_LSHIFT) / 2);
+        sendKeyEvent(key, static_cast<WORD>(scan), up | (code & kExtendedKey ? KEYEVENTF_EXTENDEDKEY : 0));
+    }
+
+    /**
+     * Send a key.
+     * @param key    The virtual key.
+     * @param scan   The scan code.
+     * @param flags  The flags of keybd_event().
+     */
+    virtual void sendKeyEvent(BYTE key, WORD scan, DWORD flags) = 0;
+
+    /**
+     * Send a character that the keyboard layout does not have.
+     * @param character  The character.
+     * @param flags      The flags of keybd_event().
+     */
+    virtual void sendCharacter(char32_t character, DWORD flags) {
+        static_cast<void>(flags);
+        throw std::runtime_error("The keyboard layout does not have the character " +
+                                 std::to_string(static_cast<std::uint32_t>(character)) + ".");
+    }
+
     virtual void sendMouse(DWORD flags, LONG x, LONG y, LONG data) = 0;
+
+private:
+    /** Tell if this is Windows 95, 98 or ME. */
+    static bool isWindows9x() { return (::GetVersion() & 0x80000000) != 0; }
+
+    /**
+     * Get the code of a special key for sendKey().
+     * @param key  The key.
+     */
+    static std::uint32_t codeOf(const SpecialKey& key) { return key.windows | (key.extended ? kExtendedKey : 0U); }
+
+    /**
+     * Find a character in the keyboard layout of the active program.
+     * @param character  The character.
+     * @return The virtual key and the modifiers, or -1.
+     */
+    static SHORT scanCharacter(char32_t character) {
+        if (character > 0xFFFF) return -1;
+        const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+        const auto scanWide = findFunction<SHORT WINAPI(WCHAR, HKL)>("user32.dll", "VkKeyScanExW");
+        const WCHAR wide = static_cast<WCHAR>(character);
+        if (scanWide && !isWindows9x()) return scanWide(wide, layout);
+        char narrow[2] = {};
+        BOOL replaced = FALSE;
+        if (WideCharToMultiByte(CP_ACP, 0, &wide, 1, narrow, 2, nullptr, &replaced) != 1 || replaced) return -1;
+        return VkKeyScanExA(narrow[0], layout);
+    }
+
+    /**
+     * Find the modifier keys that must change for a character.
+     * @param key     The virtual key of the character.
+     * @param needed  The modifiers: 1 is Shift, 2 is Ctrl, 4 is Alt.
+     */
+    Stroke withModifiers(BYTE key, BYTE needed) const {
+        const auto isDown = [](int virtualKey) { return (GetAsyncKeyState(virtualKey) & 0x8000) != 0; };
+        // Caps Lock changes the effect of Shift, but only for letters.
+        const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0 && key >= 'A' && key <= 'Z';
+        const bool wantsShift = ((needed & 1) != 0) != caps;
+        Stroke stroke{key, {}, false};
+        // Ctrl and Alt together are AltGr. A client that holds Ctrl alone wants a shortcut.
+        const bool altGr = (needed & 6) == 6 && !(isDown(VK_CONTROL) && isDown(VK_MENU));
+        if (wantsShift && !isDown(VK_SHIFT)) stroke.modifiers.push_back(VK_LSHIFT);
+        if (altGr) stroke.modifiers.push_back(VK_RMENU | kExtendedKey);
+        if (stroke.modifiers.empty() && !wantsShift && isDown(VK_SHIFT)) {
+            stroke.modifiers = held({symbol::kShiftLeft, symbol::kShiftRight});
+            stroke.release = true;
+        }
+        return stroke;
+    }
 };
 
 /** Sends input with the functions of Windows 95. */
@@ -177,7 +259,9 @@ public:
     void open() override {}
 
 protected:
-    void sendKey(BYTE code, BYTE scan, DWORD flags) override { keybd_event(code, scan, flags, 0); }
+    void sendKeyEvent(BYTE key, WORD scan, DWORD flags) override {
+        keybd_event(key, static_cast<BYTE>(scan), flags, 0);
+    }
     void sendMouse(DWORD flags, LONG x, LONG y, LONG data) override {
         mouse_event(flags, static_cast<DWORD>(x), static_cast<DWORD>(y), static_cast<DWORD>(data), 0);
     }
@@ -194,10 +278,20 @@ public:
     }
 
 protected:
-    void sendKey(BYTE code, BYTE scan, DWORD flags) override {
+    void sendCharacter(char32_t character, DWORD flags) override {
+        // Windows wants UTF-16, thus some characters need two events.
+        if (character > 0xFFFF) {
+            sendKeyEvent(0, static_cast<WORD>(0xD7C0 + (character >> 10)), flags | kUnicodeKey);
+            sendKeyEvent(0, static_cast<WORD>(0xDC00 | (character & 0x3FF)), flags | kUnicodeKey);
+        } else {
+            sendKeyEvent(0, static_cast<WORD>(character), flags | kUnicodeKey);
+        }
+    }
+
+    void sendKeyEvent(BYTE key, WORD scan, DWORD flags) override {
         INPUT input{};
         input.type = INPUT_KEYBOARD;
-        input.ki.wVk = code;
+        input.ki.wVk = key;
         input.ki.wScan = scan;
         input.ki.dwFlags = flags;
         send(input);

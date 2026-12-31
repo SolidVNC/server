@@ -9,7 +9,7 @@ option(SOLIDVNC_WERROR "Stop the build on a compiler warning" OFF)
 include(cmake/dependencies.cmake)
 include(cmake/platform.cmake)
 
-add_library(solidvnc_platform STATIC src/image.cpp ${SOLIDVNC_PLATFORM_SOURCES})
+add_library(solidvnc_platform STATIC src/image.cpp src/platform/keyboard_input.cpp ${SOLIDVNC_PLATFORM_SOURCES})
 target_include_directories(solidvnc_platform PUBLIC include)
 target_link_libraries(solidvnc_platform PRIVATE ${SOLIDVNC_PLATFORM_LIBRARIES})
 

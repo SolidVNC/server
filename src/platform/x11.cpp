@@ -18,11 +18,11 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <map>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "keyboard_input.h"
 #include "linux.h"
 
 namespace solidvnc::server {
@@ -163,9 +163,9 @@ private:
 };
 
 /** Sends input with the XTEST extension. */
-class TestExtensionInput : public InputSender, protected WithConnection {
+class TestExtensionInput : public KeyboardInput, protected WithConnection {
 public:
-    TestExtensionInput() : InputSender("x11-xtest") {}
+    TestExtensionInput() : KeyboardInput("x11-xtest") {}
 
     void open() override {
         int number = 0;
@@ -177,23 +177,6 @@ public:
     ~TestExtensionInput() override {
         // Remove the characters that this program added to the keyboard.
         for (const auto& [keysym, code] : added_) assign(code, NoSymbol);
-        XFlush(display());
-    }
-
-    void key(std::uint32_t keysym, bool down) override {
-        if (!down) {
-            // Release the same key, also if the state of Shift changed after the press.
-            const auto pressed = pressed_.find(keysym);
-            if (pressed == pressed_.end()) return;
-            send(pressed->second, false);
-            pressed_.erase(pressed);
-        } else {
-            const Stroke stroke = find(keysym);
-            for (const KeyCode code : stroke.modifiers) send(code, !stroke.release);
-            send(stroke.code, true);
-            for (const KeyCode code : stroke.modifiers) send(code, stroke.release);
-            pressed_[keysym] = stroke.code;
-        }
         XFlush(display());
     }
 
@@ -212,26 +195,11 @@ public:
         XFlush(display());
     }
 
-private:
-    /** How to type one character. */
-    struct Stroke {
-        KeyCode code = 0;
-        std::vector<KeyCode> modifiers;  ///< The modifier keys to change for a moment.
-        bool release = false;            ///< Release the modifier keys, and do not press them.
-    };
+protected:
+    void sendKey(std::uint32_t code, bool down) override { XTestFakeKeyEvent(display(), code, down, CurrentTime); }
+    void finishStroke() override { XFlush(display()); }
 
-    /**
-     * Press or release a key of the keyboard.
-     * @param code  The number of the key.
-     * @param down  True to press the key.
-     */
-    void send(KeyCode code, bool down) { XTestFakeKeyEvent(display(), code, down, CurrentTime); }
-
-    /**
-     * Find the key for a character, and the modifier keys that must change.
-     * @param keysym  The X11 key symbol.
-     */
-    Stroke find(std::uint32_t keysym) {
+    Stroke find(std::uint32_t keysym) override {
         // The first 256 Unicode characters also have a short key symbol, which the layouts use.
         if (keysym >= 0x01000000 && keysym <= 0x010000FF) keysym &= 0xFF;
         const bool keypad = keysym >= XK_KP_Space && keysym <= XK_KP_9;
@@ -246,20 +214,18 @@ private:
         for (const unsigned change : {0U, unsigned{ShiftMask}, kAltGr, ShiftMask | kAltGr}) {
             const KeyCode code = codeWith(keysym, now ^ change);
             if (!code) continue;
-            Stroke stroke{code, {}, (now & change) != 0};
-            if (stroke.release) {
-                for (const std::uint32_t key : {XK_Shift_L, XK_Shift_R, XK_ISO_Level3_Shift, XK_Mode_switch}) {
-                    if (const auto held = pressed_.find(key); held != pressed_.end()) stroke.modifiers.push_back(held->second);
-                }
-            } else {
-                if (change & ShiftMask) stroke.modifiers.push_back(codeFor(XK_Shift_L));
-                if (change & kAltGr) stroke.modifiers.push_back(codeFor(XK_ISO_Level3_Shift));
+            if (now & change) {
+                return {code, held({symbol::kShiftLeft, symbol::kShiftRight, symbol::kAltGr, symbol::kModeSwitch}), true};
             }
+            Stroke stroke{code, {}, false};
+            if (change & ShiftMask) stroke.modifiers.push_back(codeFor(XK_Shift_L));
+            if (change & kAltGr) stroke.modifiers.push_back(codeFor(XK_ISO_Level3_Shift));
             return stroke;
         }
         return {codeFor(keysym), {}, false};
     }
 
+private:
     /**
      * Find a key that gives a character.
      * @param keysym  The key symbol.
@@ -327,7 +293,6 @@ private:
 
     static constexpr std::size_t kMaxAdded = 8;
 
-    std::map<std::uint32_t, KeyCode> pressed_;
     std::vector<std::pair<std::uint32_t, KeyCode>> added_;
 };
 

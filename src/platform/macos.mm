@@ -4,6 +4,7 @@
 // is not in all of these versions when it operates.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
@@ -11,11 +12,13 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <map>
 #include <mutex>
 #include <utility>
 
+#include "keyboard_input.h"
 #include "solidvnc/server/platform.h"
 
 using solidvnc::server::Image;
@@ -223,9 +226,9 @@ private:
 };
 
 /** Sends input as events of the HID system. */
-class EventPostInput : public InputSender {
+class EventPostInput : public KeyboardInput {
 public:
-    EventPostInput() : InputSender("CGEventPost"), source_(CGEventSourceCreate(kCGEventSourceStateHIDSystemState)) {}
+    EventPostInput() : KeyboardInput("CGEventPost"), source_(CGEventSourceCreate(kCGEventSourceStateHIDSystemState)) {}
     ~EventPostInput() override {
         if (source_) CFRelease(source_);
     }
@@ -237,44 +240,159 @@ public:
         }
     }
 
-    void key(std::uint32_t keysym, bool down) override {
-        constexpr CGKeyCode kShiftKey = 56;
-        if (keysym == 0xFFE1) {
-            shift_ = down;
-            post(CGEventCreateKeyboardEvent(source_, kShiftKey, down));
-            return;
-        }
-        // The text in the event has priority over the key code, thus the keyboard layout has no effect.
-        CGEventRef event = CGEventCreateKeyboardEvent(source_, 0, down);
-        const UniChar letter = static_cast<UniChar>(keysym);
-        CGEventKeyboardSetUnicodeString(event, 1, &letter);
-        post(event);
-    }
-
     void move(Point position) override {
         position_ = CGPointMake(position.x, position.y);
-        post(CGEventCreateMouseEvent(source_, kCGEventMouseMoved, position_, kCGMouseButtonLeft));
+        // A program sees a drag only if the event has the type for the button.
+        const CGEventType type = buttons_ & kLeft    ? kCGEventLeftMouseDragged
+                                 : buttons_ & kRight ? kCGEventRightMouseDragged
+                                 : buttons_ ? kCGEventOtherMouseDragged : kCGEventMouseMoved;
+        const CGMouseButton number = buttons_ & kLeft || !buttons_ ? kCGMouseButtonLeft
+                                     : buttons_ & kRight ? kCGMouseButtonRight : kCGMouseButtonCenter;
+        post(CGEventCreateMouseEvent(source_, type, position_, number), modifiers());
     }
 
     void button(Button button, bool down) override {
         if (button >= kWheelUp) {
-            if (down) post(CGEventCreateScrollWheelEvent(source_, kCGScrollEventUnitLine, 1, button == kWheelUp ? 1 : -1));
+            if (down) post(CGEventCreateScrollWheelEvent(source_, kCGScrollEventUnitLine, 1, button == kWheelUp ? 1 : -1), modifiers());
             return;
         }
         const CGMouseButton number = button == kLeft ? kCGMouseButtonLeft : button == kMiddle ? kCGMouseButtonCenter : kCGMouseButtonRight;
         const CGEventType type = button == kLeft    ? (down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp)
                                  : button == kRight ? (down ? kCGEventRightMouseDown : kCGEventRightMouseUp)
                                                     : (down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp);
-        post(CGEventCreateMouseEvent(source_, type, position_, number));
+        buttons_ = down ? buttons_ | button : buttons_ & ~button;
+        if (down) countClick(button);
+        CGEventRef event = CGEventCreateMouseEvent(source_, type, position_, number);
+        CGEventSetIntegerValueField(event, kCGMouseEventClickState, clicks_);
+        post(event, modifiers());
+    }
+
+protected:
+    static constexpr std::uint32_t kCharacter = 0x80000000U;  ///< The code is a character, and not a key.
+    static constexpr std::uint32_t kWithShift = 0x100;        ///< The character needs Shift.
+    static constexpr std::uint32_t kWithOption = 0x200;       ///< The character needs Option.
+    static constexpr std::uint32_t kFromLayout = 0x400;       ///< The key has a character in the keyboard layout.
+
+    Stroke find(std::uint32_t keysym) override {
+        if (const SpecialKey* special = findSpecialKey(keysym)) {
+            if (special->mac == SpecialKey::kNone) throw std::runtime_error("A Mac does not have this key.");
+            return {special->mac, {}, false};
+        }
+        const char32_t character = characterOf(keysym);
+        if (!character) throw std::runtime_error("macOS does not have the key " + std::to_string(keysym) + ".");
+        readLayout();
+        const auto found = layout_.find(character);
+        return {found != layout_.end() ? found->second : kCharacter | character, {}, false};
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        CGEventFlags flags = 0;
+        CGEventRef event = nullptr;
+        if (code & kCharacter) {
+            // The text in the event has priority over the key, thus the keyboard layout has no effect.
+            const char32_t character = code & ~kCharacter;
+            UniChar text[2] = {static_cast<UniChar>(character), 0};
+            const bool pair = character > 0xFFFF;
+            if (pair) {
+                text[0] = static_cast<UniChar>(0xD7C0 + (character >> 10));
+                text[1] = static_cast<UniChar>(0xDC00 | (character & 0x3FF));
+            }
+            event = CGEventCreateKeyboardEvent(source_, 0, down);
+            CGEventKeyboardSetUnicodeString(event, pair ? 2 : 1, text);
+        } else {
+            const auto key = static_cast<CGKeyCode>(code & 0xFF);
+            changeModifier(key, down);
+            event = CGEventCreateKeyboardEvent(source_, key, down);
+            flags = modifiers();
+            // Each event tells its modifiers, thus it is not necessary to press the Shift key.
+            if (code & kFromLayout) {
+                flags &= ~static_cast<CGEventFlags>(kCGEventFlagMaskShift | kCGEventFlagMaskAlternate);
+                if (code & kWithShift) flags |= kCGEventFlagMaskShift;
+                if (code & kWithOption) flags |= kCGEventFlagMaskAlternate;
+            }
+            // macOS adds the flags of the arrow keys and of the number pad itself.
+            flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
+        }
+        post(event, flags);
     }
 
 private:
     /**
+     * Record the state of a modifier key.
+     * @param key   The virtual key.
+     * @param down  True if the key is down.
+     */
+    void changeModifier(CGKeyCode key, bool down) {
+        static const std::map<CGKeyCode, CGEventFlags> kModifiers{
+            {0x36, kCGEventFlagMaskCommand}, {0x37, kCGEventFlagMaskCommand},     {0x38, kCGEventFlagMaskShift},
+            {0x3C, kCGEventFlagMaskShift},   {0x3A, kCGEventFlagMaskAlternate},   {0x3D, kCGEventFlagMaskAlternate},
+            {0x3B, kCGEventFlagMaskControl}, {0x3E, kCGEventFlagMaskControl}};
+        const auto found = kModifiers.find(key);
+        if (found == kModifiers.end()) return;
+        if (down) held_[key] = found->second;
+        else held_.erase(key);
+    }
+
+    /** Get the flags of the modifier keys that are down. */
+    CGEventFlags modifiers() const {
+        CGEventFlags flags = 0;
+        for (const auto& [key, flag] : held_) flags |= flag;
+        return flags;
+    }
+
+    /**
+     * Read the characters of the current keyboard layout, if the user changed it.
+     * The functions of macOS for this operate only in the main thread.
+     */
+    void readLayout() {
+        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+        if (!source) return;
+        const auto data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+        const auto name = static_cast<CFStringRef>(TISGetInputSourceProperty(source, kTISPropertyInputSourceID));
+        NSString* identity = (__bridge NSString*)name;
+        if (data && ![identity isEqualToString:layoutName_]) {
+            layoutName_ = [identity copy];
+            layout_.clear();
+            const auto table = reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(data));
+            // The simplest combination comes first, and emplace() keeps it.
+            for (const std::uint32_t with : {0U, kWithShift, kWithOption, kWithShift | kWithOption}) {
+                // The function wants the modifiers of the old Event Manager, moved by 8 bits.
+                const UInt32 state = (with & kWithShift ? shiftKey >> 8 : 0) | (with & kWithOption ? optionKey >> 8 : 0);
+                for (std::uint32_t key = 0; key < 0x80; ++key) {
+                    UInt32 dead = 0;
+                    UniChar text[4];
+                    UniCharCount length = 0;
+                    const OSStatus status =
+                        UCKeyTranslate(table, static_cast<UInt16>(key), kUCKeyActionDown, state, LMGetKbdType(),
+                                       kUCKeyTranslateNoDeadKeysMask, &dead, 4, &length, text);
+                    if (status == noErr && length == 1 && text[0] >= 0x20) layout_.emplace(text[0], key | with | kFromLayout);
+                }
+            }
+        }
+        CFRelease(source);
+    }
+
+    /**
+     * Count the clicks at one position. Programs use the number to find a double click.
+     * @param button  The button.
+     */
+    void countClick(Button button) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto limit = std::chrono::duration<double>(NSEvent.doubleClickInterval);
+        const bool near = std::abs(position_.x - clickPosition_.x) <= 4 && std::abs(position_.y - clickPosition_.y) <= 4;
+        clicks_ = near && button == clickButton_ && now - clickTime_ <= limit ? clicks_ + 1 : 1;
+        clickPosition_ = position_;
+        clickButton_ = button;
+        clickTime_ = now;
+    }
+
+    /**
      * Send an event, and release it.
      * @param event  The event.
+     * @param flags  The modifier keys.
      */
-    void post(CGEventRef event) {
-        CGEventSetFlags(event, shift_ ? kCGEventFlagMaskShift : static_cast<CGEventFlags>(0));
+    void post(CGEventRef event, CGEventFlags flags) {
+        CGEventSetFlags(event, flags);
         CGEventSetIntegerValueField(event, kCGEventSourceUserData, kOwnEvent);
         CGEventPost(kCGHIDEventTap, event);
         CFRelease(event);
@@ -282,7 +400,14 @@ private:
 
     CGEventSourceRef source_;
     CGPoint position_{};
-    bool shift_ = false;
+    unsigned buttons_ = 0;
+    std::map<CGKeyCode, CGEventFlags> held_;
+    std::map<char32_t, std::uint32_t> layout_;  ///< The key and the modifiers for each character.
+    NSString* layoutName_ = nil;
+    int clicks_ = 0;
+    CGPoint clickPosition_{};
+    Button clickButton_ = kLeft;
+    std::chrono::steady_clock::time_point clickTime_;
 };
 
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */

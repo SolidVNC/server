@@ -17,7 +17,7 @@ if(APPLE)
   set(SOLIDVNC_PLATFORM_SOURCES src/platform/macos.mm)
   set_source_files_properties(src/platform/macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   set(SOLIDVNC_PLATFORM_LIBRARIES "-framework AppKit" "-framework QuartzCore" "-framework ApplicationServices"
-    "-framework CoreMedia" "-framework CoreVideo" "-weak_framework ScreenCaptureKit")
+    "-framework Carbon" "-framework CoreMedia" "-framework CoreVideo" "-weak_framework ScreenCaptureKit")
   return()
 endif()
 

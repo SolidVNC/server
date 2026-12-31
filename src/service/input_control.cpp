@@ -18,6 +18,10 @@ void InputControl::remove(User user) {
     setButtons(state, 0);
 }
 
+void InputControl::removeAll() {
+    while (!users_.empty()) remove(users_.begin()->first);
+}
+
 InputControl::State* InputControl::take(User user, Permission need, Clock::time_point now) {
     const auto found = users_.find(user);
     if (found == users_.end()) return nullptr;

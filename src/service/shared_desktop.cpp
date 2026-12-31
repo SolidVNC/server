@@ -87,10 +87,10 @@ void SharedDesktop::run() {
         platform_.processEvents();
         lock.lock();
     }
-    // A user that leaves after this point has no effect. Release all now.
+    // No more work can come. The keys of the users must not stay down.
     tasks_.clear();
     lock.unlock();
-    attempt([this] { input_.reset(); });
+    if (input_) attempt([this] { input_->removeAll(); });
     while (effects_.users() > 0) effects_.userDisconnected(settings_);
 }
 

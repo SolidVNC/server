@@ -4,6 +4,7 @@
 #include "accounts.h"
 
 #include "platform/windows.h"
+#include "solidvnc/base/unicode.h"
 
 #include <memory>
 
@@ -15,30 +16,6 @@ struct HandleCloser {
     void operator()(HANDLE handle) const { CloseHandle(handle); }
 };
 using Handle = std::unique_ptr<void, HandleCloser>;
-
-/**
- * Change UTF-8 text to UTF-16 text. Windows 95 has no such function for
- * UTF-8, but it also has no accounts.
- * @param text  The text.
- */
-std::wstring widen(const std::string& text) {
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
-    return result;
-}
-
-/**
- * Change UTF-16 text to UTF-8 text.
- * @param text  The text.
- */
-std::string narrow(const std::wstring& text) {
-    const int length = static_cast<int>(text.size());
-    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), length, nullptr, 0, nullptr, nullptr);
-    std::string result(static_cast<std::size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.data(), length, result.data(), size, nullptr, nullptr);
-    return result;
-}
 
 /**
  * Read data from an access token.
@@ -94,8 +71,8 @@ std::string nameOf(PSID sid) {
     // Windows translates the domain name of its own groups, thus look at the number.
     const bool builtIn = use == SidTypeWellKnownGroup || (*GetSidSubAuthorityCount(sid) > 0 &&
                                                          *GetSidSubAuthority(sid, 0) == SECURITY_BUILTIN_DOMAIN_RID);
-    const std::string plain = narrow(std::wstring(name, nameSize));
-    return builtIn || owner.empty() || owner == computerName() ? plain : narrow(owner) + "\\" + plain;
+    const std::string plain = wideToUtf8(std::wstring(name, nameSize));
+    return builtIn || owner.empty() || owner == computerName() ? plain : wideToUtf8(owner) + "\\" + plain;
 }
 
 /**
@@ -137,7 +114,7 @@ std::optional<Account> signIn(const SignInRequest& request) {
     const auto usable = [](const std::string& text) { return !text.empty() && text.find('\0') == text.npos; };
     if (!usable(request.user) || !usable(request.password)) return std::nullopt;
 
-    std::wstring user = widen(request.user);
+    std::wstring user = utf8ToWide(request.user);
     std::wstring domain = L".";
     if (const auto slash = user.find(L'\\'); slash != user.npos) {
         domain = user.substr(0, slash);
@@ -145,7 +122,7 @@ std::optional<Account> signIn(const SignInRequest& request) {
     } else if (user.find(L'@') != user.npos) {
         domain.clear();
     }
-    std::wstring password = widen(request.password);
+    std::wstring password = utf8ToWide(request.password);
     auto* const logon = accountFunction<decltype(LogonUserW)>("LogonUserW");
     HANDLE token = nullptr;
     const BOOL correct = logon(user.c_str(), domain.empty() ? nullptr : domain.c_str(), password.c_str(),
