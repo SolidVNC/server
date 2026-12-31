@@ -95,12 +95,15 @@ jobs:
 
   # The unit tests, with checks for memory errors and for data races.
   unit:
+    name: unit (${{ matrix.check }})
     needs: changes
     if: needs.changes.outputs.linux == 'true'
     strategy:
       fail-fast: false
       matrix:
-        sanitizer: ['address,undefined', thread]
+        include:
+          - { check: memory, sanitizer: 'address,undefined' }
+          - { check: threads, sanitizer: thread }
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -109,8 +112,8 @@ jobs:
           path: |
             .deps
             ~/.cache/ccache
-          key: unit-${{ matrix.sanitizer }}-${{ github.sha }}
-          restore-keys: unit-${{ matrix.sanitizer }}-
+          key: unit-${{ matrix.check }}-${{ github.sha }}
+          restore-keys: unit-${{ matrix.check }}-
       - name: Install packages
         run: |
           sudo apt-get update -qq

@@ -54,9 +54,33 @@ std::vector<BYTE> tokenData(HANDLE token, TOKEN_INFORMATION_CLASS type) {
 }
 
 /**
+ * Get a function for accounts. Windows 95 has only empty versions of them.
+ * @param name  The name of the function.
+ */
+template <typename Function>
+Function* accountFunction(const char* name) {
+    auto* function = findFunction<Function>("advapi32.dll", name);
+    if (!function) throw NotAvailable(std::string("This Windows does not have ") + name + ".");
+    return function;
+}
+
+/** Get the name of this computer, as Windows uses it for the local accounts. */
+std::wstring computerName() {
+    char name[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = sizeof(name);
+    if (!GetComputerNameA(name, &size)) return {};
+    wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1];
+    const int length = MultiByteToWideChar(CP_ACP, 0, name, static_cast<int>(size), wide, MAX_COMPUTERNAME_LENGTH);
+    return std::wstring(wide, static_cast<std::size_t>(length));
+}
+
+/**
  * Get the name of a user or a group.
+ *
+ * A name from a domain is "DOMAIN\\name". Thus a user of a domain does not get
+ * the permissions of a local user with the same name.
  * @param sid  The number of the user or the group.
- * @return The name without the domain, or an empty text.
+ * @return The name, or an empty text.
  */
 std::string nameOf(PSID sid) {
     wchar_t name[256];
@@ -64,8 +88,14 @@ std::string nameOf(PSID sid) {
     DWORD nameSize = 256;
     DWORD domainSize = 256;
     SID_NAME_USE use;
-    if (!LookupAccountSidW(nullptr, sid, name, &nameSize, domain, &domainSize, &use)) return {};
-    return narrow(std::wstring(name, nameSize));
+    static auto* const lookUp = accountFunction<decltype(LookupAccountSidW)>("LookupAccountSidW");
+    if (!lookUp(nullptr, sid, name, &nameSize, domain, &domainSize, &use)) return {};
+    const std::wstring owner(domain, domainSize);
+    // Windows translates the domain name of its own groups, thus look at the number.
+    const bool builtIn = use == SidTypeWellKnownGroup || (*GetSidSubAuthorityCount(sid) > 0 &&
+                                                         *GetSidSubAuthority(sid, 0) == SECURITY_BUILTIN_DOMAIN_RID);
+    const std::string plain = narrow(std::wstring(name, nameSize));
+    return builtIn || owner.empty() || owner == computerName() ? plain : narrow(owner) + "\\" + plain;
 }
 
 /**
@@ -116,9 +146,10 @@ std::optional<Account> signIn(const SignInRequest& request) {
         domain.clear();
     }
     std::wstring password = widen(request.password);
+    auto* const logon = accountFunction<decltype(LogonUserW)>("LogonUserW");
     HANDLE token = nullptr;
-    const BOOL correct = LogonUserW(user.c_str(), domain.empty() ? nullptr : domain.c_str(), password.c_str(),
-                                    LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, &token);
+    const BOOL correct = logon(user.c_str(), domain.empty() ? nullptr : domain.c_str(), password.c_str(),
+                               LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, &token);
     SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
     if (!correct) return std::nullopt;
     return accountOf(Handle(token).get());

@@ -20,6 +20,8 @@ add_library(solidvnc_service STATIC
   src/service/accounts_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp
   src/service/activity_log.cpp
   src/service/address_rules.cpp
+  src/service/gatekeeper.cpp
+  src/service/input_control.cpp
   src/service/screen_reader.cpp
   src/service/session_effects.cpp
   src/service/settings.cpp

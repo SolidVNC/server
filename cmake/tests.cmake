@@ -17,6 +17,8 @@ add_executable(test_service
   tests/service/test_access.cpp
   tests/service/test_accounts.cpp
   tests/service/test_activity_log.cpp
+  tests/service/test_gatekeeper.cpp
+  tests/service/test_input_control.cpp
   tests/service/test_screen_reader.cpp
   tests/service/test_session_effects.cpp
   tests/service/test_settings.cpp)
