@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+[Unit]
+Description=SolidVNC Server
+After=network.target systemd-logind.service
+
+[Service]
+ExecStart=@PROGRAM@ --service
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+# The helper of a user needs the home directory, /tmp and the desktop. Thus do
+# not hide these directories from the service.
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+
+[Install]
+WantedBy=multi-user.target

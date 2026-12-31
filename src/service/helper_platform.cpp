@@ -22,14 +22,15 @@ constexpr std::uint32_t kMaxSide = 0xFFFF;
 constexpr std::uint64_t kMaxPixels = 64ULL * 1024 * 1024;
 
 /**
- * Make the contents with a title and a text.
- * @param title  The title.
- * @param text   The text.
+ * Add a title and a text to a request.
+ * @param contents  Gets the texts.
+ * @param title     The title.
+ * @param text      The text.
  */
-ByteWriter titleAndText(const std::string& title, const std::string& text) {
-    ByteWriter contents;
-    contents.u32(static_cast<std::uint32_t>(title.size())).text(title).text(text);
-    return contents;
+void addTexts(ByteWriter& contents, const std::string& title, const std::string& text) {
+    contents.u32(static_cast<std::uint32_t>(title.size()));
+    contents.text(title);
+    contents.text(text);
 }
 
 }  // namespace
@@ -411,12 +412,15 @@ std::unique_ptr<Clipboard> HelperPlatform::clipboard() { return std::make_unique
 
 bool HelperPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
     ByteWriter contents;
-    contents.u32(static_cast<std::uint32_t>(timeout.count())).bytes(titleAndText(title, text).data());
+    contents.u32(static_cast<std::uint32_t>(timeout.count()));
+    addTexts(contents, title, text);
     return link()->request(Action::Ask, contents, timeout + kAnswerTime);
 }
 
 void HelperPlatform::notify(const std::string& title, const std::string& text) {
-    link()->order(0, Action::Notify, titleAndText(title, text));
+    ByteWriter contents;
+    addTexts(contents, title, text);
+    link()->order(0, Action::Notify, contents);
 }
 
 void HelperPlatform::lock() { link()->request(Action::Lock); }

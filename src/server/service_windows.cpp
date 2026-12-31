@@ -19,10 +19,8 @@
 
 #include "run_server.h"
 #include "service/credentials.h"
-#include "service/helper_keeper.h"
 #include "service/log_file.h"
 #include "service/seat_windows.h"
-#include "service/service_doorway.h"
 #include "solidvnc/base/files.h"
 #include "solidvnc/base/unicode.h"
 
@@ -124,19 +122,8 @@ void serve() {
     const std::string directory = serviceDirectory();
     LogFile file(joinPath(directory, "activity.log"));
     ActivityLog log([&](std::string_view line) { file.add(line); });
-    const auto problem = [&](const std::string& text) { log.add({Activity::Problem, "", "", text}); };
-    try {
-        const ServerSettings settings = loadSettings(directory);
-        const tls::Credentials credentials = loadCredentials(directory, computerName());
-        WindowsSeat seat;
-        HelperPlatform platform(settings.directX, problem, [&] { seat.pressSecureAttention(); });
-        const HelperKeeper keeper(seat, platform, problem);
-        ServiceDoorway doorway(platform, seat);
-        runServer({settings, platform, doorway, credentials, log, [](int) { reportState(SERVICE_RUNNING); }}, g_stop);
-    } catch (const std::exception& error) {
-        problem(error.what());
-        throw;
-    }
+    WindowsSeat seat;
+    runSeatServer(directory, seat, log, [](int) { reportState(SERVICE_RUNNING); }, g_stop);
 }
 
 /**
@@ -149,6 +136,17 @@ void WINAPI serviceControl(DWORD control) {
     reportState(SERVICE_STOP_PENDING);
 }
 
+/**
+ * Write the cause of a failed start to the event log of Windows. The activity log is possibly not open.
+ * @param text  The cause.
+ */
+void reportFailure(const char* text) {
+    const HANDLE log = RegisterEventSourceA(nullptr, g_name);
+    if (!log) return;
+    ReportEventA(log, EVENTLOG_ERROR_TYPE, 0, 0, nullptr, 1, 0, &text, nullptr);
+    DeregisterEventSource(log);
+}
+
 /** The start function for the service manager. */
 void WINAPI serviceMain(DWORD, LPSTR*) {
     g_status = RegisterServiceCtrlHandlerA(g_name, serviceControl);
@@ -156,7 +154,8 @@ void WINAPI serviceMain(DWORD, LPSTR*) {
     try {
         serve();
         reportState(SERVICE_STOPPED);
-    } catch (const std::exception&) {
+    } catch (const std::exception& error) {
+        reportFailure(error.what());
         reportState(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
     }
 }

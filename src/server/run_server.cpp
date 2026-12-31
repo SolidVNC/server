@@ -9,6 +9,9 @@
 #include <unistd.h>
 #endif
 
+#include "service/credentials.h"
+#include "service/helper_keeper.h"
+#include "service/service_doorway.h"
 #include "service/vnc_server.h"
 #include "solidvnc/base/files.h"
 
@@ -50,6 +53,22 @@ void runServer(const ServerParts& parts, const std::atomic<bool>& stop) {
     server.run();
     ended = true;
     watcher.join();
+}
+
+void runSeatServer(const std::string& directory, Seat& seat, ActivityLog& log, std::function<void(int port)> ready,
+                   const std::atomic<bool>& stop) {
+    const auto problem = [&](const std::string& text) { log.add({Activity::Problem, "", "", text}); };
+    try {
+        const ServerSettings settings = loadSettings(directory);
+        const tls::Credentials credentials = loadCredentials(directory, computerName());
+        HelperPlatform platform(settings.directX, problem, [&] { seat.pressSecureAttention(); });
+        const HelperKeeper keeper(seat, platform, problem);
+        ServiceDoorway doorway(platform, seat);
+        runServer({settings, platform, doorway, credentials, log, std::move(ready)}, stop);
+    } catch (const std::exception& error) {
+        problem(error.what());
+        throw;
+    }
 }
 
 }  // namespace solidvnc::server

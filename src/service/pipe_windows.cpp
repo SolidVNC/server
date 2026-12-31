@@ -17,8 +17,38 @@ Handle makeEvent() {
 
 }  // namespace
 
+class PipeStream::Use {
+public:
+    /** @param stream  The stream. */
+    explicit Use(PipeStream& stream) : stream_(stream) {
+        const std::scoped_lock lock(stream_.mutex_);
+        open_ = !stream_.ended_;
+        ++stream_.users_;
+    }
+    ~Use() {
+        const std::scoped_lock lock(stream_.mutex_);
+        if (--stream_.users_ == 0 && stream_.ended_) stream_.pipe_.reset();
+    }
+    Use(const Use&) = delete;
+    Use& operator=(const Use&) = delete;
+
+    /** Tell if the thread can use the pipe. */
+    bool open() const { return open_; }
+
+private:
+    PipeStream& stream_;
+    bool open_ = false;
+};
+
 PipeStream::PipeStream(Handle pipe)
     : pipe_(std::move(pipe)), stopped_(makeEvent()), readEvent_(makeEvent()), writeEvent_(makeEvent()) {}
+
+void PipeStream::shutdown() noexcept {
+    SetEvent(stopped_.get());
+    const std::scoped_lock lock(mutex_);
+    ended_ = true;
+    if (users_ == 0) pipe_.reset();
+}
 
 DWORD PipeStream::finish(BOOL started, OVERLAPPED& operation) {
     if (!started && GetLastError() != ERROR_IO_PENDING) return 0;
@@ -30,6 +60,8 @@ DWORD PipeStream::finish(BOOL started, OVERLAPPED& operation) {
 }
 
 std::size_t PipeStream::readSome(std::span<std::uint8_t> out) {
+    const Use use(*this);
+    if (!use.open()) return 0;
     OVERLAPPED operation{};
     operation.hEvent = readEvent_.get();
     const BOOL started = ReadFile(pipe_.get(), out.data(), static_cast<DWORD>(out.size()), nullptr, &operation);
@@ -37,7 +69,9 @@ std::size_t PipeStream::readSome(std::span<std::uint8_t> out) {
 }
 
 void PipeStream::write(std::span<const std::uint8_t> data) {
+    const Use use(*this);
     while (!data.empty()) {
+        if (!use.open()) throw std::runtime_error("The connection to the helper is closed.");
         OVERLAPPED operation{};
         operation.hEvent = writeEvent_.get();
         const auto part = static_cast<DWORD>(std::min<std::size_t>(data.size(), 64 * 1024));

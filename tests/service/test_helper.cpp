@@ -8,8 +8,8 @@
 #include "service/helper_keeper.h"
 #include "service/helper_platform.h"
 #include "service/session_effects.h"
-#include "solidvnc/base/tcp_listener.h"
 #include "support/fake_platform.h"
+#include "support/stream_pair.h"
 
 using namespace solidvnc::server;
 using namespace std::chrono_literals;
@@ -17,29 +17,13 @@ using Steps = std::vector<std::string>;
 
 namespace {
 
-/** Two ends of one connection. */
-struct Pair {
-    std::unique_ptr<solidvnc::Stream> service;
-    std::unique_ptr<solidvnc::Stream> helper;
-};
-
-/** Make a connection in this computer. */
-Pair connectPair() {
-    solidvnc::TcpListener listener({"127.0.0.1", 0});
-    std::unique_ptr<solidvnc::Stream> client;
-    std::thread thread([&] { client = solidvnc::TcpStream::connect({"127.0.0.1", listener.port()}); });
-    auto server = listener.accept();
-    thread.join();
-    return {std::move(client), std::move(server)};
-}
-
 /** A helper on a computer for tests. */
 class Helper {
 public:
     /** @param service  The service that uses the helper. */
     explicit Helper(HelperPlatform& service) {
         platform.screens = {{"gdi", true}};
-        Pair pair = connectPair();
+        StreamPair pair = makeStreamPair();
         thread_ = std::thread([this, stream = std::move(pair.helper)]() mutable {
             HelperHost(platform, std::move(stream)).run();
         });
@@ -233,7 +217,7 @@ public:
         const std::string name = desktop();
         starts.add(name);
         if (name == "bad") throw std::runtime_error("The system refused.");
-        Pair pair = connectPair();
+        StreamPair pair = makeStreamPair();
         return {std::make_unique<Process>(*this, std::move(pair.helper)), std::move(pair.service)};
     }
     bool someoneLoggedOn() override { return !desktop().empty(); }
@@ -291,7 +275,7 @@ TEST_CASE("the service stops to use a helper that sends wrong data") {
     for (const auto& [type, contents] : messages) {
         CAPTURE(static_cast<int>(type));
         HelperPlatform service(true);
-        Pair pair = connectPair();
+        StreamPair pair = makeStreamPair();
         Channel helper(std::move(pair.helper));
         service.attach(std::move(pair.service));
         helper.send(type, contents);

@@ -75,7 +75,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway \
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
-            libxrandr-dev libxi-dev libxext-dev libpam0g-dev
+            libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev
       - name: Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
@@ -119,7 +119,7 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build libpam0g-dev \
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build libpam0g-dev libsystemd-dev \
             libpipewire-0.3-dev libglib2.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
             libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev xvfb xterm xclip
           sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
@@ -210,6 +210,7 @@ jobs:
             build/test_service.exe
             build/solidvnc-server.exe
             build/vncprobe.exe
+            build/sendkeys.exe
           retention-days: 30
 
   windows:

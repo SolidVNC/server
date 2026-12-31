@@ -9,6 +9,7 @@
 
 #include "service/activity_log.h"
 #include "service/gatekeeper.h"
+#include "service/seat.h"
 #include "service/settings.h"
 #include "solidvnc/server/platform.h"
 #include "solidvnc/tls/tls_stream.h"
@@ -49,5 +50,16 @@ struct ServerParts {
  * @param stop   True to stop. A signal handler can change it.
  */
 void runServer(const ServerParts& parts, const std::atomic<bool>& stop);
+
+/**
+ * Operate the server in service mode until a different thread stops it. The log gets each problem.
+ * @param directory  The directory with the settings and the certificate.
+ * @param seat       The monitor.
+ * @param log        The activity log.
+ * @param ready      Called when clients can connect.
+ * @param stop       True to stop. A signal handler can change it.
+ */
+void runSeatServer(const std::string& directory, Seat& seat, ActivityLog& log, std::function<void(int port)> ready,
+                   const std::atomic<bool>& stop);
 
 }  // namespace solidvnc::server

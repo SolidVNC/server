@@ -30,7 +30,7 @@ void HelperHost::run() {
     queue_.run();
     // The service is gone. The computer must not stay black, or with a key that is down.
     if (input_) queue_.attempt([this] { input_->removeAll(); });
-    for (const auto& [kind, effect] : effects_) queue_.attempt([&effect = effect] { effect->restore(); });
+    for (const auto& effect : effects_) queue_.attempt([&] { effect.second->restore(); });
     effects_.clear();
 }
 

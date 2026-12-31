@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The monitor of a Linux computer, and the helper programs on its desktops.
+#pragma once
+
+#include "seat.h"
+
+namespace solidvnc::server {
+
+/** The number of the file that the helper uses for its connection. */
+inline constexpr int kHelperSocket = 3;
+
+/**
+ * Operates in the service, which has the account root.
+ *
+ * The login service of systemd tells which session has the monitor. The logon
+ * screen is also a session, with an account of its own. The helper always has
+ * the rights of the user of the session.
+ */
+class LinuxSeat : public Seat {
+public:
+    std::string desktop() override;
+    StartedHelper startHelper() override;
+    bool someoneLoggedOn() override;
+};
+
+}  // namespace solidvnc::server

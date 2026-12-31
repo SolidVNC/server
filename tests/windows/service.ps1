@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 <#
 .SYNOPSIS
-  Install the service, and connect to it on the desktop and on the lock screen.
+  Install the service, connect to it on the desktop and on the lock screen, and unlock the computer.
 .DESCRIPTION
   SOLIDVNC_TEST_USER and SOLIDVNC_TEST_PASSWORD give the account. The caller
-  must be an administrator. The script locks the computer.
+  must be an administrator. The script changes the password of the caller.
 .PARAMETER Programs
-  The directory with solidvnc-server.exe and vncprobe.exe.
+  The directory with solidvnc-server.exe, vncprobe.exe and sendkeys.exe.
 .PARAMETER Pictures
   The directory that gets the pictures.
 #>
@@ -32,6 +32,8 @@ $env:VNC_PASSWORD = $env:SOLIDVNC_TEST_PASSWORD
 function Confirm-That([bool] $Good, [string] $Message) {
     if ($Good) { return }
     Get-Content "$settings\activity.log" -ErrorAction SilentlyContinue
+    Get-WinEvent -ErrorAction SilentlyContinue -MaxEvents 5 -FilterHashtable @{ LogName = 'Application'; ProviderName = 'SolidVNCServer' } |
+        ForEach-Object { $_.Properties.Value }
     Write-Host "FAILED: $Message"
     exit 1
 }
@@ -70,6 +72,24 @@ function Get-HelperOwner {
         ForEach-Object { (Invoke-CimMethod $_ GetOwner).User }
 }
 
+<#
+.SYNOPSIS
+  Wait until the helper has an account.
+.PARAMETER Name
+  The name of the account.
+.OUTPUTS
+  False if this uses too much time.
+#>
+function Wait-HelperOwner([string] $Name) {
+    foreach ($i in 1..50) {
+        $owner = Get-HelperOwner
+        if ($owner -eq $Name) { Write-Host "The account of the helper: $owner"; return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Host "The account of the helper is $owner, and not $Name."
+    return $false
+}
+
 # The first installation makes the directory, and the second one replaces the service.
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The first installation does not work.'
@@ -82,17 +102,22 @@ Write-Host $rights
 Confirm-That (($rights -split "`n" | Select-String ':\(').Count -eq 2) 'Other users can read the secret key.'
 
 $desktop = Get-Picture desktop
-$owner = Get-HelperOwner
-Write-Host "The account of the helper on the desktop: $owner"
-Confirm-That ($owner -eq $env:USERNAME) 'The helper on the desktop has the wrong account.'
+Confirm-That (Wait-HelperOwner $env:USERNAME) 'The helper on the desktop has the wrong account.'
 
 rundll32.exe user32.dll,LockWorkStation
-foreach ($i in 1..50) { if ((Get-HelperOwner) -eq 'SYSTEM') { break }; Start-Sleep -Milliseconds 200 }
-$owner = Get-HelperOwner
-Write-Host "The account of the helper on the lock screen: $owner"
-Confirm-That ($owner -eq 'SYSTEM') 'The helper on the lock screen has the wrong account.'
+Confirm-That (Wait-HelperOwner SYSTEM) 'The helper on the lock screen has the wrong account.'
 Start-Sleep 3
 Confirm-That ((Get-Picture lock-screen) -ne $desktop) 'The two pictures are equal.'
+
+# Unlock the computer with the keyboard of the client: Ctrl+Alt+Delete, the password, Enter.
+$password = "Un1ock-$(Get-Random)"
+net user $env:USERNAME $password
+& "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=4000 "text=$password"
+$null = Get-Picture password
+& "$programs\sendkeys.exe" "127.0.0.1::$port" ff0d wait=2000
+$unlocked = Wait-HelperOwner $env:USERNAME
+$null = Get-Picture unlocked
+Confirm-That $unlocked 'The computer is still locked.'
 
 Get-Content "$settings\activity.log"
 & "$programs\solidvnc-server.exe" --uninstall

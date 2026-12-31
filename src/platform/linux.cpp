@@ -74,7 +74,10 @@ void LinuxPlatform::notify(const std::string& title, const std::string& text) {
     }
 }
 
-void LinuxPlatform::lock() { useLoginService("loginctl lock-session", "lock"); }
+void LinuxPlatform::lock() {
+    // The helper of the service is not in the session, thus use the number if there is one.
+    useLoginService("loginctl lock-session $XDG_SESSION_ID", "lock");
+}
 
 void LinuxPlatform::logOff() {
     // Without the number of the session, the command could stop a different one.
