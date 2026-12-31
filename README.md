@@ -10,8 +10,8 @@ control it from a different place. It is a part of
 out if a computer can share its screen and accept a remote keyboard and
 mouse.
 
-**The trials work on current Windows, macOS 15 and Linux.** Some systems
-first ask the person at the computer for permission.
+**The trials work on current Windows, macOS and Linux.** macOS and most Linux
+desktops first ask the person at the computer for permission.
 
 **Old Windows is not tested yet.** The Windows 95 version of the trial program
 works on current Windows and on ReactOS, a free system that is similar to
