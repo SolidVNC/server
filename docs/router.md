@@ -55,9 +55,14 @@ cannot send the server to a different computer.
 | The router refuses, or does not permit this computer to open a port. | Examine the settings of the router. |
 | The router has no address on the internet of its own. | The internet provider shares one address between its customers. Use Tailscale. |
 
-## Test
+## Tests
 
-`tests/rigs/router.sh` makes three small networks in the Linux kernel, with a
-real router program between the server and the client. It opens the port with
-PCP and with UPnP, connects from the outside, and makes sure that the port
-closes.
+The tests make small networks in the Linux kernel, without a connection to the
+real internet.
+
+- `tests/rigs/router.sh` has a real router program between the server and the
+  client. It opens the port with PCP and with UPnP, connects from the outside,
+  and makes sure that the port closes.
+- `tests/rigs/tailscale.sh` has two homes, and each one has a router that stops
+  connections. The real Tailscale program connects them. The free program
+  headscale replaces the control server of Tailscale.

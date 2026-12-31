@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 HOME=/root
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates git g++ cmake ninja-build pkg-config dbus dbus-daemon \
-  xxd fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
+  xxd zenity fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
   gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
   kwin-wayland kwin-common xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \
   libpipewire-0.3-dev libglib2.0-dev libglib2.0-bin libwayland-dev wayland-protocols \
@@ -39,6 +39,8 @@ connect() {
   shift
   echo "== The server on $desktop"
   XDG_DATA_HOME=$(mktemp -d) RIG_FULL_ACCESS=1 timeout 120 "$source/tests/rigs/wayland.sh" "$desktop" bash -c "
+    # A desktop without windows can have only one color.
+    zenity --info --text SolidVNC &
     '$build/press' 5 - $* &
     cd '$(dirname "$build")' && '$source/tests/rigs/connect.sh' '$(basename "$build")'"
 }

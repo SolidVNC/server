@@ -32,6 +32,7 @@ jobs:
       windows: ${{ steps.find.outputs.windows }}
       macos: ${{ steps.find.outputs.macos }}
       window: ${{ steps.find.outputs.window }}
+      network: ${{ steps.find.outputs.network }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,6 +57,7 @@ jobs:
           select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|service-macos)'
+          select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
           select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
 
   linux:
@@ -94,7 +96,26 @@ jobs:
       - name: Install the service
         run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-service
       - name: Connect through a router
+        if: needs.changes.outputs.network == 'true'
         run: sudo -E tests/rigs/router.sh build
+      # Go examines the checksums of these programs. The cache has the result.
+      - uses: actions/cache@v6
+        if: needs.changes.outputs.network == 'true'
+        id: tailscale
+        with:
+          path: ~/tailscale
+          key: tailscale-1.106.8-headscale-0.29.9
+      - name: Build Tailscale
+        if: needs.changes.outputs.network == 'true' && steps.tailscale.outputs.cache-hit != 'true'
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          export GOBIN=~/tailscale
+          go install tailscale.com/cmd/tailscaled@v1.106.8 tailscale.com/cmd/tailscale@v1.106.8
+          go install github.com/juanfont/headscale/cmd/headscale@v0.29.9
+      - name: Connect through Tailscale
+        if: needs.changes.outputs.network == 'true'
+        run: sudo -E env "PATH=$PATH:$HOME/tailscale" tests/rigs/tailscale.sh build
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
