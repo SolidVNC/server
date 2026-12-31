@@ -54,7 +54,7 @@ jobs:
           }
           # The files of the server for all systems.
           server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
-          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
+          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
@@ -119,7 +119,9 @@ jobs:
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
-        run: tests/rigs/wayland.sh gnome build/sharetrial --only mutter
+        run: |
+          RIG_SECOND_MONITOR=640x480 tests/rigs/wayland.sh gnome build/sharetrial --only mutter | tee gnome.txt
+          grep -q 'capture mutter .* 1920x720' gnome.txt
       # Only the administrator can examine the password of a different user.
       - name: Connect to the server on Wayland
         run: |
@@ -127,6 +129,7 @@ jobs:
           for desktop in sway gnome; do
             sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh $desktop tests/rigs/connect.sh build
           done
+          sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh sway tests/rigs/monitors.sh build
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -255,6 +258,7 @@ jobs:
     if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.window == 'true'
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: win95, sysroot: win9x-msvcrt }

@@ -17,6 +17,20 @@ constexpr auto kSlice = 5ms;  ///< The time to wait for one of some monitors.
 void JoinedCapture::add(std::unique_ptr<MonitorSource> source, Rect area) {
     parts_.push_back({std::move(source), {}});
     desktop_.push_back(area);
+    layOut();
+}
+
+void JoinedCapture::place(std::vector<Rect> areas) {
+    desktop_ = std::move(areas);
+    layOut();
+    for (std::size_t i = 0; i < parts_.size(); ++i) {
+        if (parts_[i].picture.width() == 0) continue;
+        whole_.copyPart(parts_[i].picture, areas_[i]);
+        moved_ = true;
+    }
+}
+
+void JoinedCapture::layOut() {
     areas_ = desktop_;
     const Rect all = joinAreas(areas_);
     whole_.resize(all.width, all.height);
@@ -29,13 +43,15 @@ void JoinedCapture::clear() {
     parts_.clear();
     desktop_.clear();
     areas_.clear();
+    moved_ = false;
 }
 
 bool JoinedCapture::grab(Image& image, std::chrono::milliseconds timeout) {
     // One monitor needs no copy.
     if (parts_.size() == 1) return parts_[0].source->grab(image, timeout);
     const auto end = Clock::now() + timeout;
-    bool changed = update(0ms);
+    bool changed = update(0ms) || moved_;
+    moved_ = false;
     while (!changed && Clock::now() < end) changed = update(kSlice);
     if (changed) image = whole_;
     return changed;

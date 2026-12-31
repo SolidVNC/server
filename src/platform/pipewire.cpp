@@ -8,39 +8,77 @@
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 
 #include "desktop_session.h"
+#include "solidvnc/server/joined_capture.h"
 
 namespace solidvnc::server {
 namespace {
 
-/** Reads the stream of one session. PipeWire supplies the pictures from its own thread. */
-class StreamCapture : public ScreenCapture {
+/** A connection to PipeWire, with its thread. */
+class PipeWireLoop {
 public:
-    /**
-     * Prepare the capture.
-     * @param name     The name for the report.
-     * @param session  The session.
-     * @param pointer  Gets the shape of the pointer.
-     */
-    StreamCapture(std::string name, std::shared_ptr<DesktopSession> session, std::shared_ptr<PointerStore> pointer)
-        : ScreenCapture(std::move(name)), session_(std::move(session)), pointer_(std::move(pointer)) {}
-    ~StreamCapture() override { close(); }
-
-    void open() override {
-        close();
-        session_->open();
+    /** @param descriptor  The connection from the desktop, or -1 to use the usual connection of the user. */
+    explicit PipeWireLoop(int descriptor) {
         pw_init(nullptr, nullptr);
         loop_ = pw_thread_loop_new("solidvnc-capture", nullptr);
         context_ = pw_context_new(pw_thread_loop_get_loop(loop_), nullptr, 0);
         pw_thread_loop_start(loop_);
-        pw_thread_loop_lock(loop_);
-        const int descriptor = session_->pipewire();
+        const Lock lock(*this);
         core_ = descriptor >= 0 ? pw_context_connect_fd(context_, descriptor, nullptr, 0)
                                 : pw_context_connect(context_, nullptr, 0);
-        const bool connected = core_ && connectStream();
-        pw_thread_loop_unlock(loop_);
-        if (!connected) throw std::runtime_error("PipeWire does not accept the connection.");
+    }
+    ~PipeWireLoop() {
+        pw_thread_loop_stop(loop_);
+        if (core_) pw_core_disconnect(core_);
+        pw_context_destroy(context_);
+        pw_thread_loop_destroy(loop_);
+    }
+    PipeWireLoop(const PipeWireLoop&) = delete;
+    PipeWireLoop& operator=(const PipeWireLoop&) = delete;
+
+    /** Get the connection, or null if PipeWire does not accept it. */
+    pw_core* core() const { return core_; }
+
+    /** Stops the events of the loop for the life of this object. */
+    class Lock {
+    public:
+        /** @param loop  The loop. */
+        explicit Lock(const PipeWireLoop& loop) : loop_(loop.loop_) { pw_thread_loop_lock(loop_); }
+        ~Lock() { pw_thread_loop_unlock(loop_); }
+        Lock(const Lock&) = delete;
+        Lock& operator=(const Lock&) = delete;
+
+    private:
+        pw_thread_loop* loop_;
+    };
+
+private:
+    pw_thread_loop* loop_ = nullptr;
+    pw_context* context_ = nullptr;
+    pw_core* core_ = nullptr;
+};
+
+/** Reads the stream of one monitor. PipeWire supplies the pictures from its own thread. */
+class StreamSource : public MonitorSource {
+public:
+    /**
+     * Connect to the stream.
+     * @param loop     The connection to PipeWire.
+     * @param node     The number of the stream.
+     * @param pointer  Gets the shape of the pointer.
+     */
+    StreamSource(std::shared_ptr<PipeWireLoop> loop, std::uint32_t node, std::shared_ptr<PointerStore> pointer)
+        : loop_(std::move(loop)), pointer_(std::move(pointer)) {
+        const PipeWireLoop::Lock lock(*loop_);
+        if (!loop_->core() || !connectStream(node)) throw std::runtime_error("PipeWire does not accept the connection.");
+    }
+
+    ~StreamSource() override {
+        const PipeWireLoop::Lock lock(*loop_);
+        closing_ = true;
+        if (stream_) pw_stream_destroy(stream_);
     }
 
     bool grab(Image& image, std::chrono::milliseconds timeout) override {
@@ -53,25 +91,34 @@ public:
         return true;
     }
 
-    bool reportsChanges() const override { return true; }
-    std::string detail() const override { return session_->permission(); }
+    /** Get the size of the picture, or 0 before PipeWire tells it. */
+    Point size() const {
+        const std::lock_guard lock(mutex_);
+        return size_;
+    }
 
 private:
-    /** Ask for the stream in a 32-bit format, in memory that the processor can read. */
-    bool connectStream() {
+    /**
+     * Ask for the stream in a 32-bit format, in memory that the processor can read.
+     * @param node  The number of the stream.
+     */
+    bool connectStream(std::uint32_t node) {
         static const pw_stream_events events = [] {
             pw_stream_events result{};
             result.version = PW_VERSION_STREAM_EVENTS;
             result.state_changed = [](void* self, pw_stream_state, pw_stream_state state, const char* error) {
-                if (state == PW_STREAM_STATE_ERROR) static_cast<StreamCapture*>(self)->setError(error);
+                // The stream ends when the user removes the monitor or stops the permission.
+                if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
+                    static_cast<StreamSource*>(self)->setError(error);
+                }
             };
             result.param_changed = [](void* self, std::uint32_t id, const spa_pod* param) {
-                if (param && id == SPA_PARAM_Format) static_cast<StreamCapture*>(self)->setFormat(param);
+                if (param && id == SPA_PARAM_Format) static_cast<StreamSource*>(self)->setFormat(param);
             };
-            result.process = [](void* self) { static_cast<StreamCapture*>(self)->receive(); };
+            result.process = [](void* self) { static_cast<StreamSource*>(self)->receive(); };
             return result;
         }();
-        stream_ = pw_stream_new(core_, "SolidVNC", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY,
+        stream_ = pw_stream_new(loop_->core(), "SolidVNC", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY,
                                                                       "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
         pw_stream_add_listener(stream_, &listener_, &events, this);
 
@@ -87,8 +134,9 @@ private:
                 SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
             SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&usual, &smallest, &largest),
             SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&rate, &slowest, &fastest)))};
-        const auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
-        return pw_stream_connect(stream_, PW_DIRECTION_INPUT, session_->node(), flags, parameters, 1) >= 0;
+        const auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS |
+                                                         PW_STREAM_FLAG_DONT_RECONNECT);
+        return pw_stream_connect(stream_, PW_DIRECTION_INPUT, node, flags, parameters, 1) >= 0;
     }
 
     /**
@@ -97,6 +145,10 @@ private:
      */
     void setFormat(const spa_pod* param) {
         spa_format_video_raw_parse(param, &format_);
+        {
+            const std::lock_guard lock(mutex_);
+            size_ = {static_cast<int>(format_.size.width), static_cast<int>(format_.size.height)};
+        }
         std::uint8_t buffer[256];
         spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
         const auto pointerSize = [](int side) {
@@ -178,40 +230,92 @@ private:
      * @param error  The text from PipeWire.
      */
     void setError(const char* error) {
+        if (closing_) return;
         const std::lock_guard lock(mutex_);
-        error_ = error ? error : "error";
+        error_ = error ? error : "The stream ended.";
         changed_.notify_one();
     }
 
-    /** Stop the thread, and release the stream. */
-    void close() {
-        if (!loop_) return;
-        pw_thread_loop_stop(loop_);
-        if (stream_) pw_stream_destroy(stream_);
-        if (core_) pw_core_disconnect(core_);
-        pw_context_destroy(context_);
-        pw_thread_loop_destroy(loop_);
-        loop_ = nullptr;
-        stream_ = nullptr;
-        core_ = nullptr;
-        fresh_ = false;
-        error_.clear();
+    std::shared_ptr<PipeWireLoop> loop_;
+    std::shared_ptr<PointerStore> pointer_;
+    pw_stream* stream_ = nullptr;
+    spa_hook listener_{};
+    spa_video_info_raw format_{};
+    bool closing_ = false;
+
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    Image latest_;
+    Point size_;
+    bool fresh_ = false;
+    std::string error_;
+};
+
+/** Reads all streams of a session. */
+class StreamCapture : public JoinedCapture {
+public:
+    /**
+     * Prepare the capture.
+     * @param name     The name for the report.
+     * @param session  The session.
+     * @param pointer  Gets the shape of the pointer.
+     */
+    StreamCapture(std::string name, std::shared_ptr<DesktopSession> session, std::shared_ptr<PointerStore> pointer)
+        : JoinedCapture(std::move(name)), session_(std::move(session)), pointer_(std::move(pointer)) {}
+
+    void open() override {
+        clear();
+        sources_.clear();
+        sizes_.clear();
+        session_->open();
+        try {
+            const auto loop = std::make_shared<PipeWireLoop>(session_->pipewire());
+            for (const DesktopStream& stream : session_->streams()) {
+                auto source = std::make_unique<StreamSource>(loop, stream.node, pointer_);
+                sources_.push_back(source.get());
+                add(std::move(source), stream.area);
+            }
+            // With the sizes, the first picture has the correct positions.
+            for (int i = 0; i < 100 && !arrange(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } catch (const std::exception&) {
+            session_->close();
+            throw;
+        }
+    }
+
+    bool grab(Image& image, std::chrono::milliseconds timeout) override {
+        arrange();
+        try {
+            return JoinedCapture::grab(image, timeout);
+        } catch (const std::exception&) {
+            // The next open() asks the desktop for the monitors that it has then.
+            session_->close();
+            throw;
+        }
+    }
+
+    bool reportsChanges() const override { return true; }
+    std::string detail() const override { return session_->permission(); }
+
+private:
+    /**
+     * Calculate the positions again, if a size changed.
+     * @return True if all sizes are known.
+     */
+    bool arrange() {
+        std::vector<Point> sizes;
+        for (const StreamSource* source : sources_) sizes.push_back(source->size());
+        if (sizes != sizes_) {
+            sizes_ = sizes;
+            place(session_->arrange(sizes_));
+        }
+        return std::ranges::none_of(sizes_, [](Point size) { return size.x == 0; });
     }
 
     std::shared_ptr<DesktopSession> session_;
     std::shared_ptr<PointerStore> pointer_;
-    pw_thread_loop* loop_ = nullptr;
-    pw_context* context_ = nullptr;
-    pw_core* core_ = nullptr;
-    pw_stream* stream_ = nullptr;
-    spa_hook listener_{};
-    spa_video_info_raw format_{};
-
-    std::mutex mutex_;
-    std::condition_variable changed_;
-    Image latest_;
-    bool fresh_ = false;
-    std::string error_;
+    std::vector<const StreamSource*> sources_;  ///< The base class owns them.
+    std::vector<Point> sizes_;
 };
 
 }  // namespace

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // Shows the icon in the menu bar of a Mac.
+//
+// The headers of the clang-retro compiler do not have all names of current
+// macOS versions. For events, Core Graphics has the same numbers as AppKit.
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 #include <utility>
 
@@ -17,7 +21,8 @@
 - (void)click:(id)sender {
     using Event = solidvnc::server::StatusItem::Event;
     NSEvent* const event = NSApp.currentEvent;
-    const bool wantsMenu = event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl);
+    const bool wantsMenu = static_cast<CGEventType>(event.type) == kCGEventRightMouseUp ||
+                           (static_cast<CGEventFlags>(event.modifierFlags) & kCGEventFlagMaskControl);
     self.handler(wantsMenu ? Event::Menu : Event::Open);
 }
 @end
@@ -25,6 +30,16 @@
 namespace solidvnc::server {
 namespace {
 
+/** A number of AppKit. Its type is different in old and new headers. */
+struct AppKitNumber {
+    unsigned long long value;
+
+    template <typename Type>
+    operator Type() const { return static_cast<Type>(value); }
+};
+
+constexpr AppKitNumber kClicks{CGEventMaskBit(kCGEventLeftMouseUp) | CGEventMaskBit(kCGEventRightMouseUp)};
+constexpr AppKitNumber kNotPremultiplied{2};  ///< The color of a pixel does not include its alpha value.
 constexpr CGFloat kPoints = 18;  ///< The usual height of an icon in the menu bar.
 
 /** The icon. Only the main thread can use it. */
@@ -34,18 +49,19 @@ public:
     explicit MenuBarItem(Handler handler) : target_([SolidStatusTarget new]) {
         target_.handler = std::move(handler);
         item_ = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        item_.button.target = target_;
-        item_.button.action = @selector(click:);
-        [item_.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+        button_ = [item_ valueForKey:@"button"];
+        button_.target = target_;
+        button_.action = @selector(click:);
+        [button_ sendActionOn:kClicks];
     }
     ~MenuBarItem() override { [NSStatusBar.systemStatusBar removeStatusItem:item_]; }
 
     bool show(std::vector<StatusPicture> pictures, const std::string& tip) override {
         NSImage* const image = [[NSImage alloc] initWithSize:NSMakeSize(kPoints, kPoints)];
         for (const StatusPicture& picture : pictures) [image addRepresentation:copyPicture(picture)];
-        item_.button.image = image;
-        item_.button.toolTip = @(tip.c_str());
-        item_.button.accessibilityLabel = @(tip.c_str());
+        button_.image = image;
+        button_.toolTip = @(tip.c_str());
+        [button_ setValue:@(tip.c_str()) forKey:@"accessibilityLabel"];
         return true;
     }
 
@@ -63,7 +79,7 @@ private:
                                                                                  hasAlpha:YES
                                                                                  isPlanar:NO
                                                                            colorSpaceName:NSDeviceRGBColorSpace
-                                                                             bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+                                                                             bitmapFormat:kNotPremultiplied
                                                                               bytesPerRow:picture.side * 4
                                                                              bitsPerPixel:32];
         unsigned char* byte = copy.bitmapData;
@@ -76,6 +92,7 @@ private:
 
     SolidStatusTarget* target_;
     NSStatusItem* item_;
+    NSButton* button_;
 };
 
 }  // namespace

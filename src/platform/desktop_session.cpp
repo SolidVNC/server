@@ -4,10 +4,12 @@
 #include <gio/gunixfdlist.h>
 #include <linux/input-event-codes.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 #include "linux.h"
 #include "solidvnc/base/files.h"
@@ -82,14 +84,28 @@ private:
     VariantPointer data_;
 };
 
+/**
+ * Read the area of a monitor.
+ * @param properties  The properties of the stream, with the type a{sv}.
+ * @return The area. Numbers that the desktop does not tell are 0.
+ */
+Rect areaOf(GVariant* properties) {
+    Rect area;
+    g_variant_lookup(properties, "position", "(ii)", &area.x, &area.y);
+    g_variant_lookup(properties, "size", "(ii)", &area.width, &area.height);
+    return area;
+}
+
 constexpr char kPortal[] = "org.freedesktop.portal.Desktop";
 constexpr char kPortalPath[] = "/org/freedesktop/portal/desktop";
 constexpr char kRemote[] = "org.freedesktop.portal.RemoteDesktop";
 constexpr char kCast[] = "org.freedesktop.portal.ScreenCast";
 
 /** Uses the portal, which all Wayland desktops can supply. */
-class PortalSession : public DesktopSession {
+class PortalSession final : public DesktopSession {
 public:
+    ~PortalSession() override { close(); }
+
     int pipewire() override {
         GError* error = nullptr;
         GUnixFDList* list = nullptr;
@@ -108,11 +124,6 @@ public:
     void key(std::uint32_t keysym, bool down) override {
         notify("NotifyKeyboardKeysym", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, keysym, down));
     }
-    void move(Point position) override {
-        notify("NotifyPointerMotionAbsolute",
-               g_variant_new("(oa{sv}udd)", session_.c_str(), nullptr, node_, static_cast<double>(position.x),
-                             static_cast<double>(position.y)));
-    }
     void button(int code, bool down) override {
         notify("NotifyPointerButton", g_variant_new("(oa{sv}iu)", session_.c_str(), nullptr, code, down));
     }
@@ -129,7 +140,7 @@ protected:
 
         GVariantBuilder options;
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&options, "{sv}", "session_handle_token", g_variant_new_string("solidvnc"));
+        g_variant_builder_add(&options, "{sv}", "session_handle_token", g_variant_new_string(newToken().c_str()));
         VariantPointer answer = request(kRemote, "CreateSession", nullptr, &options);
         const char* handle = nullptr;
         if (!g_variant_lookup(answer.get(), "session_handle", "&s", &handle)) {
@@ -145,6 +156,7 @@ protected:
 
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
         g_variant_builder_add(&options, "{sv}", "types", g_variant_new_uint32(1));  // monitors
+        g_variant_builder_add(&options, "{sv}", "multiple", g_variant_new_boolean(TRUE));
         g_variant_builder_add(&options, "{sv}", "cursor_mode", g_variant_new_uint32(cursorMode()));
         request(kCast, "SelectSources", session_.c_str(), &options);
 
@@ -154,10 +166,14 @@ protected:
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin);
 
         const VariantPointer streams(g_variant_lookup_value(answer.get(), "streams", G_VARIANT_TYPE("a(ua{sv})")));
-        if (!streams || g_variant_n_children(streams.get()) == 0) {
-            throw NotPermitted("The user did not select a screen.");
+        for (gsize i = 0; streams && i < g_variant_n_children(streams.get()); ++i) {
+            DesktopStream stream;
+            GVariant* properties = nullptr;
+            g_variant_get_child(streams.get(), i, "(u@a{sv})", &stream.node, &properties);
+            stream.area = areaOf(VariantPointer(properties).get());
+            streams_.push_back(stream);
         }
-        g_variant_get_child(streams.get(), 0, "(u@a{sv})", &node_, nullptr);
+        if (streams_.empty()) throw NotPermitted("The user did not select a screen.");
         std::uint32_t devices = 0;
         g_variant_lookup(answer.get(), "devices", "u", &devices);
         const char* next = nullptr;
@@ -165,20 +181,30 @@ protected:
         if (!path.empty() && next) keep(path, next);
         permission_ = "permission after " + std::to_string(time.count()) + " ms, " +
                       (token.empty() ? "no old token" : "old token sent") + ", " +
-                      (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices);
+                      (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices) +
+                      ", monitors " + std::to_string(streams_.size());
+    }
+
+    void stop() override { call(kPortal, session_, "org.freedesktop.portal.Session", "Close", nullptr); }
+
+    void moveOn(std::size_t stream, double x, double y) override {
+        notify("NotifyPointerMotionAbsolute",
+               g_variant_new("(oa{sv}udd)", session_.c_str(), nullptr, streams_[stream].node, x, y));
     }
 
 private:
+    /** Make a name for a request or a session. All sessions of the program use one connection, thus it is unique. */
+    static std::string newToken() {
+        static std::atomic<unsigned> number{0};
+        return "solidvnc" + std::to_string(++number);
+    }
+
     /** Select how the stream has the pointer: with its shape apart from the picture, or not at all. */
     std::uint32_t cursorMode() {
         constexpr std::uint32_t kHidden = 1, kMetadata = 4;
         try {
-            const VariantPointer answer = call(kPortal, kPortalPath, "org.freedesktop.DBus.Properties", "Get",
-                                               g_variant_new("(ss)", kCast, "AvailableCursorModes"));
-            GVariant* value = nullptr;
-            g_variant_get(answer.get(), "(v)", &value);
-            const VariantPointer modes(value);
-            return g_variant_get_uint32(value) & kMetadata ? kMetadata : kHidden;
+            const VariantPointer modes = property(kPortal, kPortalPath, kCast, "AvailableCursorModes");
+            return g_variant_get_uint32(modes.get()) & kMetadata ? kMetadata : kHidden;
         } catch (const std::exception&) {
             return kHidden;  // An old portal does not have the property.
         }
@@ -220,7 +246,7 @@ private:
     VariantPointer request(const char* interface, const char* method, const char* session,
                            GVariantBuilder* options, bool parent = false) {
         // The portal makes the path of the request from the name of the caller and the token.
-        const std::string token = "request" + std::to_string(++requests_);
+        const std::string token = newToken();
         std::string sender = g_dbus_connection_get_unique_name(bus_.get()) + 1;
         for (char& letter : sender) if (letter == '.') letter = '_';
         SignalWait response(bus_.get(), "org.freedesktop.portal.Request", "Response",
@@ -241,23 +267,20 @@ private:
 
     std::string session_;
     std::string permission_;
-    int requests_ = 0;
 };
 
 constexpr char kMutterRemote[] = "org.gnome.Mutter.RemoteDesktop";
 constexpr char kMutterCast[] = "org.gnome.Mutter.ScreenCast";
 
 /** Uses the interface of the GNOME compositor that the GNOME remote desktop service also uses. */
-class MutterSession : public DesktopSession {
+class MutterSession final : public DesktopSession {
 public:
+    ~MutterSession() override { close(); }
+
     std::string permission() const override { return "no prompt"; }
 
     void key(std::uint32_t keysym, bool down) override {
         notify("NotifyKeyboardKeysym", g_variant_new("(ub)", keysym, down));
-    }
-    void move(Point position) override {
-        notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", stream_.c_str(), static_cast<double>(position.x),
-                                                            static_cast<double>(position.y)));
     }
     void button(int code, bool down) override { notify("NotifyPointerButton", g_variant_new("(ib)", code, down)); }
     void wheel(int steps) override { notify("NotifyPointerAxisDiscrete", g_variant_new("(ui)", 0u, steps)); }
@@ -269,31 +292,61 @@ protected:
         const char* path = nullptr;
         g_variant_get(remote.get(), "(&o)", &path);
         session_ = path;
-        const VariantPointer id = call(kMutterRemote, session_, "org.freedesktop.DBus.Properties", "Get",
-                                       g_variant_new("(ss)", "org.gnome.Mutter.RemoteDesktop.Session", "SessionId"));
-        GVariant* value = nullptr;
-        g_variant_get(id.get(), "(v)", &value);
-        const VariantPointer owner(value);
+        const VariantPointer id = property(kMutterRemote, session_, "org.gnome.Mutter.RemoteDesktop.Session", "SessionId");
 
         GVariantBuilder options;
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&options, "{sv}", "remote-desktop-session-id", value);
+        g_variant_builder_add(&options, "{sv}", "remote-desktop-session-id", id.get());
         const VariantPointer cast = call(kMutterCast, "/org/gnome/Mutter/ScreenCast", kMutterCast, "CreateSession",
                                          g_variant_new("(a{sv})", &options));
         g_variant_get(cast.get(), "(&o)", &path);
-        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&options, "{sv}", "cursor-mode", g_variant_new_uint32(2));  // apart from the picture
-        const VariantPointer stream = call(kMutterCast, path, "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor",
-                                           g_variant_new("(sa{sv})", "", &options));
-        g_variant_get(stream.get(), "(&o)", &path);
-        stream_ = path;
 
-        SignalWait added(bus_.get(), "org.gnome.Mutter.ScreenCast.Stream", "PipeWireStreamAdded", stream_);
+        constexpr char kStream[] = "org.gnome.Mutter.ScreenCast.Stream";
+        paths_.clear();
+        std::vector<std::unique_ptr<SignalWait>> added;
+        for (const std::string& connector : connectors()) {
+            g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+            g_variant_builder_add(&options, "{sv}", "cursor-mode", g_variant_new_uint32(2));  // apart from the picture
+            const VariantPointer stream = call(kMutterCast, path, "org.gnome.Mutter.ScreenCast.Session", "RecordMonitor",
+                                               g_variant_new("(sa{sv})", connector.c_str(), &options));
+            const char* streamPath = nullptr;
+            g_variant_get(stream.get(), "(&o)", &streamPath);
+            paths_.emplace_back(streamPath);
+            added.push_back(std::make_unique<SignalWait>(bus_.get(), kStream, "PipeWireStreamAdded", streamPath));
+        }
         notify("Start", nullptr);
-        g_variant_get(added.wait(std::chrono::seconds(5)).get(), "(u)", &node_);
+        for (std::size_t i = 0; i < paths_.size(); ++i) {
+            DesktopStream stream;
+            g_variant_get(added[i]->wait(std::chrono::seconds(5)).get(), "(u)", &stream.node);
+            stream.area = areaOf(property(kMutterCast, paths_[i], kStream, "Parameters").get());
+            streams_.push_back(stream);
+        }
+    }
+
+    void stop() override { notify("Stop", nullptr); }
+
+    void moveOn(std::size_t stream, double x, double y) override {
+        notify("NotifyPointerMotionAbsolute", g_variant_new("(sdd)", paths_[stream].c_str(), x, y));
     }
 
 private:
+    /** Get the name of one connector for each area of the desktop. Two monitors can show the same area. */
+    std::vector<std::string> connectors() {
+        const VariantPointer state = call("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+                                          "org.gnome.Mutter.DisplayConfig", "GetCurrentState", nullptr);
+        const VariantPointer areas(g_variant_get_child_value(state.get(), 2));
+        std::vector<std::string> result;
+        for (gsize i = 0; i < g_variant_n_children(areas.get()); ++i) {
+            const VariantPointer area(g_variant_get_child_value(areas.get(), i));
+            const VariantPointer monitors(g_variant_get_child_value(area.get(), 5));
+            if (g_variant_n_children(monitors.get()) == 0) continue;
+            const char* connector = nullptr;
+            g_variant_get_child(monitors.get(), 0, "(&s&s&s&s)", &connector, nullptr, nullptr, nullptr);
+            result.emplace_back(connector);
+        }
+        return result;
+    }
+
     /**
      * Call a method of the session.
      * @param method      The method.
@@ -304,7 +357,7 @@ private:
     }
 
     std::string session_;
-    std::string stream_;
+    std::vector<std::string> paths_;  ///< The objects of the streams.
 };
 
 /** Sends input through a session. */
@@ -338,8 +391,46 @@ DesktopSession::DesktopSession() {
 }
 
 void DesktopSession::open() {
-    if (!open_) start();
+    if (open_) return;
+    streams_.clear();
+    start();
+    arrange(std::vector<Point>(streams_.size()));
     open_ = true;
+}
+
+void DesktopSession::close() {
+    if (!std::exchange(open_, false)) return;
+    try {
+        stop();
+    } catch (const std::exception&) {
+        // The desktop stopped the session.
+    }
+}
+
+std::vector<Rect> DesktopSession::arrange(const std::vector<Point>& sizes) {
+    std::vector<MonitorPlace> places;
+    for (std::size_t i = 0; i < streams_.size(); ++i) places.push_back({streams_[i].area, sizes[i].x, sizes[i].y});
+    const std::lock_guard lock(mutex_);
+    layout_ = MonitorLayout(std::move(places));
+    return layout_.areas();
+}
+
+void DesktopSession::move(Point position) {
+    MonitorLayout::Spot spot;
+    {
+        const std::lock_guard lock(mutex_);
+        spot = layout_.find(position);
+    }
+    moveOn(spot.monitor, spot.x, spot.y);
+}
+
+VariantPointer DesktopSession::property(const char* service, const std::string& path, const char* interface,
+                                        const char* name) {
+    const VariantPointer answer = call(service, path, "org.freedesktop.DBus.Properties", "Get",
+                                       g_variant_new("(ss)", interface, name));
+    GVariant* value = nullptr;
+    g_variant_get(answer.get(), "(v)", &value);
+    return VariantPointer(value);
 }
 
 VariantPointer DesktopSession::call(const char* service, const std::string& path, const char* interface,

@@ -178,6 +178,10 @@ comes or goes, the size changes and the clients stay connected.
 On Windows, DirectX reads the monitors of one graphics adapter. If the monitors
 use two adapters, or if a monitor is turned, the server reads them with GDI.
 
+On Wayland, each monitor can have its own scale. The picture has the pixels of
+each monitor without a change. The largest scale sets the distances between the
+monitors, thus there can be black areas between them.
+
 ## The pointer
 
 The picture has no pointer. The server sends the shape of the pointer, and each
@@ -204,7 +208,9 @@ server uses black with a white edge.
   `notify`. The window can be in the notification area.
 - The settings window cannot connect to the server on Windows 95, 98 and ME.
 - On Wayland, the server does not share the clipboard.
-- On Wayland, the server shares only one monitor.
+- On GNOME and KDE with Wayland, the user selects the monitors in the prompt of
+  the desktop. To share a monitor that you add later, delete the file
+  `~/.local/share/solidvnc/desktop-permission` and start the server again.
 - The server does not tell the shape of the pointer on Wayland desktops without
   a portal for it, such as sway, and on Windows 95.
 - Windows 95, 98 and ME refuse all users, because they have no accounts with

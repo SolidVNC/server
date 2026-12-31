@@ -62,6 +62,7 @@ function(solidvnc_protocol protocol sources)
 endfunction()
 
 foreach(protocol ${WAYLAND_PROTOCOLS}/stable/xdg-shell/xdg-shell.xml
+    ${WAYLAND_PROTOCOLS}/unstable/xdg-output/xdg-output-unstable-v1.xml
     protocols/virtual-keyboard-unstable-v1.xml protocols/wlr-screencopy-unstable-v1.xml
     protocols/wlr-virtual-pointer-unstable-v1.xml)
   solidvnc_protocol(${protocol} SOLIDVNC_PLATFORM_SOURCES)

@@ -39,8 +39,9 @@ connect() {
   shift
   echo "== The server on $desktop"
   XDG_DATA_HOME=$(mktemp -d) RIG_FULL_ACCESS=1 timeout 120 "$source/tests/rigs/wayland.sh" "$desktop" bash -c "
-    # A desktop without windows can have only one color.
+    # A desktop without windows can have only one color. A window that opens later takes the keys from the prompt.
     zenity --info --text SolidVNC &
+    sleep 3
     '$build/press' 5 - $* &
     cd '$(dirname "$build")' && '$source/tests/rigs/connect.sh' '$(basename "$build")'"
 }
@@ -53,6 +54,10 @@ sleep 1
 
 gnome-shell --version
 "$source/tests/rigs/portal.sh" gnome "$build" 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
+echo '== Two monitors'
+XDG_DATA_HOME=$(mktemp -d) RIG_FULL_ACCESS=1 RIG_SECOND_MONITOR=640x480 timeout 60 "$source/tests/rigs/wayland.sh" gnome bash -c "
+  '$build/press' 5 - 0xff09 0x20 0xff09 0x20 0xff09 0x20 0xff09 0xff09 0xff0d &
+  timeout 25 '$build/sharetrial' --only portal" | grep -v '^#'
 connect gnome 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
 kwin_wayland --version 2>/dev/null
 KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" 0xff0d

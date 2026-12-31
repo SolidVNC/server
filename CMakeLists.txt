@@ -32,7 +32,8 @@ if(NOT SOLIDVNC_SERVER)
 endif()
 
 include(cmake/platform.cmake)
-add_library(solidvnc_platform STATIC src/image.cpp src/pointer_shape.cpp src/joined_capture.cpp src/platform/keyboard_input.cpp ${SOLIDVNC_PLATFORM_SOURCES})
+add_library(solidvnc_platform STATIC src/image.cpp src/pointer_shape.cpp src/joined_capture.cpp src/platform/keyboard_input.cpp
+  src/platform/monitor_layout.cpp ${SOLIDVNC_PLATFORM_SOURCES})
 target_include_directories(solidvnc_platform PUBLIC include)
 target_link_libraries(solidvnc_platform PRIVATE solidvnc::base ${SOLIDVNC_PLATFORM_LIBRARIES})
 

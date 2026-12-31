@@ -37,10 +37,19 @@ protected:
      */
     void add(std::unique_ptr<MonitorSource> source, Rect area);
 
+    /**
+     * Change the positions or the sizes of the monitors.
+     * @param areas  The new area of each monitor, in the sequence of add().
+     */
+    void place(std::vector<Rect> areas);
+
     /** Remove all monitors. */
     void clear();
 
 private:
+    /** Make the full picture for the positions. */
+    void layOut();
+
     /** One monitor and its last picture. */
     struct Part {
         std::unique_ptr<MonitorSource> source;
@@ -55,9 +64,10 @@ private:
     bool update(std::chrono::milliseconds timeout);
 
     std::vector<Part> parts_;
-    std::vector<Rect> desktop_;  ///< The positions from add().
+    std::vector<Rect> desktop_;  ///< The positions from add() or place().
     std::vector<Rect> areas_;    ///< The positions in the full picture.
     Image whole_;
+    bool moved_ = false;  ///< The positions changed after the last picture.
 };
 
 /**
