@@ -3,6 +3,8 @@
 `solidvnc-server-window` shows the state of the server and changes its
 settings. The server continues to operate when you close the window.
 
+![The window, with one connected user](images/server-window.png)
+
 ## Start the server
 
 If no server operates, the window asks for the rights of an administrator, and
@@ -39,6 +41,8 @@ is no such icon yet. On these systems, the server shows the messages.
 Open the menu and select **Settings**. In service mode, only an administrator
 can save a change. After a change, the server starts again and disconnects the
 users.
+
+![The settings, with the permissions of a user](images/server-settings.png)
 
 [Server settings](settings.md) explains each setting.
 
