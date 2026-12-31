@@ -58,7 +58,7 @@ case $desktop in
     export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=${KDE_VERSION:-5} display=wayland-9
     # The option for the permission lets the rig press the button of the prompt.
     KWIN_WAYLAND_NO_PERMISSION_CHECKS=${RIG_FULL_ACCESS:-0} \
-      start desktop kwin_wayland --virtual --width 1280 --height 720 --socket $display --no-lockscreen
+      QT_QPA_PLATFORMTHEME=generic start desktop kwin_wayland --virtual --width 1280 --height 720 --socket $display --no-lockscreen
     ;;
   sway)
     export XDG_CURRENT_DESKTOP=sway display=wayland-1
@@ -72,6 +72,11 @@ export WAYLAND_DISPLAY=$display
 dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR \
   XDG_SESSION_TYPE KDE_FULL_SESSION KDE_SESSION_VERSION GSETTINGS_BACKEND LIBGL_ALWAYS_SOFTWARE 2>/dev/null
 sleep 2
+# KDE starts the portal before programs can open a window. Start it again.
+portal=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+  --method org.freedesktop.DBus.GetConnectionUnixProcessID org.freedesktop.portal.Desktop 2>/dev/null |
+  sed 's/.* \([0-9]*\),.*/\1/')
+[ -z "$portal" ] || kill "$portal"
 if [ "$desktop" = gnome ]; then
   # GNOME starts with the overview, which keeps the keyboard and the pointer.
   gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \

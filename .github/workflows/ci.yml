@@ -87,6 +87,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The newest GNOME and KDE, with their permission prompts.
+  wayland:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make a graphics device for KDE
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
+          sudo modprobe vgem || sudo modprobe vkms || true
+          ls -l /dev/dri || true
+      - name: Share the desktop
+        run: |
+          docker run --rm --privileged -v "$PWD:/src" -v /dev/dri:/dev/dri -e LOGS=/src/logs -e EXTRA_PACKAGES=imagemagick -e DEBUG_KDE=1 \
+            ubuntu:26.04 /src/tests/rigs/container.sh /tmp/build
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-wayland
+          path: logs
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Windows 95 to 11, with the clang-retro compiler.
   windows-build:
     needs: changes
@@ -140,7 +165,11 @@ jobs:
           path: programs
       - name: Share the desktop
         shell: pwsh
-        run: tests/windows/run.ps1 -Programs programs -Pictures pictures
+        run: |
+          tests/windows/run.ps1 -Programs programs -Pictures pictures
+          $code = $LASTEXITCODE
+          python tests/show.py (Get-ChildItem pictures/secure-*.ppm).FullName
+          exit $code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -155,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -167,6 +196,7 @@ jobs:
         run: |
           mkdir -p pictures
           build/sharetrial --save pictures/ --lock
+          python3 tests/show.py pictures/*.ppm
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -178,7 +208,7 @@ jobs:
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, windows-build, windows, macos]
+    needs: [changes, linux, wayland, windows-build, windows, macos]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

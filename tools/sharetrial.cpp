@@ -252,6 +252,16 @@ private:
     }
 
     /**
+     * Process the window events until a condition is true, for a maximum of one second.
+     * @param condition  The condition.
+     * @return True if the condition is true.
+     */
+    bool waitFor(const std::function<bool()>& condition) {
+        for (const auto end = Clock::now() + 1s; Clock::now() < end && !condition();) window_->pump(10ms);
+        return condition();
+    }
+
+    /**
      * Use the pointer, the buttons, the wheel and the keyboard.
      * @param sender  The method.
      * @return The names of the parts that did not work.
@@ -268,9 +278,10 @@ private:
         for (const Point center : kAreaCenters) {
             const Point target = area.at(center.x, center.y);
             sender.move(target);
-            window_->pump(100ms);
-            const Point seen = window_->received.pointer;
-            pointer = pointer && std::abs(seen.x - target.x) <= 1 && std::abs(seen.y - target.y) <= 1;
+            pointer = waitFor([&] {
+                const Point seen = window_->received.pointer;
+                return std::abs(seen.x - target.x) <= 1 && std::abs(seen.y - target.y) <= 1;
+            }) && pointer;
         }
         // The left button also gives the keyboard to the window.
         for (const Button button : {kLeft, kMiddle, kWheelUp, kWheelDown}) {
@@ -291,7 +302,7 @@ private:
         type('N');
         sender.key(kShift, false);
         type('c');
-        window_->pump(200ms);
+        waitFor([&] { return window_->received.text.size() >= 3; });
 
         const ReceivedInput& received = window_->received;
         std::string missing;
@@ -325,8 +336,7 @@ private:
             if (entry.kind == Kind::BlockInput) good = inputDuringBlock(detail) && good;
             window_->pump(options_.hold);
             effect.restore();
-            window_->pump(300ms);
-            const bool restored = effect.evidence().empty();
+            const bool restored = waitFor([&] { return effect.evidence().empty(); });
             if (!restored) detail += "; NOT RESTORED";
             report_.add(good && restored ? "works" : evidence.empty() ? "fails" : "partial", check, detail);
         });

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# Examine the newest GNOME and KDE in a container with Ubuntu 26.04 or later.
+# The container has no systemd, thus this script starts the necessary services.
+#
+# Usage: container.sh BUILD
+#   BUILD  The build directory. The script makes it.
+#
+# KDE needs a graphics device, for example from the kernel module vgem.
+set -eu
+build=$1
+source=$(realpath "$(dirname "$0")/../..")
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 HOME=/root
+
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends g++ cmake ninja-build pkg-config dbus dbus-daemon \
+  fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
+  gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
+  kwin-wayland xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \
+  libpipewire-0.3-dev libglib2.0-dev libglib2.0-bin libwayland-dev wayland-protocols \
+  libxkbcommon-dev libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev \
+  ${EXTRA_PACKAGES:-} >/dev/null 2>&1
+# A container cannot give this capability to a program.
+setcap -r /usr/bin/kwin_wayland || true
+
+cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_RIGS=ON >/dev/null
+cmake --build "$build" | tail -n 1
+
+# GNOME does not start without the login service of systemd.
+mkdir -p /run/dbus /run/systemd/seats /run/systemd/sessions /run/systemd/users /run/systemd/machines
+dbus-daemon --system --fork
+python3 -m dbusmock --system --template logind >/dev/null 2>&1 &
+sleep 1
+
+gnome-shell --version
+"$source/tests/rigs/portal.sh" gnome "$build" 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
+kwin_wayland --version 2>/dev/null
+if [ -n "${DEBUG_KDE:-}" ]; then  # TEMPORARY
+  apt-get install -y -qq --no-install-recommends kde-spectacle >/dev/null 2>&1
+  KDE_VERSION=6 RIG_FULL_ACCESS=1 timeout 60 "$source/tests/rigs/wayland.sh" kde bash -c "
+    timeout 25 '$build/sharetrial' --only portal & sleep 6
+    for k in 1 2 3 4 5; do timeout 8 spectacle -b -n -f -o /tmp/k\$k.png; '$build/press' 0 - 0xff09; done; wait"
+  for k in 1 2 3 4 5; do convert /tmp/k$k.png -resize 640x ppm:/tmp/kde$k.ppm; done
+  python3 "$source/tests/show.py" /tmp/kde*.ppm
+  tail -n 15 "$LOGS"/kde-desktop.log "$LOGS"/kde-services.log | cut -c1-300
+fi
+KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" ${KDE_KEYS:-0xff0d}
