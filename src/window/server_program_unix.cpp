@@ -102,7 +102,8 @@ std::vector<std::string> administratorCommand(const std::vector<std::string>& ar
 #ifdef __APPLE__
     std::string command = shellText(serverPath());
     for (const std::string& argument : arguments) command += " " + shellText(argument);
-    return {"osascript", "-e", "do shell script " + scriptText(command) + " with administrator privileges"};
+    return {"osascript", "-e", "do shell script " + scriptText(command) +
+            " with prompt \"SolidVNC Server wants to change the service on this computer.\" with administrator privileges"};
 #else
     std::vector<std::string> command{"pkexec", serverPath()};
     command.insert(command.end(), arguments.begin(), arguments.end());

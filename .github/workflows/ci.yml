@@ -81,7 +81,7 @@ jobs:
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
             lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
-            miniupnpd-nftables nftables iproute2
+            miniupnpd-nftables nftables iproute2 xxd
           sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
@@ -99,12 +99,20 @@ jobs:
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
         run: tests/rigs/wayland.sh gnome build/sharetrial --only mutter
+      # Only the administrator can examine the password of a different user.
+      - name: Connect to the server on Wayland
+        run: |
+          sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
+          for desktop in sway gnome; do
+            sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh $desktop tests/rigs/connect.sh build
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: logs-linux
           path: |
             /tmp/solidvnc-rig
+            /tmp/solidvnc-rig-server
             /tmp/solidvnc-service
           if-no-files-found: ignore
           retention-days: 7

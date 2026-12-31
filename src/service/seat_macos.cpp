@@ -134,10 +134,10 @@ StartedHelper MacSeat::startHelper() {
     throw NotAvailable("The desktop has no helper.");
 }
 
-void runMacHelper(const std::string& path) {
+void runMacHelper(const std::string& path, const std::atomic<bool>& stop) {
     std::signal(SIGPIPE, SIG_IGN);
     const auto platform = makePlatform();
-    while (true) {
+    while (!stop) {
         std::this_thread::sleep_for(200ms);
         if (!sessionHasMonitor()) continue;
         sockaddr_un address;

@@ -191,6 +191,12 @@ public:
     virtual std::vector<EffectEntry> effects() = 0;
     virtual std::unique_ptr<TestWindow> testWindow() = 0;
 
+    /**
+     * Ask the person at the computer for the permission to share the screen, if the system needs it and the person
+     * did not give it before. The function can wait for one minute.
+     */
+    virtual void requestPermission() {}
+
     /** Open the clipboard. The exceptions are the same as in ScreenCapture::open(). */
     virtual std::unique_ptr<Clipboard> clipboard() { throw NotAvailable("This desktop has no clipboard for the server."); }
 

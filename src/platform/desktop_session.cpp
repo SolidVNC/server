@@ -9,10 +9,19 @@
 #include <filesystem>
 #include <fstream>
 
+#include "linux.h"
+#include "solidvnc/base/files.h"
+
 namespace solidvnc::server {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+/** Get the file for the token of the desktop portal, or an empty text. */
+std::string tokenFile() {
+    const char* path = std::getenv("SHARETRIAL_TOKEN_FILE");
+    return path ? path : userDataFile("solidvnc/desktop-permission");
+}
 
 /**
  * Change a GLib error to an exception.
@@ -114,9 +123,9 @@ public:
 protected:
     void start() override {
         // The token of an earlier session replaces the prompt, if the desktop accepts it.
-        const char* path = std::getenv("SHARETRIAL_TOKEN_FILE");
+        const std::string path = tokenFile();
         std::string token;
-        if (path) std::ifstream(path) >> token;
+        std::ifstream(path) >> token;
 
         GVariantBuilder options;
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
@@ -153,18 +162,28 @@ protected:
         g_variant_lookup(answer.get(), "devices", "u", &devices);
         const char* next = nullptr;
         g_variant_lookup(answer.get(), "restore_token", "&s", &next);
-        if (path && next) {
-            // The token lets a program control the desktop, thus only the owner can read it.
-            std::ofstream file(path);
-            std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
-            file << next;
-        }
+        if (!path.empty() && next) keep(path, next);
         permission_ = "permission after " + std::to_string(time.count()) + " ms, " +
                       (token.empty() ? "no old token" : "old token sent") + ", " +
                       (next ? "new token received" : "NO new token") + ", devices " + std::to_string(devices);
     }
 
 private:
+    /**
+     * Keep a token for the next start.
+     * @param path   The file.
+     * @param token  The token. It lets a program control the desktop, thus only the owner can read the file.
+     */
+    static void keep(const std::string& path, const std::string& token) {
+        try {
+            const std::filesystem::path directory = std::filesystem::path(path).parent_path();
+            if (!directory.empty()) std::filesystem::create_directories(directory);
+            writeFile(path, token, FileAccess::Owner);
+        } catch (const std::exception&) {
+            // The desktop asks again at the next start.
+        }
+    }
+
     /**
      * Send input, without a wait for the answer.
      * @param method      The method of the portal.
@@ -313,6 +332,12 @@ VariantPointer DesktopSession::call(const char* service, const std::string& path
                                                       nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, &error));
     if (!answer) fail(error);
     return answer;
+}
+
+bool hasPortalPermission() {
+    std::string token;
+    std::ifstream(tokenFile()) >> token;
+    return !token.empty();
 }
 
 std::shared_ptr<DesktopSession> makePortalSession() { return std::make_shared<PortalSession>(); }

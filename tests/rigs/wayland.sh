@@ -62,7 +62,7 @@ case $desktop in
     ;;
   sway)
     export XDG_CURRENT_DESKTOP=sway display=wayland-1
-    printf 'output HEADLESS-1 resolution 1280x720\nfocus_on_window_activation focus\n' >"$runtime/sway.conf"
+    printf 'output HEADLESS-1 resolution 1280x720\nfocus_on_window_activation focus\nexec swaynag -m SolidVNC\n' >"$runtime/sway.conf"
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
       start desktop sway --config "$runtime/sway.conf"
     ;;

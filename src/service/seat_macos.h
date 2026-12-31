@@ -3,8 +3,8 @@
 // The monitor of a Mac, and the helper programs on its desktops.
 #pragma once
 
+#include <atomic>
 #include <string>
-
 
 #include "seat.h"
 
@@ -40,10 +40,11 @@ private:
 };
 
 /**
- * Do the work of a helper that launchd started. The function never ends, because the session can get the
- * monitor again.
+ * Do the work of a helper that launchd started. After a connection ends, the function waits for the next one,
+ * because the session can get the monitor again.
  * @param path  The path of the local socket.
+ * @param stop  True to end the function. A signal handler can change it.
  */
-[[noreturn]] void runMacHelper(const std::string& path);
+void runMacHelper(const std::string& path, const std::atomic<bool>& stop);
 
 }  // namespace solidvnc::server

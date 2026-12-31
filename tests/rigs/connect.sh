@@ -33,7 +33,8 @@ fail() {
 
 "$programs/solidvnc-server" --port=$port --encryption=require-256 "--permissions=$VNC_USER:normal" >"$work/log" 2>&1 &
 server=$!
-for _ in {1..100}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
+# A Wayland desktop can ask for the permission first.
+for _ in {1..600}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
 
 cd "$work"
 "$OLDPWD/$programs/vncprobe" -b 256 -m 100,100 -o picture.ppm 127.0.0.1::$port >probe 2>&1 || fail 'The client cannot connect.'

@@ -557,6 +557,16 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WaylandWindow>(); }
 
+    void requestPermission() override {
+        if (hasPortalPermission()) return;
+        try {
+            // This session ends immediately, thus the desktop does not show that a program shares the screen.
+            makePortalSession()->open();
+        } catch (const std::exception&) {
+            // The desktop has no portal, or the person refused. The capture gives the cause to the client.
+        }
+    }
+
 private:
     std::shared_ptr<DesktopSession> portal_ = makePortalSession();
     std::shared_ptr<DesktopSession> mutter_ = makeMutterSession();

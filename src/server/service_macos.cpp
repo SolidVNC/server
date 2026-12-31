@@ -81,7 +81,11 @@ int runService() {
     return 0;
 }
 
-int runHelper(const std::string&, bool) { runMacHelper(kSocket); }
+int runHelper(const std::string&, bool) {
+    // The service closes the connection, and then launchd ends the helper.
+    runMacHelper(kSocket, stopOnSignal());
+    return 0;
+}
 
 void installService() {
     needRoot();

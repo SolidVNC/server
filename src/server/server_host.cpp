@@ -194,7 +194,11 @@ ServerSettings UserHost::load() const {
 
 void UserHost::operate(const ServerSettings& settings) {
     // Keep the connection to the desktop, because some systems ask the person for each new one.
-    if (!platform_) platform_ = makePlatform();
+    if (!platform_) {
+        platform_ = makePlatform();
+        // The person who starts the server is at the computer. Later, nobody could answer.
+        platform_->requestPermission();
+    }
     UserDoorway doorway(*platform_);
     serve(settings, *platform_, doorway);
 }

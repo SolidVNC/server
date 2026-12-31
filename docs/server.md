@@ -11,8 +11,11 @@
 
 1. On Linux and macOS, install the PAM file. Refer to [Access to the server](access.md).
 2. Start `solidvnc-server` in a terminal on the desktop.
-3. Write down the catchphrase. It shows the client that this is the correct computer.
-4. Connect with a VNC client. Use the user name and the password of the computer.
+3. If the desktop asks, permit the server to share the screen and to use the
+   keyboard and the mouse. On GNOME, also turn on **Allow Remote Interaction**.
+   The desktop remembers your answer.
+4. Write down the catchphrase. It shows the client that this is the correct computer.
+5. Connect with a VNC client. Use the user name and the password of the computer.
 
 To change a setting, write `--name=value`, for example `--port=5901`. The option
 `--help` shows all settings. The file `server.conf` keeps settings. Refer to

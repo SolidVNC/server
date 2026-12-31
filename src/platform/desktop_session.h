@@ -82,6 +82,9 @@ private:
 /** Make a session that uses the desktop portal. The user must give permission. */
 std::shared_ptr<DesktopSession> makePortalSession();
 
+/** Tell if an earlier permission can replace the prompt of the desktop portal. */
+bool hasPortalPermission();
+
 /** Make a session that uses the private interface of GNOME. There is no prompt. */
 std::shared_ptr<DesktopSession> makeMutterSession();
 

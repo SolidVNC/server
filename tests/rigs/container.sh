@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 HOME=/root
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates git g++ cmake ninja-build pkg-config dbus dbus-daemon \
-  fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
+  xxd fuse3 fonts-dejavu-core libcap2-bin python3-dbusmock python3-gi pipewire wireplumber \
   gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk \
   kwin-wayland kwin-common xdg-desktop-portal-kde qt6-wayland breeze-icon-theme plasma-wayland-protocols \
   libpipewire-0.3-dev libglib2.0-dev libglib2.0-bin libwayland-dev wayland-protocols \
@@ -23,8 +23,25 @@ apt-get install -y -qq --no-install-recommends ca-certificates git g++ cmake nin
 # A container cannot give this capability to a program.
 setcap -r /usr/bin/kwin_wayland || true
 
-cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_RIGS=ON >/dev/null
-cmake --build "$build" | tail -n 1
+cmake -S "$source" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_RIGS=ON -DSOLIDVNC_TESTS=ON >/dev/null
+cmake --build "$build" --target sharetrial press solidvnc-server vncprobe | tail -n 1
+
+export SOLIDVNC_TEST_USER=svtest SOLIDVNC_TEST_PASSWORD=Tr1al-pass-95
+useradd -M "$SOLIDVNC_TEST_USER"
+echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | chpasswd
+cp "$source/packaging/pam/solidvnc.debian" /etc/pam.d/solidvnc
+
+# Connect to the server. A person answers the prompt at its start, and nobody answers when the client connects.
+#   $1  The desktop.
+#   $@  The keys that answer the prompt, as X11 key symbols.
+connect() {
+  local desktop=$1
+  shift
+  echo "== The server on $desktop"
+  XDG_DATA_HOME=$(mktemp -d) RIG_FULL_ACCESS=1 timeout 120 "$source/tests/rigs/wayland.sh" "$desktop" bash -c "
+    '$build/press' 5 - $* &
+    cd '$(dirname "$build")' && '$source/tests/rigs/connect.sh' '$(basename "$build")'"
+}
 
 # GNOME does not start without the login service of systemd.
 mkdir -p /run/dbus /run/systemd/seats /run/systemd/sessions /run/systemd/users /run/systemd/machines
@@ -34,5 +51,7 @@ sleep 1
 
 gnome-shell --version
 "$source/tests/rigs/portal.sh" gnome "$build" 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
+connect gnome 0xff09 0x20 0xff09 0xff09 0xff09 0xff0d
 kwin_wayland --version 2>/dev/null
 KDE_VERSION=6 "$source/tests/rigs/portal.sh" kde "$build" 0xff0d
+KDE_VERSION=6 connect kde 0xff0d

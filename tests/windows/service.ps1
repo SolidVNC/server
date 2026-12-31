@@ -148,7 +148,16 @@ foreach ($attempt in 1..3) {
     $unlocked = Wait-HelperOwner $env:USERNAME
     if ($unlocked) { break }
 }
-$null = Get-Picture unlocked
+if (-not $unlocked) {
+    # Find out if the logon screen or the capture has the problem.
+    Get-Process LogonUI, winlogon, dwm, solidvnc-server -ErrorAction SilentlyContinue |
+        Format-Table Name, Id, SessionId, Responding, CPU, StartTime | Out-Host
+    Get-WinEvent -LogName Application -MaxEvents 30 | Format-Table TimeCreated, ProviderName, Id, Message -Wrap | Out-Host
+    & "$programs\solidvnc-server.exe" --change --directx=off
+    Start-Sleep 5
+    $null = Get-Picture without-directx -PermitOneColor
+}
+$null = Get-Picture unlocked -PermitOneColor
 Confirm-That $unlocked 'The computer is still locked.'
 
 # The user of the computer connects. The service must unlock the computer without the keyboard.

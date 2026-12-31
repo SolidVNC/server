@@ -64,17 +64,11 @@ constexpr int kWrongOption = 255;
  */
 std::string questionIcon() {
     const std::string name = "solidvnc-question";
-    std::string data = environment("XDG_DATA_HOME");
-    if (data.empty()) {
-        const std::string home = environment("HOME");
-        if (home.empty()) return {};
-        data = joinPath(home, ".local/share");
-    }
-    const std::string directory = joinPath(data, "icons/hicolor/scalable/apps");
-    const std::string path = joinPath(directory, name + ".svg");
+    const std::string path = userDataFile("icons/hicolor/scalable/apps/" + name + ".svg");
+    if (path.empty()) return {};
     try {
         if (readFile(path) != icons::kQuestion) {
-            std::filesystem::create_directories(directory);
+            std::filesystem::create_directories(std::filesystem::path(path).parent_path());
             writeFile(path, icons::kQuestion);
         }
     } catch (const std::exception&) {
@@ -84,6 +78,13 @@ std::string questionIcon() {
 }
 
 }  // namespace
+
+std::string userDataFile(const std::string& name) {
+    const std::string data = environment("XDG_DATA_HOME");
+    if (!data.empty()) return joinPath(data, name);
+    const std::string home = environment("HOME");
+    return home.empty() ? home : joinPath(home, ".local/share/" + name);
+}
 
 bool LinuxPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
     // The programs of GNOME, KDE and plain X11. Yes gives 0, and all other answers give a different code.

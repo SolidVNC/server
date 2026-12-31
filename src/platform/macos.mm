@@ -635,6 +635,12 @@ public:
                 std::string("Send input: ") + (CGPreflightPostEventAccess() ? "permitted" : "not permitted")};
     }
 
+    void requestPermission() override {
+        // Each call opens a window only if macOS did not ask before.
+        if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+        if (!CGPreflightPostEventAccess()) CGRequestPostEventAccess();
+    }
+
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
         std::vector<std::unique_ptr<ScreenCapture>> result;
         result.push_back(std::make_unique<KitCapture>());
