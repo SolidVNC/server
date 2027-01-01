@@ -14,7 +14,8 @@ set -euo pipefail
 build=$(realpath "$1")
 export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD DISPLAY=:93
 port=5992
-radius_port=18120
+# The package of FreeRADIUS starts a service, which uses the ports 1812, 1813 and 18120.
+radius_port=18129
 secret=$(head -c 12 /dev/urandom | xxd -p)
 code=271828
 work=$(mktemp -d)
