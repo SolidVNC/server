@@ -186,6 +186,13 @@ foreach ($format in 'pdf', 'images') {
     $text = Get-Content $log
     $text | Out-Host
     Confirm-That (($text -join "`n") -match '(?m)^print .*(pdf|images), 1 copies') "The client did not get the document ($format)."
+    # The server removes the printer after the client left.
+    foreach ($i in 1..150) {
+        $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
+        if ($null -eq $printer) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Confirm-That ($null -eq $printer) 'The printer stays after the user left.'
 }
 Confirm-That (($text -join "`n") -match 'not empty') 'The page images are empty.'
 
