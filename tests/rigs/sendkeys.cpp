@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
-// It can also move the pointer, and show the shape of the pointer as text.
+// It can also move the pointer, show the shape of the pointer as text, and chat.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -41,6 +41,12 @@ public:
     void onCursor(const CursorImage& cursor) override {
         const std::scoped_lock lock(mutex_);
         cursor_ = cursor;
+    }
+
+    /** Write a message that came. */
+    void onChat(const std::string& text, const std::string& sender) override {
+        std::printf("chat %s: %s\n", sender.c_str(), text.c_str());
+        std::fflush(stdout);
     }
 
     /** Write the shape of the pointer, with one character for each pixel. */
@@ -108,7 +114,7 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
  * Do one argument of the command line.
  * @param session   The session.
  * @param listener  The listener of the session.
- * @param step      "wait=MILLISECONDS", "text=TEXT", "move=X,Y", "pointer" to show its shape, or hexadecimal key
+ * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "move=X,Y", "pointer" to show its shape, or hexadecimal key
  *                  symbols with "+" between them.
  */
 void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
@@ -125,6 +131,10 @@ void perform(rfb::ClientSession& session, Listener& listener, std::string_view s
     }
     if (step.starts_with("text=")) {
         for (const char character : step.substr(5)) press(session, {static_cast<std::uint8_t>(character)});
+        return;
+    }
+    if (step.starts_with("chat=")) {
+        if (!session.sendChat(std::string(step.substr(5)))) throw std::runtime_error("The server does not permit chat.");
         return;
     }
     std::vector<std::uint32_t> keys;
@@ -151,7 +161,9 @@ int main(int count, char** arguments) {
     }
     try {
         Listener listener;
-        rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, {});
+        rfb::ClientOptions options;
+        options.features = Feature::Chat;
+        rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, options);
         SessionResult result;
         std::thread thread([&] { result = session.run(); });
         const bool ready = listener.waitReady();

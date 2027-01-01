@@ -32,6 +32,7 @@ public:
     std::string desktop() override;
     StartedHelper startHelper() override;
     bool someoneLoggedOn() override;
+    bool hasMonitor(std::uint32_t login) override;
     LogonStep logOn(const SignInRequest& request, const Account& account) override;
 
 private:

@@ -274,6 +274,7 @@ public:
         return {std::make_unique<Process>(*this, std::move(pair.helper)), std::move(pair.service)};
     }
     bool someoneLoggedOn() override { return !desktop().empty(); }
+    bool hasMonitor(std::uint32_t) override { return true; }
 
     /**
      * Show a different desktop.

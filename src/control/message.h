@@ -46,6 +46,19 @@ struct ControlMessage {
  */
 std::string formatControl(const ControlMessage& message);
 
+/**
+ * Make a "chat" message. Each line of the text is one value.
+ * @param text    The UTF-8 text.
+ * @param sender  The user who wrote it, or an empty text for the person at the computer.
+ */
+ControlMessage makeChat(const std::string& text, const std::string& sender = {});
+
+/**
+ * Get the text of a "chat" message.
+ * @param message  The message.
+ */
+std::string chatText(const ControlMessage& message);
+
 /** Reads messages from a stream. */
 class ControlReader {
 public:

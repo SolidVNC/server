@@ -106,6 +106,8 @@ std::string MacSeat::desktop() {
 
 bool MacSeat::someoneLoggedOn() { return consoleUser().has_value(); }
 
+bool MacSeat::hasMonitor(std::uint32_t login) { return consoleUser() == login; }
+
 LogonStep MacSeat::logOn(const SignInRequest&, const Account& account) {
     const auto user = consoleUser();
     const passwd* entry = getpwnam(account.name.c_str());

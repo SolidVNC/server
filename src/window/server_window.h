@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "gui/style.h"
+#include "window/chat_window.h"
 #include "window/server_link.h"
 #include "window/server_program.h"
 #include "window/state_view.h"
@@ -39,6 +40,7 @@ protected:
     afx_msg void OnStartService();
     afx_msg void OnStartUser();
     afx_msg void OnDisconnect();
+    afx_msg void OnChat() { chat_.open(); }
     afx_msg void OnSettings();
     afx_msg void OnAbout();
     afx_msg void OnExit();
@@ -128,12 +130,13 @@ private:
     std::atomic<CommandResult> result_{CommandResult::Done};
     std::thread command_;
 
+    ChatWindow chat_;
     StateView stateView_;
     gui::IconButton menuButton_;
     gui::Divider divider_;
     std::array<gui::IconView, 5> icons_;
-    std::array<gui::LinkButton, 4> links_;
-    std::array<CRect, 4> linkAreas_;  ///< The full space for each link.
+    std::array<gui::LinkButton, 5> links_;
+    std::array<CRect, 5> linkAreas_;  ///< The full space for each link.
     std::unique_ptr<TrayIcon> icon_;
     std::unique_ptr<ServerLink> link_;
     UINT taskbarCreated_ = 0;

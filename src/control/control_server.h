@@ -40,6 +40,19 @@ public:
     virtual void disconnect(int guest) = 0;
 
     /**
+     * Send a chat message of the person at the computer to the connected users.
+     * @param text  The UTF-8 text.
+     * @throws std::exception  Nobody can get it.
+     */
+    virtual void chat(const std::string& text) = 0;
+
+    /**
+     * Tell if a user is the person at the computer. Only this person can chat.
+     * @param login  The user, from LocalConnection.
+     */
+    virtual bool atComputer(std::uint32_t login) = 0;
+
+    /**
      * Stop the server.
      * @throws std::exception  Only the system can stop a service.
      */
@@ -72,6 +85,14 @@ public:
      * @param text  The text.
      */
     void tell(const std::string& text);
+
+    /**
+     * Send a chat message to the windows of the person at the computer. The function does not wait.
+     * @param text    The UTF-8 text.
+     * @param sender  The user who wrote it.
+     * @return False if there is no such window.
+     */
+    bool chat(const std::string& text, const std::string& sender);
 
 private:
     class Connection;

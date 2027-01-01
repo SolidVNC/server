@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -51,6 +52,12 @@ public:
 
     /** Tell if a person is logged on at the monitor. */
     virtual bool someoneLoggedOn() = 0;
+
+    /**
+     * Tell if a user has the monitor now.
+     * @param login  The user identifier on Linux and macOS, or the number of the session on Windows.
+     */
+    virtual bool hasMonitor(std::uint32_t login) = 0;
 
     /**
      * Log a user on at the logon screen, or unlock the computer of the user.

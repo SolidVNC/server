@@ -105,6 +105,18 @@ uses a maximum of 8 MB for each viewer, or 2 MB in a 32-bit program, and also 2
 to 12 MB for the tables of zstd. Other viewers select a standard encoding. Refer
 to [the zstd encoding](https://github.com/SolidVNC/core/blob/main/docs/zstd-encoding.md).
 
+## Chat
+
+A connected user and the person at the computer can send messages to each other.
+The client must be SolidVNC, and the connection must be encrypted. The user must have the
+permission `chat`. Refer to [Access to the server](access.md).
+
+- The person at the computer reads and writes in [the window](window.md#chat).
+- Each other connected user with the permission gets the messages too.
+- If nobody can read a message, the server tells the author.
+- The server does not keep the messages, and does not write them to the
+  activity log.
+
 ## The logon screen
 
 The user signs in to the server with the name and the password of the

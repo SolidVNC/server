@@ -65,6 +65,19 @@ public:
         if (connected_ && sharesClipboard() && *user_ != author) session_.sendClipboard(text);
     }
 
+    /**
+     * Send a chat message. The function does not wait.
+     * @param text    The text.
+     * @param sender  The user who wrote it, or an empty text for the person at the computer.
+     * @return False if the user cannot chat.
+     */
+    bool sendChat(const std::string& text, const std::string& sender = {}) {
+        return connected_ && session_.sendChat(text, sender);
+    }
+
+    /** Get the name of the user. Use this function only after the user is connected. */
+    const std::string& user() const { return visitor_.account.name; }
+
     /** Get the number of the connection. */
     int number() const { return number_; }
 
@@ -100,6 +113,7 @@ private:
         if (!visitor) return rfb::Decision::refuse("The server did not accept the user name and the password.");
         visitor_ = *visitor;
         protection_ = attempt.security().name;
+        session_.permit(permits(visitor_.permission, Permission::Chat) ? Feature::Chat : Feature::None);
         return rfb::Decision::accept();
     }
 
@@ -122,7 +136,7 @@ private:
         lastInput_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
-        server_.addPresent({number_, visitor_.account.name, address_});
+        server_.addPresent({number_, visitor_.account.name, address_, has(session_.features(), Feature::Chat)});
         server_.tellPerson(visitor_, "connected");
         passSignIn();
     }
@@ -140,6 +154,10 @@ private:
     void onClipboard(const std::string& text) override {
         if (sharesClipboard()) server_.desktop_.setClipboard(*user_, text);
     }
+
+    void onFeaturesChanged() override { server_.setChat(number_, has(session_.features(), Feature::Chat)); }
+
+    void onChat(const std::string& text, const std::string&) override { server_.passChat(*this, text); }
 
     /** Use the password for the logon screen, and then remove it from the memory. */
     void passSignIn() {
@@ -224,6 +242,33 @@ void VncServer::removePresent(int number) {
         std::erase_if(present_, [&](const GuestInfo& guest) { return guest.number == number; });
     }
     if (observer_) observer_->onGuestsChanged();
+}
+
+void VncServer::setChat(int number, bool chat) {
+    {
+        const std::scoped_lock lock(presentMutex_);
+        for (GuestInfo& guest : present_) {
+            if (guest.number == number) guest.chat = chat;
+        }
+    }
+    if (observer_) observer_->onGuestsChanged();
+}
+
+void VncServer::passChat(Guest& author, const std::string& text) {
+    bool seen = observer_ && observer_->onChat(text, author.user());
+    const std::scoped_lock lock(mutex_);
+    for (const auto& guest : guests_) {
+        if (guest.get() != &author && guest->sendChat(text, author.user())) seen = true;
+    }
+    if (!seen) author.sendChat("Nobody can read this message now. The window of SolidVNC Server is not open at the computer.", "SolidVNC Server");
+}
+
+void VncServer::chat(const std::string& text) {
+    if (text.size() > kMaxChat) throw NotAvailable("The message is too long.");
+    const std::scoped_lock lock(mutex_);
+    bool sent = false;
+    for (const auto& guest : guests_) sent = guest->sendChat(text) || sent;
+    if (!sent) throw NotAvailable("No connected user can get chat messages.");
 }
 
 std::vector<GuestInfo> VncServer::guests() {

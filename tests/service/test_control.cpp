@@ -27,6 +27,17 @@ public:
     }
     void disconnect(int guest) override { disconnected = guest; }
     void stop() override { stopped = true; }
+    void chat(const std::string& text) override {
+        const std::scoped_lock lock(mutex_);
+        chat_ = text;
+    }
+    bool atComputer(std::uint32_t) override { return present; }
+
+    /** Get the last chat message of the person. */
+    std::string chatted() {
+        const std::scoped_lock lock(mutex_);
+        return chat_;
+    }
 
     /** Get the setting. */
     std::string port() {
@@ -37,10 +48,12 @@ public:
     std::atomic<bool> connected{false};
     std::atomic<int> disconnected{-1};
     std::atomic<bool> stopped{false};
+    std::atomic<bool> present{true};
 
 private:
     std::mutex mutex_;
     std::string port_ = "5900";
+    std::string chat_;
 };
 
 /** Get an address that no server of this computer uses. */
@@ -100,6 +113,30 @@ TEST_CASE("the server sends the state only when it changes") {
     CHECK(window.receive()->value("condition") == "connected");
     f.server.tell("alice connected.");
     CHECK(window.receive() == ControlMessage{"event", {{"text", "alice connected."}}});
+}
+
+TEST_CASE("a chat message keeps its lines") {
+    for (const char* text : {"", "one", "one\ntwo", "\n\nthree\n"}) {
+        CAPTURE(text);
+        CHECK(chatText(makeChat(text)) == text);
+    }
+    CHECK(makeChat("one\r\ntwo", "alice") == ControlMessage{"chat", {{"sender", "alice"}, {"text", "one"}, {"text", "two"}}});
+}
+
+TEST_CASE("only the person at the computer can chat") {
+    Fixture f;
+    auto window = Fixture::connect();
+    CHECK(window.ask(makeChat("hello\nyou")).type == "done");
+    CHECK(f.target.chatted() == "hello\nyou");
+    CHECK_FALSE(f.server.chat("nobody looks", "alice"));
+    window.send({"watch", {}});
+    REQUIRE(window.receive());
+    CHECK(f.server.chat("hi", "alice"));
+    CHECK(window.receive() == makeChat("hi", "alice"));
+
+    f.target.present = false;
+    CHECK_FALSE(f.server.chat("secret", "alice"));
+    CHECK_THROWS_WITH(Fixture::connect().ask(makeChat("no")), "Only the person at the computer can chat.");
 }
 
 TEST_CASE("a window that does not read cannot stop the server") {

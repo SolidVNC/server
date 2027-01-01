@@ -22,6 +22,7 @@ public:
     Connection(LocalConnection local, ControlTarget& target)
         : stream_(std::move(local.stream)),
           administrator_(local.administrator),
+          login_(local.login),
           target_(target),
           reader_([this] { read(); }),
           writer_([this] { write(); }) {}
@@ -63,6 +64,17 @@ public:
         if (watches_) send({"event", {{"text", text}}});
     }
 
+    /**
+     * Send a chat message, if this is a window of the person at the computer.
+     * @param message  The message.
+     * @return False if it is not.
+     */
+    bool chat(const ControlMessage& message) {
+        if (ended_ || !watches_ || !target_.atComputer(login_)) return false;
+        send(message);
+        return true;
+    }
+
 private:
     static constexpr std::size_t kMaxWaiting = 64;
     /** The time after which the state is examined without a signal, for example for a new network address. */
@@ -102,6 +114,12 @@ private:
         }
         if (request.type == "state") return send(target_.state());
         if (request.type == "settings") return send(target_.settings());
+        if (request.type == "chat") {
+            // An administrator can change the server, but must not write for a different person.
+            if (!target_.atComputer(login_)) throw std::runtime_error("Only the person at the computer can chat.");
+            target_.chat(chatText(request));
+            return send({"done", {}});
+        }
         if (!administrator_) throw std::runtime_error("Only an administrator can change the server.");
         if (request.type == "change") {
             target_.change(request);
@@ -149,6 +167,7 @@ private:
 
     const std::unique_ptr<Stream> stream_;
     const bool administrator_;
+    const std::uint32_t login_;
     ControlTarget& target_;
     std::mutex mutex_;  ///< Protects look_ and messages_.
     std::condition_variable changed_;
@@ -197,6 +216,13 @@ void ControlServer::stateChanged() {
 
 void ControlServer::tell(const std::string& text) {
     forEach([&](Connection& connection) { connection.tell(text); });
+}
+
+bool ControlServer::chat(const std::string& text, const std::string& sender) {
+    const ControlMessage message = makeChat(text, sender);
+    bool sent = false;
+    forEach([&](Connection& connection) { sent = connection.chat(message) || sent; });
+    return sent;
 }
 
 }  // namespace solidvnc::server

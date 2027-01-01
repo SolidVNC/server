@@ -17,9 +17,10 @@ enum class Permission : std::uint32_t {
     Mouse = 1U << 2,
     Clipboard = 1U << 3,
     SkipApproval = 1U << 4,  ///< The local user does not have to accept the connection.
+    Chat = 1U << 5,
 
     ViewOnly = View,
-    Normal = View | Keyboard | Mouse | Clipboard,
+    Normal = View | Keyboard | Mouse | Clipboard | Chat,
     Administrator = Normal | SkipApproval,
 };
 

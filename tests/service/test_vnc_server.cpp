@@ -50,7 +50,7 @@ public:
      */
     explicit Client(int port, std::string password = "good")
         : password_(std::move(password)),
-          session_(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(port)}), *this),
+          session_(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(port)}), *this, withChat()),
           result_(std::async(std::launch::async, [this] { return session_.run(); })) {}
     ~Client() override { session_.stop(); }
 
@@ -110,6 +110,12 @@ public:
         });
     }
 
+    void onFeaturesChanged() override { features.add(solidvnc::has(session_.features(), solidvnc::Feature::Chat) ? "chat" : "none"); }
+    void onChat(const std::string& text, const std::string& sender) override { chats.add(sender + ": " + text); }
+
+    StepList features;  ///< The functions after each change.
+    StepList chats;     ///< The messages that came.
+
     /** Get the name that the server gave. */
     std::string name() {
         const std::scoped_lock lock(mutex_);
@@ -122,6 +128,13 @@ public:
     SessionResult result() { return result_.get(); }
 
 private:
+    /** Get the options of a client that can chat. */
+    static solidvnc::rfb::ClientOptions withChat() {
+        solidvnc::rfb::ClientOptions options;
+        options.features = solidvnc::Feature::Chat;
+        return options;
+    }
+
     std::mutex mutex_;
     std::condition_variable changed_;
     std::string password_;
@@ -157,10 +170,28 @@ public:
     struct Observer : ServerObserver {
         void onGuestsChanged() override {}
         void onNotice(const std::string& notice) override { notices.add(notice); }
+        bool onChat(const std::string& chat, const std::string& sender) override {
+            if (open) chats.add(sender + ": " + chat);
+            return open;
+        }
         StepList notices;
+        StepList chats;
+        std::atomic<bool> open{true};  ///< A window shows the messages.
     };
 
     VncServer& server() { return server_; }
+
+    /**
+     * Wait until the server knows that some users can chat.
+     * @param count  The number of users.
+     */
+    bool waitChat(std::ptrdiff_t count) {
+        for (int i = 0; i < 500; ++i) {
+            if (std::ranges::count(server_.guests(), true, &GuestInfo::chat) == count) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
 
     FakePlatform platform;
     OneUser doorway;
@@ -242,6 +273,48 @@ TEST_CASE("the server gives the sign-in to the logon screen only if the user can
     }
     f.stop();
     CHECK(f.doorway.passed.list() == expected);
+}
+
+TEST_CASE("the users and the person at the computer chat") {
+    Fixture f;
+    CHECK_THROWS_AS(f.server().chat("nobody"), NotAvailable);
+    Client first(f.port());
+    Client second(f.port());
+    REQUIRE(f.waitChat(2));
+    REQUIRE(first.features.waitFor(1));
+
+    CHECK(first.session().sendChat("hello"));
+    REQUIRE(f.observer.chats.waitFor(1));
+    CHECK(f.observer.chats.list() == Steps{"alice: hello"});
+    REQUIRE(second.chats.waitFor(1));
+    CHECK(second.chats.list() == Steps{"alice: hello"});
+
+    f.server().chat("good morning");
+    REQUIRE(first.chats.waitFor(1));
+    CHECK(first.chats.list() == Steps{": good morning"});
+    REQUIRE(second.chats.waitFor(2));
+    CHECK_THROWS_AS(f.server().chat(std::string(solidvnc::kMaxChat + 1, 'x')), NotAvailable);
+}
+
+TEST_CASE("the server tells a user that nobody can read a message") {
+    Fixture f;
+    f.observer.open = false;
+    Client client(f.port());
+    REQUIRE(client.features.waitFor(1));
+    CHECK(client.session().sendChat("hello"));
+    REQUIRE(client.chats.waitFor(1));
+    CHECK(contains(client.chats.list()[0], "SolidVNC Server: Nobody can read this message now."));
+}
+
+TEST_CASE("a user without the permission cannot chat") {
+    ServerSettings settings;
+    settings.permissions = "alice:view";
+    Fixture f(settings);
+    Client client(f.port());
+    REQUIRE(client.seesDesktop());
+    CHECK_FALSE(client.session().sendChat("hello"));
+    CHECK_FALSE(f.server().guests()[0].chat);
+    CHECK_THROWS_AS(f.server().chat("hello"), NotAvailable);
 }
 
 TEST_CASE("the window sees the users and can disconnect one") {

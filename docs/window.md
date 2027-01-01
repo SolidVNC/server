@@ -57,6 +57,18 @@ users.
 
 [Server settings](settings.md) explains each setting.
 
+## Chat
+
+If a connected user sends a chat message, the chat opens. It does not take the
+keyboard from the program that you use. To open it yourself, select **Chat** in
+the window or in the menu.
+
+![The chat](images/server-chat.png)
+
+The program keeps the messages until it ends. The icon does not show the text
+of a message, because other persons can see it. If the window does not operate,
+you get no messages.
+
 ## Build the window
 
 The window uses MFC from clang-retro, thus it needs Clang. Set

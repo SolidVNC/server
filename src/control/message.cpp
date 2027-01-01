@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include "control/message.h"
 
+#include <algorithm>
 #include <span>
+#include <utility>
 
 namespace solidvnc::server {
 namespace {
@@ -64,6 +66,29 @@ std::optional<std::string> ControlReader::readLine() {
         if (count == 0) return std::nullopt;
         received_.append(reinterpret_cast<const char*>(data), count);
     }
+}
+
+ControlMessage makeChat(const std::string& text, const std::string& sender) {
+    ControlMessage message{"chat", {}};
+    if (!sender.empty()) message.values.emplace_back("sender", sender);
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = std::min(text.find('\n', start), text.size());
+        const bool windowsEnd = end > start && text[end - 1] == '\r';
+        message.values.emplace_back("text", text.substr(start, end - start - (windowsEnd ? 1 : 0)));
+        start = end + 1;
+    }
+    return message;
+}
+
+std::string chatText(const ControlMessage& message) {
+    std::string result;
+    bool first = true;
+    for (const std::string& line : message.all("text")) {
+        if (!std::exchange(first, false)) result += '\n';
+        result += line;
+    }
+    return result;
 }
 
 std::optional<ControlMessage> ControlReader::receive() {
