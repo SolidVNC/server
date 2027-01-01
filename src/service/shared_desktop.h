@@ -108,7 +108,16 @@ public:
      */
     void setClipboard(User user, const std::string& text);
 
+    /**
+     * Show in the name of the computer if the server records the session. Each client shows the name.
+     * @param on  True while there is a recording.
+     */
+    void showRecording(bool on);
+
 private:
+    /** Give the name to the sessions, with the warnings. */
+    void showName();
+
     /**
      * Report a problem, but not the same one many times.
      * @param problem  The text.
@@ -163,6 +172,8 @@ private:
     bool hasPicture_ = false;   ///< There is a picture since the first of these users.
     std::string cause_;         ///< The reason why there is no picture.
     std::string lastProblem_;
+    std::string warning_;       ///< The part of the name after name_.
+    bool recorded_ = false;     ///< The server records the session.
     bool stopped_ = false;
 
     std::thread reader_;

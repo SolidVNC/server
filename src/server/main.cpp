@@ -23,7 +23,7 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change, Disconnect };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change, Disconnect, StartRecording, StopRecording };
 
 /** The values from the command line. */
 struct Options {
@@ -46,7 +46,9 @@ Options readOptions(int count, char** arguments) {
                                                                          {"--service", Command::Service},
                                                                          {"--state", Command::State},
                                                                          {"--change", Command::Change},
-                                                                         {"--disconnect", Command::Disconnect}};
+                                                                         {"--disconnect", Command::Disconnect},
+                                                                         {"--start-recording", Command::StartRecording},
+                                                                         {"--stop-recording", Command::StopRecording}};
     Options options;
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
@@ -78,7 +80,9 @@ void showHelp() {
               "  --uninstall          Remove the service\n"
               "  --state              Show the state of the server that operates\n"
               "  --change             Change its settings, for example --change --port=5901\n"
-              "  --disconnect         Disconnect all users\n");
+              "  --disconnect         Disconnect all users\n"
+              "  --start-recording    Record the session to a file, until the last user disconnects\n"
+              "  --stop-recording     End the recording\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
@@ -127,6 +131,8 @@ int perform(const Options& options) {
         case Command::State: showState(); break;
         case Command::Change: askServer({"change", options.settings}); break;
         case Command::Disconnect: askServer({"disconnect", {{"guest", "0"}}}); break;
+        case Command::StartRecording: askServer({"record", {{"on", "on"}}}); break;
+        case Command::StopRecording: askServer({"record", {{"on", "off"}}}); break;
         case Command::ShareDesktop: shareDesktop(options); break;
     }
     return 0;

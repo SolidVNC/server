@@ -132,6 +132,19 @@ xdotool key Return
 wait "$client"
 cmp "$bar/report.bin" "$bar/home/Downloads/report.bin" || fail "The user did not get the file."
 
+echo "Record the session"
+PROBE_USER=$(id -un) "$programs/sendkeys" 127.0.0.1::5993 wait=8000 >/dev/null & client=$!
+wait_for "The user did not connect." has_state 'guest = .*'
+sleep 1
+click 'SolidVNC Server' 585 43
+xdotool key r
+wait_for "The recording did not start." has_state 'recording = on'
+sleep 0.5
+import -window root "$pictures/recording.png"
+wait "$client"
+has_recording() { tail -qc 8 "$SOLIDVNC_CONFIG_DIR"/recordings/* | grep -q SVNCEND; }
+wait_for "The recording did not end with the session." has_recording
+
 echo "Stop the server"
 kill "${jobs[1]}"
 wait "${jobs[1]}" || true

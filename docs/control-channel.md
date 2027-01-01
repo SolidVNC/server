@@ -63,6 +63,7 @@ For example:
 | `disconnect` | `guest`: the number of a user, or 0 for all | Change | `done` |
 | `chat` | `text`: one line of the message. It can occur more than one time. | The person at the computer | `done` |
 | `send-files` | `guest`: the number of a user, or 0 for all. Then `path` and `name` for each file. | The person at the computer | `done`. The server sends the files later. |
+| `record` | `on`: `on` or `off` | Change | `done`. The recording starts less than a second later. If nobody is connected, the server refuses. |
 | `stop` | None | Change | `done`. Then the server stops. |
 
 The server answers the requests in their sequence. If it cannot do a request,
@@ -94,9 +95,11 @@ those of [the settings](settings.md).
 | `guest` | A connected user: the number, the address and the user name, with spaces between them |
 | `chat-guest` | The number of a connected user who can chat |
 | `file-guest` | The number of a connected user who can get files |
+| `recording` | `on` while the server records the session |
+| `record-guest` | The number of a connected user who records the session |
 
-The names `address`, `tailscale-address`, `guest`, `chat-guest`
-and `file-guest` can occur zero or more
+The names `address`, `tailscale-address`, `guest`, `chat-guest`,
+`file-guest` and `record-guest` can occur zero or more
 times. The two names for the router occur only if the setting `router-port` is
 `on`. A user name can contain
 spaces.

@@ -55,6 +55,13 @@ public:
     virtual void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) = 0;
 
     /**
+     * Start or stop to record the session.
+     * @param on  True to record.
+     * @throws std::exception  Nobody is connected.
+     */
+    virtual void record(bool on) = 0;
+
+    /**
      * Tell if a user is the person at the computer. Only this person can chat and send files.
      * @param login  The user, from LocalConnection.
      */

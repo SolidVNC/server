@@ -13,6 +13,7 @@
 
 #include "activity_log.h"
 #include "gatekeeper.h"
+#include "session_recorder.h"
 #include "settings.h"
 #include "shared_desktop.h"
 #include "sound_feed.h"
@@ -29,6 +30,7 @@ struct GuestInfo {
     std::string address;
     Feature features = Feature::None;  ///< The functions between two SolidVNC computers that the user has.
     PeerNumber filePeer = 0;           ///< The number of the connection at the file exchange.
+    bool records = false;              ///< The user records the session.
 };
 
 /** Receives the events that a window shows. All threads of the server can call the functions. */
@@ -121,6 +123,16 @@ public:
      */
     void sendFiles(int guest, const std::vector<FileToSend>& files);
 
+    /**
+     * Start or stop to record the session. The recording also ends when the last user disconnects.
+     * @param on  True to record.
+     * @throws NotAvailable  There is no connected user.
+     */
+    void record(bool on);
+
+    /** Tell if the server records the session. */
+    bool records() { return recorder_.active(); }
+
 private:
     class Guest;
 
@@ -194,6 +206,26 @@ private:
      */
     void setFeatures(int number, Feature features);
 
+    /**
+     * Remember if a user records the session, and tell the person at the computer.
+     * @param number  The number of the connection.
+     * @param on      True while the user records.
+     */
+    void setRecords(int number, bool on);
+
+    /**
+     * Start or stop the recording if necessary, and tell the users about it.
+     * Only the thread of watchGuests() calls this function.
+     * @param lock  The lock for mutex_. The function does not keep it while it uses the disk.
+     */
+    void updateRecording(std::unique_lock<std::mutex>& lock);
+
+    /**
+     * Stop the recording.
+     * @param lock  The lock for mutex_. The function does not keep it while it uses the disk.
+     */
+    void stopRecording(std::unique_lock<std::mutex>& lock);
+
     const ServerSettings settings_;
     Platform& platform_;
     Doorway& doorway_;
@@ -207,11 +239,15 @@ private:
     std::condition_variable changed_;
     std::list<std::unique_ptr<Guest>> guests_;
     bool stopped_ = false;
+    bool recordWanted_;  ///< Record while a user is connected.
     int lastNumber_ = 0;  ///< The number of the newest connection.
     std::mutex presentMutex_;
     std::vector<GuestInfo> present_;  ///< The connected users.
     std::set<TransferNumber> endedTransfers_;  ///< The transfers in the log. Only the thread of files_ uses it.
     int receivedFiles_ = 0;                    ///< The files after the last message. Only the thread of files_ uses it.
+
+    SessionRecorder recorder_;
+    std::string recording_;  ///< The file of the recording. Only watchGuests() uses it.
 
     // The threads of these members use the others.
     SoundFeed sound_;

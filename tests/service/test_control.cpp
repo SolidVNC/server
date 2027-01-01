@@ -27,6 +27,7 @@ public:
     }
     void disconnect(int guest) override { disconnected = guest; }
     void stop() override { stopped = true; }
+    void record(bool on) override { recorded = on; }
     void chat(const std::string& text) override {
         const std::scoped_lock lock(mutex_);
         chat_ = text;
@@ -52,6 +53,7 @@ public:
     std::atomic<bool> connected{false};
     std::atomic<int> disconnected{-1};
     std::atomic<bool> stopped{false};
+    std::atomic<bool> recorded{false};
     std::atomic<bool> present{true};
 
 private:
@@ -102,6 +104,10 @@ TEST_CASE("the window reads and changes the server") {
     CHECK(f.target.disconnected == -1);
     window.ask({"disconnect", {{"guest", "7"}}});
     CHECK(f.target.disconnected == 7);
+    window.ask({"record", {{"on", "on"}}});
+    CHECK(f.target.recorded);
+    window.ask({"record", {{"on", "off"}}});
+    CHECK_FALSE(f.target.recorded);
     window.ask({"stop", {}});
     CHECK(f.target.stopped);
 }

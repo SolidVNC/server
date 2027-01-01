@@ -42,6 +42,7 @@ protected:
     afx_msg void OnDisconnect();
     afx_msg void OnChat() { chat_.open(); }
     afx_msg void OnSendFiles();
+    afx_msg void OnRecord();
     afx_msg void OnDropFiles(HDROP drop);
     afx_msg void OnSettings();
     afx_msg void OnAbout();
@@ -54,7 +55,7 @@ protected:
 
 private:
     /** The commands that an administrator must permit. */
-    enum class Task { None, Install, Change, Disconnect };
+    enum class Task { None, Install, Change, Disconnect, Record };
 
     /** Show the last state of the server. */
     void showState();

@@ -40,6 +40,8 @@ struct ServerSettings {
     bool directX = true;
     bool passSignIn = true;
     bool routerPort = false;
+    bool record = false;
+    std::string recordDirectory;  ///< If it is empty, the recordings are beside the settings.
 
     bool operator==(const ServerSettings&) const = default;
 };

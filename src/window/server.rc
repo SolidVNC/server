@@ -22,6 +22,7 @@ BEGIN
     MENUITEM "&Settings...", ID_SERVER_SETTINGS
     MENUITEM "C&hat...", ID_SERVER_CHAT
     MENUITEM "Send &files...", ID_SERVER_SEND_FILES
+    MENUITEM "&Record the session", ID_SERVER_RECORD
     MENUITEM "&Disconnect all users", ID_SERVER_DISCONNECT
     MENUITEM SEPARATOR
     MENUITEM "Start with the &computer...", ID_SERVER_SERVICE
@@ -104,7 +105,7 @@ BEGIN
   LTEXT "&Name (@ for a group, * for all):", -1, 7, 138, 110, 10
   EDITTEXT IDC_USER_NAME, 7, 150, 110, 13, ES_AUTOHSCROLL
   PUSHBUTTON "&Add", IDC_USER_ADD, 122, 149, 50, 14
-  GROUPBOX "This user can", -1, 126, 8, 117, 120
+  GROUPBOX "This user can", -1, 126, 8, 117, 131
   AUTOCHECKBOX "&See the screen", IDC_MAY_VIEW, 134, 20, 104, 10
   AUTOCHECKBOX "Use the &keyboard", IDC_MAY_TYPE, 134, 31, 104, 10
   AUTOCHECKBOX "Use the &mouse", IDC_MAY_POINT, 134, 42, 104, 10
@@ -113,7 +114,8 @@ BEGIN
   AUTOCHECKBOX "Send &files to this computer", IDC_MAY_SEND_FILES, 134, 75, 104, 10
   AUTOCHECKBOX "&Get files from this computer", IDC_MAY_GET_FILES, 134, 86, 104, 10
   AUTOCHECKBOX "Hear the s&ound", IDC_MAY_HEAR, 134, 97, 104, 10
-  AUTOCHECKBOX "Connect without a &question", IDC_MAY_SKIP, 134, 108, 104, 10
+  AUTOCHECKBOX "Record the sess&ion", IDC_MAY_RECORD, 134, 108, 104, 10
+  AUTOCHECKBOX "Connect without a &question", IDC_MAY_SKIP, 134, 119, 104, 10
   LTEXT "", IDC_USERS_EMPTY, 7, 164, 236, 10
 END
 
@@ -130,6 +132,8 @@ BEGIN
   COMBOBOX IDC_LAST_USER, 90, 76, 153, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
   AUTOCHECKBOX "&Unlock the computer with the sign-in of the user", IDC_PASS_SIGN_IN, 7, 98, 236, 10
   LTEXT "This is only for a server that starts with the computer. The server does not keep the password.", -1, 19, 111, 224, 18
+  AUTOCHECKBOX "&Record each session to a file", IDC_RECORD, 7, 136, 236, 10
+  LTEXT "The connected users see that the server records the session.", -1, 19, 149, 224, 10
 END
 
 IDD_DESKTOP_PAGE DIALOGEX 0, 0, 250, 176

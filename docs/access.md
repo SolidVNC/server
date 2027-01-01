@@ -67,8 +67,9 @@ a user name, or `@` and the name of a group, or `*` for all users. Then comes
 | `send-files` | Send files to this computer |
 | `get-files` | Get the files that the person at this computer sends |
 | `sound` | Hear the sound of this computer |
+| `record` | Record the session. Refer to [Recording](server.md#recording). |
 | `skip-approval` | Connect without a question to the person at the computer |
-| `normal` | All items before this line, but not `skip-approval` |
+| `normal` | All items before this line, but not `record` and `skip-approval` |
 | `admin` | All items |
 | `none` | Refuse the user |
 

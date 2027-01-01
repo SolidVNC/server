@@ -87,6 +87,7 @@ private:
     void stop() override;
     void chat(const std::string& text) override;
     void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) override;
+    void record(bool on) override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
     bool onChat(const std::string& text, const std::string& sender) override;
