@@ -63,8 +63,6 @@ public:
             SetPrinterA(printer, 0, nullptr, PRINTER_CONTROL_PURGE);
             DeletePrinter(printer);
             ClosePrinter(printer);
-            // Each IPP printer has its own port.
-            DeletePortA(nullptr, nullptr, printers[i].pPortName);
         }
     }
 };

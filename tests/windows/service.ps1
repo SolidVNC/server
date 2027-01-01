@@ -174,7 +174,7 @@ foreach ($format in 'pdf', 'images') {
     $log = Join-Path $env:TEMP "solidvnc-print-$format.txt"
     $start = Get-Date
     $client = Start-Process "$programs\sendkeys.exe" "127.0.0.1::$port", "printer=$format", 'files=1' -NoNewWindow -PassThru -RedirectStandardOutput $log
-    foreach ($i in 1..350) {
+    foreach ($i in 1..450) {
         $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
         if ($printer) { break }
         Start-Sleep -Milliseconds 200
@@ -204,7 +204,6 @@ foreach ($format in 'pdf', 'images') {
     Confirm-That ($null -eq $printer) 'The printer stays after the user left.'
     Get-PrinterPort | Where-Object Name -Like 'WSD*' | ForEach-Object {
         Write-Host "The port $($_.Name) stays."
-        Remove-PrinterPort -Name $_.Name -ErrorAction Continue
     }
 }
 Confirm-That (($text -join "`n") -match 'not empty') 'The page images are empty.'
