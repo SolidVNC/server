@@ -23,6 +23,16 @@ std::runtime_error windowsError(const std::string& action) {
     return std::runtime_error(text);
 }
 
+bool isWindows(DWORD major, DWORD build) {
+    // GetVersionEx() does not tell the true version on Windows 8.1 and later.
+    using GetVersion = LONG WINAPI(OSVERSIONINFOW*);
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof version;
+    const auto function = findFunction<GetVersion>("ntdll.dll", "RtlGetVersion");
+    if (!function || function(&version) != 0) return LOBYTE(LOWORD(::GetVersion())) >= major && build == 0;
+    return version.dwMajorVersion > major || (version.dwMajorVersion == major && version.dwBuildNumber >= build);
+}
+
 namespace {
 
 using std::chrono::milliseconds;
@@ -38,21 +48,6 @@ constexpr DWORD kInjectedMouse = 0x01;              // LLMHF_INJECTED
 constexpr DWORD kUnicodeKey = 0x0004;                // KEYEVENTF_UNICODE
 constexpr UINT kMessageWheel = 0x020A;              // WM_MOUSEWHEEL
 constexpr int kKeyboardHook = 13, kMouseHook = 14;  // WH_KEYBOARD_LL, WH_MOUSE_LL
-
-/**
- * Tell if this Windows is a version or later.
- * @param major  The major version.
- * @param build  The minimum build number, for Windows 10 and 11.
- */
-bool isWindows(DWORD major, DWORD build = 0) {
-    // GetVersionEx() does not tell the true version on Windows 8.1 and later.
-    using GetVersion = LONG WINAPI(OSVERSIONINFOW*);
-    OSVERSIONINFOW version{};
-    version.dwOSVersionInfoSize = sizeof version;
-    const auto function = findFunction<GetVersion>("ntdll.dll", "RtlGetVersion");
-    if (!function || function(&version) != 0) return LOBYTE(LOWORD(::GetVersion())) >= major && build == 0;
-    return version.dwMajorVersion > major || (version.dwMajorVersion == major && version.dwBuildNumber >= build);
-}
 
 /** Tell if this is Windows 95, 98 or ME. */
 bool isWindows9x() { return (::GetVersion() & 0x80000000) != 0; }

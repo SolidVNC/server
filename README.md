@@ -17,10 +17,10 @@ changes the settings. The server can start with the computer and show the logon
 screen, or share only your desktop.
 
 A connected user and the person at the computer can chat and send files to each
-other. The user can also hear the sound of the computer. Programs of a Linux or
-Mac computer can print on the printer of the user. You select what each user can
-do. The server can also record a session, and the connected users then
-see that.
+other. The user can also hear the sound of the computer. Programs of the
+computer can print on the printer of the user. You select what each user can
+do. The server can also record a session, and the connected users then see
+that.
 
 ![The window of the server](docs/images/server-window-windows.png)
 

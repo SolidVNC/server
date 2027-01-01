@@ -169,6 +169,45 @@ $received = Join-Path $env:USERPROFILE 'Downloads\solidvnc-test.bin'
 Confirm-That (Test-Path $received) 'The user does not have the file.'
 Confirm-That ((Get-FileHash $received).Hash -eq (Get-FileHash $file).Hash) 'The file is different.'
 
+# Print on the printer of the client, as a PDF file and as pictures.
+foreach ($format in 'pdf', 'images') {
+    $log = Join-Path $env:TEMP "solidvnc-print-$format.txt"
+    $start = Get-Date
+    $client = Start-Process "$programs\sendkeys.exe" "127.0.0.1::$port", "printer=$format", 'files=1' -NoNewWindow -PassThru -RedirectStandardOutput $log
+    foreach ($i in 1..450) {
+        $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
+        if ($printer) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Host "Windows needed $(((Get-Date) - $start).TotalSeconds) seconds for the printer."
+    $printer | Format-List Name, DriverName, PortName, Comment, PrinterStatus | Out-Host
+    if ($null -eq $printer) {
+        # Show why Windows did not make the printer.
+        Get-PrinterPort | Format-Table Name, Description | Out-Host
+        Get-PnpDevice -Class Printer, PrintQueue -ErrorAction SilentlyContinue | Format-Table Status, FriendlyName, InstanceId | Out-Host
+        Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Format-List TimeCreated, Id, Message | Out-Host
+    }
+    Confirm-That ($null -ne $printer) 'The user does not add a printer.'
+    'The first line of the document' | Out-Printer -Name $printer.Name
+    $client.WaitForExit()
+    Get-PrintJob -PrinterName $printer.Name -ErrorAction SilentlyContinue | Format-List Id, DocumentName, JobStatus | Out-Host
+    $text = Get-Content $log
+    $text | Out-Host
+    Confirm-That (($text -join "`n") -match '(?m)^print .*(pdf|images), 1 copies') "The client did not get the document ($format)."
+    # The server removes the printer after the client left.
+    foreach ($i in 1..150) {
+        $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
+        if ($null -eq $printer) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Confirm-That ($null -eq $printer) 'The printer stays after the user left.'
+    Get-PrinterPort | Where-Object Name -Like 'WSD*' | ForEach-Object {
+        Write-Host "The port $($_.Name) stays."
+    }
+}
+Confirm-That (($text -join "`n") -match 'not empty') 'The page images are empty.'
+
 rundll32.exe user32.dll,LockWorkStation
 Confirm-That (Wait-HelperOwner SYSTEM) 'The helper on the lock screen has the wrong account.'
 Start-Sleep 3

@@ -28,6 +28,7 @@ void PrintFeed::stop() {
         const std::scoped_lock lock(mutex_);
         stopped_ = true;
     }
+    if (queue_) queue_->cancel();
     changed_.notify_all();
     if (thread_.joinable()) thread_.join();
 }
@@ -39,18 +40,19 @@ void PrintFeed::run() {
     std::unique_lock lock(mutex_);
     for (;;) {
         changed_.wait(lock, [&] { return stopped_ || wanted_ != current; });
-        const Choice next = stopped_ ? Choice{} : wanted_;
+        const bool last = stopped_;
+        const Choice next = last ? Choice{} : wanted_;
         lock.unlock();
         if (next != current) {
             try {
                 apply(next);
             } catch (const std::exception& error) {
-                problem_(std::string("The printer of the user does not operate. ") + error.what());
+                if (!queue_->cancelled()) problem_(std::string("The printer of the user does not operate. ") + error.what());
             }
             current = next;
         }
         lock.lock();
-        if (stopped_) break;
+        if (last) break;
     }
     // After this, finish() does not use the printer.
     for (const auto& [path, job] : std::exchange(documents_, {})) removeFile(path);
@@ -74,7 +76,7 @@ void PrintFeed::apply(const Choice& choice) {
         printer_ = std::make_unique<IppPrinter>(directory_, [this](const ReceivedDocument& document) { receive(document); });
     }
     printer_->setPrinter(choice.printer, choice.owner);
-    queue_->add(choice.printer.name + " (SolidVNC)", printer_->address());
+    queue_->add(choice.printer.name + kPrinterSuffix, printer_->address());
 }
 
 void PrintFeed::receive(const ReceivedDocument& document) {

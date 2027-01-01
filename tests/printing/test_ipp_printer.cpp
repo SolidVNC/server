@@ -32,6 +32,13 @@ public:
 
 }  // namespace
 
+TEST_CASE("each printer has its own address, because Windows refuses a printer that it knows") {
+    Fixture f;
+    const std::string before = f.printer.address();
+    f.printer.setPrinter({.name = "Second"}, 2);
+    CHECK(f.printer.address() != before);
+}
+
 TEST_CASE("the virtual printer receives a document with its settings") {
     Fixture f;
     const std::string pdf(300'000, 'p');
@@ -96,6 +103,7 @@ TEST_CASE("the virtual printer has the properties of the printer at the client")
     };
     using Texts = std::vector<std::string>;
     CHECK(texts("printer-info") == Texts{"Office"});
+    CHECK(texts("printer-name") == Texts{"Office (SolidVNC)"});
     CHECK(texts("document-format-supported") == Texts{"application/pdf", "image/pwg-raster"});
     CHECK(texts("sides-supported") == Texts{"one-sided", "two-sided-long-edge", "two-sided-short-edge"});
     CHECK(texts("media-default") == Texts{"iso_a4_210x297mm"});

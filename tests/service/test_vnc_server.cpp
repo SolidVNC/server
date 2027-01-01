@@ -535,7 +535,7 @@ TEST_CASE("a program of the computer prints on the printer of the newest user") 
         REQUIRE(f.platform.printers.waitFor(2));
         const std::string added = f.platform.printers.list()[1];
         REQUIRE(added.starts_with("add Office (SolidVNC) ipp://127.0.0.1:"));
-        PrintProgram program(added.substr(0, added.rfind('/')).substr(0, added.rfind("/ipp/")));
+        PrintProgram program(added.substr(0, added.rfind("/ipp/")));
 
         const int job = program.print("application/pdf", "%PDF of the letter").number("job-id", 0);
         CHECK(files.waitEnded(1) == std::vector{solidvnc::TransferStep::Done});
@@ -552,7 +552,9 @@ TEST_CASE("a program of the computer prints on the printer of the newest user") 
             second.result();
         }
         REQUIRE(f.platform.printers.waitFor(6));
-        CHECK(f.platform.printers.list()[5] == added);
+        // Each printer has its own address.
+        CHECK(f.platform.printers.list()[5].starts_with("add Office (SolidVNC) "));
+        CHECK(f.platform.printers.list()[5] != added);
         f.stop();
         CHECK(contains(f.text, " printed address=\"127.0.0.1\" user=\"alice\" detail=\"Letter\""));
     }

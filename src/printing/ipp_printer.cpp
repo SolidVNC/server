@@ -12,6 +12,7 @@
 #include "solidvnc/base/disk_stream.h"
 #include "solidvnc/base/files.h"
 #include "solidvnc/print/page_images.h"
+#include "solidvnc/server/printer_queue.h"
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
@@ -164,6 +165,14 @@ std::string randomName() {
     return result;
 }
 
+std::string randomId() {
+    std::string result = randomName();
+    result[12] = '4';
+    result[16] = '8';
+    for (const std::size_t position : {20, 16, 12, 8}) result.insert(position, 1, '-');
+    return result;
+}
+
 IppPrinter::IppPrinter(std::string directory, Receiver receiver)
     : directory_(std::move(directory)), receiver_(std::move(receiver)), listener_({"127.0.0.1", 0}) {
     makeDirectory(directory_);
@@ -175,12 +184,13 @@ IppPrinter::~IppPrinter() {
     thread_.join();
 }
 
-std::string IppPrinter::address() const { return "ipp://127.0.0.1:" + std::to_string(listener_.port()) + kPath; }
+std::string IppPrinter::address() const { return "ipp://127.0.0.1:" + std::to_string(listener_.port()) + kPath + "/" + id_; }
 
 void IppPrinter::setPrinter(const Printer& printer, int owner) {
     const std::scoped_lock lock(mutex_);
     printer_ = printer;
     owner_ = owner;
+    id_ = randomId();
 }
 
 void IppPrinter::setState(Job& job, JobState state) {
@@ -431,9 +441,13 @@ void IppPrinter::describePrinter(const IppMessage& request, IppMessage& answer) 
     keywords("uri-authentication-supported", {"none"});
     group.add("printer-uri-supported", IppTag::Uri, {address()});
 
-    group.add("printer-name", IppTag::Name, {"SolidVNC"});
+    group.add("printer-name", IppTag::Name, {printer.name.empty() ? "SolidVNC" : printer.name + kPrinterSuffix});
     group.add("printer-info", IppTag::Text, {printer.name.empty() ? "SolidVNC" : printer.name});
     group.add("printer-make-and-model", IppTag::Text, {"SolidVNC Remote Printer"});
+    // Windows uses these values to find the driver for all printers.
+    group.add("printer-device-id", IppTag::Text, {"MFG:SolidVNC;MDL:Remote Printer;CMD:" + std::string(printer.accepts(PrintFormat::Pdf) ? "PDF," : "") + "PWGRaster;"});
+    group.add("printer-uuid", IppTag::Uri, {"urn:uuid:" + id_});
+    keywords("ipp-features-supported", {"ipp-everywhere"});
     group.add("printer-state", {IppValue::integer(!ready ? 5 : busy ? 4 : 3, IppTag::Enum)});
     keywords("printer-state-reasons", {ready ? "none" : "offline-report"});
     group.add("printer-is-accepting-jobs", {IppValue::boolean(ready)});
