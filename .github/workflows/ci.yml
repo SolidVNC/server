@@ -357,10 +357,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: winxp, os: windows-2025 }
-          - { target: win7-x64, os: windows-2025 }
-          - { target: macos11-arm64, os: macos-15 }
+        # The job package-macos also opens the window, thus do not use one more Mac when that job operates.
+        include: >-
+          ${{ fromJSON(format('[
+            {{"target": "winxp", "os": "windows-2025"}},
+            {{"target": "win7-x64", "os": "windows-2025"}}{0}
+          ]', needs.changes.outputs.macos != 'true' && ', {"target": "macos11-arm64", "os": "macos-15"}' || '')) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
