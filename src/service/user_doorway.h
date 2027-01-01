@@ -24,7 +24,7 @@ public:
     bool someoneLoggedOn() override { return true; }
 
     bool askPerson(const Account& account, const std::string& address, std::chrono::seconds timeout) override {
-        return platform_.ask("SolidVNC", account.name + " (" + address + ") wants to connect to this computer. Accept?",
+        return platform_.ask("SolidVNC", account.shownName() + " (" + address + ") wants to connect to this computer. Accept?",
                              timeout);
     }
 

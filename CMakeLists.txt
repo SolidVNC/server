@@ -68,12 +68,13 @@ add_library(solidvnc_service STATIC
   src/service/settings.cpp
   src/service/shared_desktop.cpp
   src/service/sign_in_guard.cpp
+  src/service/single_sign_on.cpp
   src/service/sound_feed.cpp
   src/service/text.cpp
   src/service/vnc_server.cpp
   src/service/work_queue.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
-target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::rfb)
+target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::rfb solidvnc::sso)
 if(WIN32)
   target_sources(solidvnc_service PRIVATE src/service/seat_windows.cpp)
   target_link_libraries(solidvnc_service PRIVATE advapi32 wsock32)

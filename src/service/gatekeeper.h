@@ -96,6 +96,14 @@ public:
     std::optional<Visitor> signIn(const SignInRequest& request);
 
     /**
+     * Examine a single sign-on, and find the permissions of the user.
+     * @param address  The address of the client.
+     * @param check    Examines the token. It gives the user, or an exception if the token is not correct.
+     * @return The user, or nothing to refuse.
+     */
+    std::optional<Visitor> signIn(const std::string& address, const std::function<std::optional<Account>()>& check);
+
+    /**
      * Ask the person at the computer, if the settings say so.
      * @param visitor  The user that wants to connect.
      * @return False to refuse.
@@ -103,6 +111,21 @@ public:
     bool approve(const Visitor& visitor);
 
 private:
+    /**
+     * Examine a sign-in of each type.
+     * @param address  The address of the client.
+     * @param user     The user name from the client, or an empty text before the server knows it.
+     * @param check    Finds the account.
+     */
+    std::optional<Visitor> admit(const std::string& address, const std::string& user,
+                                 const std::function<std::optional<Account>()>& check);
+
+    /**
+     * Find the permissions of a user.
+     * @param account  The user.
+     */
+    Permission permissionOf(const Account& account);
+
     /** Tell if the person at the computer must accept this user. */
     bool needsApproval(const Visitor& visitor);
 

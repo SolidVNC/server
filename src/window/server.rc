@@ -119,6 +119,25 @@ BEGIN
   LTEXT "", IDC_USERS_EMPTY, 7, 164, 236, 10
 END
 
+IDD_SIGN_IN_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Sign-in"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  AUTOCHECKBOX "&User name and password", IDC_PASSWORD, 7, 8, 236, 10
+  LTEXT "Other VNC programs can use only this method.", -1, 19, 20, 224, 10
+  AUTOCHECKBOX "&Kerberos (an account of a Windows domain or a realm)", IDC_KERBEROS, 7, 36, 236, 10
+  GROUPBOX "OpenID Connect (an account service, for example Google)", -1, 7, 54, 236, 84
+  LTEXT "&Address:", -1, 15, 70, 60, 10
+  EDITTEXT IDC_OPENID_ISSUER, 80, 68, 155, 13, ES_AUTOHSCROLL
+  LTEXT "&Client ID:", -1, 15, 87, 60, 10
+  EDITTEXT IDC_OPENID_CLIENT, 80, 85, 155, 13, ES_AUTOHSCROLL
+  LTEXT "Client &secret:", -1, 15, 104, 60, 10
+  EDITTEXT IDC_OPENID_SECRET, 80, 102, 155, 13, ES_AUTOHSCROLL
+  LTEXT "Only some services give a secret. If the address is empty, this method is off.", -1, 15, 119, 222, 18
+  LTEXT "Add each user of these methods to the page Users. If a user is not there, the log of the server shows the name to add.", -1, 7, 146, 236, 18
+END
+
 IDD_PRIVACY_PAGE DIALOGEX 0, 0, 250, 176
 STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
 CAPTION "Privacy"

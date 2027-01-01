@@ -89,6 +89,11 @@ const std::vector<SettingInfo>& settingTable() {
         {"router-port", &S::routerPort, "Ask the router to open a port, for connections from the internet."},
         {"record", &S::record, "Record each session to a file. The connected users see that."},
         {"record-directory", &S::recordDirectory, "The directory for the recordings. Empty uses \"recordings\" beside this file."},
+        {"password", &S::password, "Permit a user name with a password. Off permits only single sign-on."},
+        {"kerberos", &S::kerberos, "Permit single sign-on with an account of a Windows domain or a Kerberos realm."},
+        {"openid-issuer", &S::openIdIssuer, "The https address of the account service for OpenID Connect. Empty is off."},
+        {"openid-client", &S::openIdClient, "The client ID of SolidVNC at the account service."},
+        {"openid-secret", &S::openIdSecret, "The client secret, if the account service gives one. All clients can read it."},
     };
     return table;
 }
@@ -132,6 +137,9 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
     // The rules have their own grammar. Find an error now, and not at the first connection.
     static_cast<void>(AddressRules(changed.addresses));
     static_cast<void>(AccessList(changed.permissions));
+    if (!changed.openIdIssuer.empty() && !changed.openIdIssuer.starts_with("https://")) {
+        throw SettingError("The setting \"openid-issuer\" must start with https://.");
+    }
     settings = std::move(changed);
 }
 

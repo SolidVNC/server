@@ -41,6 +41,11 @@ struct ServerSettings {
     bool passSignIn = true;
     bool routerPort = false;
     bool record = false;
+    bool password = true;       ///< Permit a user name with a password.
+    bool kerberos = false;      ///< Permit the tickets of a domain or a realm.
+    std::string openIdIssuer;   ///< The address of the account service.
+    std::string openIdClient;   ///< The number of SolidVNC at the account service.
+    std::string openIdSecret;   ///< Some services need it. All clients get it.
     std::string recordDirectory;  ///< If it is empty, the recordings are beside the settings.
 
     bool operator==(const ServerSettings&) const = default;

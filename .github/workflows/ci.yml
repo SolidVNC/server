@@ -83,7 +83,8 @@ jobs:
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
             lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
-            miniupnpd-nftables nftables iproute2 xxd slapd ldap-utils nslcd libnss-ldapd libpam-ldapd
+            miniupnpd-nftables nftables iproute2 xxd slapd ldap-utils nslcd libnss-ldapd libpam-ldapd \
+            libpam-oath oathtool krb5-kdc krb5-admin-server krb5-user
           sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
@@ -97,6 +98,8 @@ jobs:
         run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-service
       - name: Sign in with a directory
         run: sudo -E tests/rigs/directory.sh build
+      - name: Sign in with Kerberos
+        run: sudo -E tests/rigs/single_sign_on.sh build
       - name: Connect through a router
         if: needs.changes.outputs.network == 'true'
         run: sudo -E tests/rigs/router.sh build

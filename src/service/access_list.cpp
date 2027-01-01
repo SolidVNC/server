@@ -97,13 +97,15 @@ Permission AccessList::find(const Account& account) const {
     const auto add = [](std::optional<Permission>& set, Permission permission) {
         set = set.value_or(Permission::None) | permission;
     };
+    // The numbers of an account service can be different only in small and capital letters.
+    const auto same = [&](std::string_view a, std::string_view b) { return account.outside ? a == b : sameName(a, b); };
     for (const AccessEntry& entry : entries_) {
         const std::string_view name = entry.name;
         if (name == "*") {
-            add(everyone, entry.permission);
+            if (!account.outside) add(everyone, entry.permission);
         } else if (!name.starts_with('@')) {
-            if (sameName(name, account.name)) add(user, entry.permission);
-        } else if (std::ranges::any_of(account.groups, [&](const auto& group) { return sameName(name.substr(1), group); })) {
+            if (same(name, account.name)) add(user, entry.permission);
+        } else if (std::ranges::any_of(account.groups, [&](const auto& group) { return same(name.substr(1), group); })) {
             add(groups, entry.permission);
         }
     }

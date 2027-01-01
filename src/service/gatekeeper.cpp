@@ -18,24 +18,42 @@ bool Gatekeeper::permitsAddress(const std::string& address) {
 }
 
 std::optional<Visitor> Gatekeeper::signIn(const SignInRequest& request) {
-    const auto refuse = [&](Activity activity, const std::string& cause) {
-        log_.add({activity, request.address, request.user, cause});
+    return admit(request.address, request.user, [&] { return doorway_.signIn(request); });
+}
+
+std::optional<Visitor> Gatekeeper::signIn(const std::string& address, const std::function<std::optional<Account>()>& check) {
+    return admit(address, {}, check);
+}
+
+std::optional<Visitor> Gatekeeper::admit(const std::string& address, const std::string& user,
+                                         const std::function<std::optional<Account>()>& check) {
+    const auto refuse = [&](Activity activity, const std::string& name, const std::string& cause) {
+        log_.add({activity, address, name, cause});
         return std::nullopt;
     };
-    if (!guard_.begin(request.address)) return refuse(Activity::Refused, "Too many wrong passwords.");
+    if (!guard_.begin(address)) return refuse(Activity::Refused, user, "Too many wrong passwords.");
     std::optional<Account> account;
     try {
-        account = doorway_.signIn(request);
+        account = check();
     } catch (const std::exception& error) {
-        return refuse(Activity::SignInFailed, error.what());
+        return refuse(Activity::SignInFailed, user, error.what());
     }
-    if (!account) return refuse(Activity::SignInFailed, "The user name or the password is not correct.");
-    const Permission permission = access_.empty() ? doorway_.defaultPermission(*account) : access_.find(*account);
+    if (!account) return refuse(Activity::SignInFailed, user, "The user name or the password is not correct.");
+    const Permission permission = permissionOf(*account);
     // Without this permission the attempt stays a failure. A client could otherwise
     // use one good account to clear the wait and try the passwords of a different user.
-    if (!permits(permission, Permission::View)) return refuse(Activity::Refused, "This user has no permission.");
-    guard_.succeeded(request.address);
-    return Visitor{*account, request.address, permission};
+    if (!permits(permission, Permission::View)) {
+        // The administrator can copy the name from the log to the setting "permissions".
+        return refuse(Activity::Refused, user.empty() ? account->name : user,
+                      "This user has no permission." + (account->label.empty() ? "" : " The address is " + account->label + "."));
+    }
+    guard_.succeeded(address);
+    return Visitor{*account, address, permission};
+}
+
+Permission Gatekeeper::permissionOf(const Account& account) {
+    if (!access_.empty()) return access_.find(account);
+    return account.outside ? Permission::None : doorway_.defaultPermission(account);
 }
 
 bool Gatekeeper::needsApproval(const Visitor& visitor) {

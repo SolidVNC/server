@@ -174,6 +174,12 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
          {IDC_NOTIFY, "notify"},
          {IDC_ROUTER_PORT, "router-port"}});
     UsersPage users(values);
+    SettingsPage signIn(IDD_SIGN_IN_PAGE, values,
+                        {{IDC_PASSWORD, "password"},
+                         {IDC_KERBEROS, "kerberos"},
+                         {IDC_OPENID_ISSUER, "openid-issuer"},
+                         {IDC_OPENID_CLIENT, "openid-client"},
+                         {IDC_OPENID_SECRET, "openid-secret"}});
     SettingsPage privacy(IDD_PRIVACY_PAGE, values,
                          {{IDC_BLANK_SCREEN, "blank-screen"},
                           {IDC_BLOCK_INPUT, "block-local-input"},
@@ -191,6 +197,7 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
     constexpr DWORD kNoContextHelp = 0x02000000;
     sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW | kNoContextHelp;
     for (CPropertyPage* page : {static_cast<CPropertyPage*>(&connections), static_cast<CPropertyPage*>(&users),
+                                static_cast<CPropertyPage*>(&signIn),
                                 static_cast<CPropertyPage*>(&privacy), static_cast<CPropertyPage*>(&desktop)}) {
         page->m_psp.dwFlags &= ~static_cast<DWORD>(PSP_HASHELP);
         sheet.AddPage(page);

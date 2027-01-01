@@ -8,7 +8,7 @@ The server refuses a client at the first check that fails.
 
 1. The address rules must permit the address of the client.
 2. The address must not have too many wrong passwords.
-3. The user name and the password must be correct.
+3. The user name and the password must be correct, or the token of single sign-on.
 4. The user must have the permission to see the screen.
 5. The person at the computer must accept, if the settings say so.
 
@@ -68,13 +68,77 @@ passwords.
 The test `tests/rigs/directory.sh` signs in with an account that only an LDAP
 directory has. The tests do not include SSSD, Active Directory and macOS.
 
-If the system asks for a second value, for example a code from a telephone, the
-sign-in fails. The client cannot answer this question yet.
+## Codes from a telephone
+
+On Linux and macOS, PAM can ask for more than the password, for example for a
+code from a telephone. SolidVNC shows these questions to its user. To use this,
+install a module for PAM, such as `pam_google_authenticator` or `pam_oath`. Add
+it to `/etc/pam.d/solidvnc`, after the lines for the password:
+
+    auth required pam_google_authenticator.so
+
+Other VNC programs cannot show a question, thus they cannot connect then.
+
+## Single sign-on
+
+With single sign-on, the server gets no password. Only the SolidVNC client can
+use it, and only with encryption. To refuse all passwords, set `password = off`.
+Other VNC programs then cannot connect.
+
+A token shows only who the user is. With some account services, each person in
+the world can have one. Thus add each user or group to `permissions`. The entry
+`*`, and a server without a list of users, do not permit these users. The
+exception is Kerberos on Windows, because the server then uses the same account
+as with a password.
+
+If a user has no entry, the server refuses the connection. The activity log
+then shows the name to add.
+
+### Kerberos
+
+1. Make the service account of the server. Refer to
+   [Set up Kerberos](https://github.com/SolidVNC/core/blob/main/docs/sign-in.md#set-up-kerberos-for-a-server).
+2. Set `kerberos = on`.
+3. Add the users to `permissions`.
+
+| System | Name of the user | Groups |
+| --- | --- | --- |
+| Windows 7 and later | `DOMAIN\name` | The groups of the user in Windows |
+| Linux | `name@REALM` | None. Add each user. |
+| macOS | The server cannot use Kerberos | |
+
+On Linux, only the administrator can usually read the key of the server. Thus
+use the service mode.
+
+### OpenID Connect
+
+1. Add SolidVNC to the account service. Refer to
+   [Set up OpenID Connect](https://github.com/SolidVNC/core/blob/main/docs/sign-in.md#set-up-openid-connect-for-a-server).
+2. Set `openid-issuer` and `openid-client`. If the service gives a client
+   secret, also set `openid-secret`.
+3. Connect one time as each user. The server refuses this connection.
+4. Find the name in the activity log, for example `openid:10769150350006150715`.
+   The log also shows the mail address, if the service examined it.
+5. Add this name to `permissions`, for example
+   `openid:10769150350006150715:normal`.
+
+The name contains the number of the user at the service, because only this
+number never changes. A mail address in `permissions` has no effect. For a group
+of the service, use `@openid:` and the name of the group. Not all services give
+the groups.
+
+### Limits
+
+- The server cannot unlock the computer, because it has no password. The user
+  types the password on the logon screen.
+- The test `tests/rigs/single_sign_on.sh` uses a Kerberos server on Linux. There
+  is no test with a Windows domain, or with a real account of an account service.
 
 ## Permissions
 
 The setting `permissions` has entries with a comma between them. Each entry has
-a user name, or `@` and the name of a group, or `*` for all users. Then comes
+a user name, or `@` and the name of a group, or `*` for all accounts of the
+computer. Then comes
 `:` and a list with `+` between the items.
 
     permissions = alice:admin, @support:view+keyboard, *:view

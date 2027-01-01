@@ -127,6 +127,11 @@ std::optional<Account> signIn(const SignInRequest& request) {
     return accountOf(Handle(token).get());
 }
 
+std::optional<Account> ticketAccount(const std::string&, void* token) {
+    // This is the same account as with a password, with the same groups.
+    return token ? accountOf(token) : std::nullopt;
+}
+
 Account currentAccount() {
     HANDLE token = nullptr;
     if (hasNoAccounts() || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return {};
