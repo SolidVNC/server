@@ -40,8 +40,13 @@ desktops first ask the person at the computer for permission.
 works on current Windows and on ReactOS, a free system that is similar to
 Windows.
 
+**You can try the
+[latest build](https://github.com/SolidVNC/server/releases/tag/latest).** It
+changes after each improvement, and it is not a finished release.
+
 ## More information
 
+- [How to install it](docs/installing.md)
 - [What each system permits](docs/screen-sharing.md)
 - [Who can connect](docs/access.md)
 - [How to connect from the internet](docs/router.md)

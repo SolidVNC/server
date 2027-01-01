@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIdentifier</key><string>io.github.solidvnc.server</string>
+  <key>CFBundleName</key><string>SolidVNC Server</string>
+  <key>CFBundleDisplayName</key><string>SolidVNC Server</string>
+  <key>CFBundleExecutable</key><string>solidvnc-server-window</string>
+  <key>CFBundleIconFile</key><string>solidvnc</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Copyright (C) 2026 the SolidVNC project owner and contributors</string>
+</dict>
+</plist>

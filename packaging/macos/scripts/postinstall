@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# The installer of macOS starts this script as root, after it copied the files.
+set -eu
+directory=/Library/SolidVNC
+[ -e /etc/pam.d/solidvnc ] || install -m 644 "$directory/solidvnc.macos" /etc/pam.d/solidvnc
+# After an update, start the service again with the new program.
+if [ -e /Library/LaunchDaemons/com.solidvnc.server.plist ]; then
+  "$directory/solidvnc-server" --install
+fi
