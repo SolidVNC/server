@@ -13,7 +13,7 @@ set -euo pipefail
 programs=$1
 picture=${2:-}
 port=5995
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 
 work=$(mktemp -d)
 mkdir "$work/settings"
@@ -40,7 +40,7 @@ fail() {
   exit 1
 }
 
-"$programs/solidvnc-server" --port=$port --encryption=require-256 "--permissions=$VNC_USER:normal" >"$work/log" 2>&1 &
+"$programs/solidvnc-server" --port=$port --encryption=require-256 "--permissions=$PROBE_USER:normal" >"$work/log" 2>&1 &
 server=$!
 # A Wayland desktop can ask for the permission first.
 for _ in {1..600}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
@@ -54,7 +54,7 @@ colors=$(tail -c +20 picture.ppm | xxd -p -c 3 | sort -u | sed -n 1,5p)
 if [ -x "$OLDPWD/$programs/sendkeys" ]; then
   "$OLDPWD/$programs/sendkeys" 127.0.0.1::$port move=300,300 wait=1000 pointer || fail 'The client cannot move the pointer.'
 fi
-if VNC_PASSWORD=wrong "$OLDPWD/$programs/vncprobe" 127.0.0.1::$port >probe 2>&1; then fail 'A wrong password works.'; fi
+if PROBE_PASSWORD=wrong "$OLDPWD/$programs/vncprobe" 127.0.0.1::$port >probe 2>&1; then fail 'A wrong password works.'; fi
 grep -q ' sign-in-failed ' log || fail 'The log does not have the wrong password.'
 cat log
 echo 'PASSED'

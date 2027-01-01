@@ -13,7 +13,7 @@ set -euo pipefail
 
 build=$(realpath "$1")
 user=$SOLIDVNC_TEST_USER
-export VNC_USER=$user VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD DISPLAY=:95
+export PROBE_USER=$user PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD DISPLAY=:95
 port=5995
 text='Hello, World! {a+B} "C" ~5% _x_'
 
@@ -86,7 +86,7 @@ cat "$work/probe"
 grep -q 'size: 800x600, 2 screens' "$work/probe" || fail 'The client did not get two monitors.'
 grep -q 'size: 640x480, 1 screens' "$work/probe" || fail 'The client did not get the new size.'
 
-if VNC_PASSWORD=wrong "$probe" 127.0.0.1::$port >"$work/probe"; then fail 'A wrong password works.'; fi
+if PROBE_PASSWORD=wrong "$probe" 127.0.0.1::$port >"$work/probe"; then fail 'A wrong password works.'; fi
 grep -q ' sign-in-failed ' "$work/log" || fail 'The log does not have the wrong password.'
 if grep -qF "$SOLIDVNC_TEST_PASSWORD" "$work/log"; then fail 'The log has the password.'; fi
 [ "$(stat -c %a "$work/settings/server.key")" = 600 ] || fail 'Other users can read the key.'

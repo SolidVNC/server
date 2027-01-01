@@ -13,10 +13,10 @@ set -euo pipefail
 build=$1
 picture=$2
 port=5994
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 work=$(mktemp -d)
 export SOLIDVNC_CONFIG_DIR=$work
-"$build/solidvnc-server" --port=$port --permissions="$VNC_USER:normal" --approval=always --approval-seconds=8 >"$work/log" 2>&1 &
+"$build/solidvnc-server" --port=$port --permissions="$PROBE_USER:normal" --approval=always --approval-seconds=8 >"$work/log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true; rm -rf "$work"' EXIT
 for _ in {1..100}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done

@@ -98,6 +98,13 @@ These commands go to the service. If there is no service, they go to the
 server in user mode. If the server cannot start, for example because a
 different program uses the port, it tries again each 5 seconds.
 
+## Compression
+
+If the viewer is also SolidVNC, the server compresses the picture with zstd. It
+uses a maximum of 8 MB for each viewer, or 2 MB in a 32-bit program, and also 2
+to 12 MB for the tables of zstd. Other viewers select a standard encoding. Refer
+to [the zstd encoding](https://github.com/SolidVNC/core/blob/main/docs/zstd-encoding.md).
+
 ## The logon screen
 
 The user signs in to the server with the name and the password of the

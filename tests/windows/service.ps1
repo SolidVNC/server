@@ -18,8 +18,8 @@ $folder = (New-Item -ItemType Directory -Force $Pictures).FullName
 $programs = (Resolve-Path $Programs).Path
 $settings = "$env:ProgramData\SolidVNC"
 $port = 5996
-$env:VNC_USER = $env:SOLIDVNC_TEST_USER
-$env:VNC_PASSWORD = $env:SOLIDVNC_TEST_PASSWORD
+$env:PROBE_USER = $env:SOLIDVNC_TEST_USER
+$env:PROBE_PASSWORD = $env:SOLIDVNC_TEST_PASSWORD
 
 <#
 .SYNOPSIS
@@ -146,7 +146,7 @@ Set-ItemProperty $winlogon AutoAdminLogon '0'
 # The first installation makes the directory, and the second one replaces the service.
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The first installation does not work.'
-"port = $port`npermissions = $env:VNC_USER`:normal, $env:USERNAME`:normal" | Set-Content -Encoding ascii "$settings\server.conf"
+"port = $port`npermissions = $env:PROBE_USER`:normal, $env:USERNAME`:normal" | Set-Content -Encoding ascii "$settings\server.conf"
 & "$programs\solidvnc-server.exe" --install
 Confirm-That ($LASTEXITCODE -eq 0) 'The second installation does not work.'
 
@@ -187,8 +187,8 @@ if (Test-Path "$programs\solidvnc-logon.dll") {
     # Leave a message about an incorrect password on the screen. The service must continue in spite of it.
     & "$programs\sendkeys.exe" "127.0.0.1::$port" ffe3+ffe9+ffff wait=5000 text=incorrect ff0d wait=3000
     $null = Get-Picture refused -PermitOneColor
-    $env:VNC_USER = $env:USERNAME
-    $env:VNC_PASSWORD = $password
+    $env:PROBE_USER = $env:USERNAME
+    $env:PROBE_PASSWORD = $password
     & "$programs\sendkeys.exe" "127.0.0.1::$port" wait=20000
     $unlocked = Wait-HelperOwner $env:USERNAME
     $null = Get-Picture signed-in -PermitOneColor

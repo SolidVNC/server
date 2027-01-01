@@ -11,7 +11,7 @@ set -euo pipefail
 
 programs=$1
 port=5994
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 SWAYSOCK=$(echo "$XDG_RUNTIME_DIR"/sway-ipc.*)
 export SWAYSOCK
 
@@ -42,7 +42,7 @@ name = focused(json.load(open('$work/tree')))
 sys.exit(name != '$2' and f'The pointer at $1 is on {name}.')" || fail "The pointer does not go to $2."
 }
 
-"$programs/solidvnc-server" --port=$port "--permissions=$VNC_USER:normal" >"$work/log" 2>&1 & jobs+=($!)
+"$programs/solidvnc-server" --port=$port "--permissions=$PROBE_USER:normal" >"$work/log" 2>&1 & jobs+=($!)
 for _ in {1..100}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
 
 "$programs/vncprobe" -q 6000 127.0.0.1::$port >"$work/probe" & client=$!

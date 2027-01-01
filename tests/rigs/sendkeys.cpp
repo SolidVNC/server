@@ -30,8 +30,8 @@ public:
     bool onIdentity(const ServerIdentity&) override { return true; }
 
     std::optional<Credentials> onCredentials(const CredentialRequest&) override {
-        const char* user = std::getenv("VNC_USER");
-        const char* password = std::getenv("VNC_PASSWORD");
+        const char* user = std::getenv("PROBE_USER");
+        const char* password = std::getenv("PROBE_PASSWORD");
         if (!user || !password) return std::nullopt;
         return Credentials{user, password};
     }

@@ -16,7 +16,7 @@ build=$(realpath "$1")
 pictures=$(realpath -m "$2")
 port=5997
 host=127.0.0.1::$port
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 install -d -m 755 "$pictures"
 
 # Stop with a message and the logs.
@@ -82,7 +82,7 @@ END
 install -m 755 "$build/solidvnc-server" /usr/local/sbin/solidvnc-server
 /usr/local/sbin/solidvnc-server --install
 [ "$(stat -c '%U %a' /etc/solidvnc)" = 'root 700' ] || fail 'Other users can read the secret key.'
-printf 'port = %s\npermissions = %s:normal\nnotify = off\n' $port "$VNC_USER" >/etc/solidvnc/server.conf
+printf 'port = %s\npermissions = %s:normal\nnotify = off\n' $port "$PROBE_USER" >/etc/solidvnc/server.conf
 /usr/local/sbin/solidvnc-server --install
 
 systemctl restart lightdm || fail 'The logon screen does not start.'
@@ -90,10 +90,10 @@ wait_helper lightdm
 sleep 2
 save_picture logon-screen
 
-"$build/sendkeys" "$host" "text=$VNC_USER" ff0d wait=1500 "text=$VNC_PASSWORD" ff0d wait=1000 || fail 'The client cannot send keys.'
-wait_helper "$VNC_USER"
-xterm_environment=(env DISPLAY=:0 XAUTHORITY="/home/$VNC_USER/.Xauthority")
-runuser -u "$VNC_USER" -- "${xterm_environment[@]}" xterm -e 'whoami; sleep 60' &
+"$build/sendkeys" "$host" "text=$PROBE_USER" ff0d wait=1500 "text=$PROBE_PASSWORD" ff0d wait=1000 || fail 'The client cannot send keys.'
+wait_helper "$PROBE_USER"
+xterm_environment=(env DISPLAY=:0 XAUTHORITY="/home/$PROBE_USER/.Xauthority")
+runuser -u "$PROBE_USER" -- "${xterm_environment[@]}" xterm -e 'whoami; sleep 60' &
 sleep 2
 save_picture desktop
 

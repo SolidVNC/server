@@ -17,3 +17,6 @@ applies to you.
 The files in `protocols` have the MIT license. Each file contains its license.
 On Linux, the programs also use libraries of the system, which have their own
 licenses.
+The programs contain the libraries of SolidVNC core: Mbed TLS, zlib and zstd.
+They have their own licenses. Refer to
+[the dependencies of the core](https://github.com/SolidVNC/core/blob/main/docs/dependencies.md).
