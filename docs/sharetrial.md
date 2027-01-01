@@ -98,4 +98,5 @@ The lock-screen check needs the Windows policy `SoftwareSASGeneration` with the
 value 1. The GitHub workflow sets it. The script does not change it.
 
 On a pull request, GitHub does the trials only for the systems that changed.
-After a merge to `main`, it does all of the trials.
+After a merge to `main`, it does all of the trials. It then publishes the
+[latest build](installing.md).
