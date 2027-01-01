@@ -325,11 +325,12 @@ TEST_CASE("a client signs in, sees the desktop and controls it") {
         CHECK(client.name() == "fake");
         client.session().sendPointer({5, 6}, solidvnc::kLeftButton);
         client.session().sendKey(65, true);
+        // The end of a connection can remove the last messages.
+        REQUIRE(f.platform.steps.waitFor(3));
         client.session().stop();
         client.result();
     }
     f.stop();
-    // The server receives a message before it sees the end of the connection.
     CHECK(f.platform.steps.list() == Steps{"move 5,6", "+button 1", "+key 65", "-key 65", "-button 1"});
     CHECK(contains(f.text, " connected address=\"127.0.0.1\" user=\"alice\""));
     CHECK(contains(f.text, " disconnected address=\"127.0.0.1\" user=\"alice\""));
