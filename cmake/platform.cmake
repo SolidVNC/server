@@ -8,14 +8,14 @@
 
 if(WIN32)
   set(SOLIDVNC_PLATFORM_SOURCES src/platform/windows.cpp src/platform/dxgi.cpp
-    src/platform/windows_sound.cpp)
+    src/platform/windows_queue.cpp src/platform/windows_sound.cpp)
   set(SOLIDVNC_PLATFORM_LIBRARIES user32 gdi32 advapi32 ole32)
   return()
 endif()
 
 if(APPLE)
   enable_language(OBJCXX)
-  set(SOLIDVNC_PLATFORM_SOURCES src/platform/macos.mm)
+  set(SOLIDVNC_PLATFORM_SOURCES src/platform/macos.mm src/platform/cups_queue.cpp src/platform/run_program.cpp)
   set_source_files_properties(src/platform/macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   # The program has the icon of the approval question as an array of bytes.
   file(READ packaging/icons/solidvnc-question.png icon HEX)
@@ -35,7 +35,7 @@ pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 set(SOLIDVNC_PLATFORM_SOURCES src/platform/linux.cpp src/platform/x11.cpp src/platform/wayland.cpp
-  src/platform/wayland_clipboard.cpp
+  src/platform/wayland_clipboard.cpp src/platform/cups_queue.cpp src/platform/run_program.cpp
   src/platform/desktop_session.cpp src/platform/pipewire.cpp src/platform/pulse_sound.cpp)
 set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 

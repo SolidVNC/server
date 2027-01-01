@@ -11,7 +11,7 @@ namespace {
 using gui::toCString;
 
 /** The check boxes of the users page, and their permissions. */
-constexpr std::array<std::pair<int, Permission>, 10> kPermissions{{{IDC_MAY_VIEW, Permission::View},
+constexpr std::array<std::pair<int, Permission>, 11> kPermissions{{{IDC_MAY_VIEW, Permission::View},
                                                                   {IDC_MAY_TYPE, Permission::Keyboard},
                                                                   {IDC_MAY_POINT, Permission::Mouse},
                                                                   {IDC_MAY_COPY, Permission::Clipboard},
@@ -19,6 +19,7 @@ constexpr std::array<std::pair<int, Permission>, 10> kPermissions{{{IDC_MAY_VIEW
                                                                   {IDC_MAY_SEND_FILES, Permission::SendFiles},
                                                                   {IDC_MAY_GET_FILES, Permission::GetFiles},
                                                                   {IDC_MAY_HEAR, Permission::Sound},
+                                                                  {IDC_MAY_PRINT, Permission::Print},
                                                                   {IDC_MAY_RECORD, Permission::Record},
                                                                   {IDC_MAY_SKIP, Permission::SkipApproval}}};
 
@@ -82,6 +83,7 @@ BEGIN_MESSAGE_MAP(UsersPage, SettingsPage)
     ON_BN_CLICKED(IDC_USER_ADD, OnAdd)
     ON_BN_CLICKED(IDC_USER_REMOVE, OnRemove)
     ON_CONTROL_RANGE(BN_CLICKED, IDC_MAY_VIEW, IDC_MAY_RECORD, OnPermission)
+    ON_CONTROL_RANGE(BN_CLICKED, IDC_MAY_PRINT, IDC_MAY_PRINT, OnPermission)
 END_MESSAGE_MAP()
 
 BOOL UsersPage::OnInitDialog() {

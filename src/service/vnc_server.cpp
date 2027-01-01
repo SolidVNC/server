@@ -24,17 +24,19 @@ constexpr auto kTimeToKnow = 5s;
 constexpr std::pair<Permission, Feature> kFeatures[] = {{Permission::Chat, Feature::Chat},
                                                        {Permission::Sound, Feature::Sound},
                                                        {Permission::Record, Feature::Recording},
+                                                       {Permission::Print, Feature::Printing},
                                                        {Permission::SendFiles, Feature::FilesToServer},
                                                        {Permission::GetFiles, Feature::FilesToClient}};
 
 /**
  * Get the functions that a user can have.
  * @param permission  The permissions of the user.
+ * @param printing    This computer has a print system.
  */
-Feature featuresOf(Permission permission) {
+Feature featuresOf(Permission permission, bool printing) {
     Feature features = Feature::None;
     for (const auto& [item, feature] : kFeatures) {
-        if (permits(permission, item)) features = features | feature;
+        if (permits(permission, item) && (printing || feature != Feature::Printing)) features = features | feature;
     }
     return features;
 }
@@ -123,6 +125,17 @@ public:
     }
 
     /**
+     * Send a print job. The function does not wait.
+     * @param file  The document with its settings.
+     * @return False if the user is not connected now.
+     */
+    bool sendPrintJob(const FileToSend& file) {
+        if (!connected_ || ended_) return false;
+        server_.files_.send(filePeer_, file);
+        return true;
+    }
+
+    /**
      * Tell the user that the server records the session, or does not record it now.
      * Call the function again each second, because the server does not know a new client immediately.
      * @param on  True before the start of the recording, false after its end.
@@ -177,7 +190,7 @@ private:
         protection_ = attempt.security().name;
         joinFiles(server_.files_, session_.files(), user(), true);
         filePeer_ = filePeer();
-        session_.permit(featuresOf(visitor_.permission));
+        session_.permit(featuresOf(visitor_.permission, server_.prints_.available()));
         return rfb::Decision::accept();
     }
 
@@ -292,6 +305,11 @@ private:
         server_.setFeatures(number_, session_.features());
     }
 
+    void onPrinterChanged(const Printer& printer) override {
+        FileExchangeEvents::onPrinterChanged(printer);
+        server_.setPrinter(number_, printer);
+    }
+
     void onRecordingChanged(bool on) override { server_.setRecords(number_, on); }
 
     void onChat(const std::string& text, const std::string&) override { server_.passChat(*this, text); }
@@ -349,11 +367,17 @@ VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway
       recordWanted_(settings.record),
       recorder_(desktop_.screen(), settings.recordDirectory),
       sound_(platform, [this](const SoundSamples& samples) { sendSound(samples); }, [this](const std::string& text) { onProblem(text); }),
-      files_(platform.fileDesk(), *this) {
+      prints_(platform.printerQueue(), [this](const ReceivedDocument& document) { return sendPrintJob(document); },
+              [this](const std::string& text) { onProblem(text); }),
+      printDesk_(new PrintDesk(platform.fileDesk())),
+      files_(std::unique_ptr<FileDesk>(printDesk_), *this) {
     for (const std::string& problem : singleSignOn_.problems()) onProblem(problem);
 }
 
-VncServer::~VncServer() { stop(); }
+VncServer::~VncServer() {
+    stop();
+    prints_.stop();
+}
 
 void VncServer::onProblem(const std::string& problem) { log_.add({Activity::Problem, {}, {}, problem}); }
 
@@ -404,9 +428,34 @@ void VncServer::setFeatures(int number, Feature features) {
     presentChanged();
 }
 
+void VncServer::setPrinter(int number, const Printer& printer) {
+    {
+        const std::scoped_lock lock(presentMutex_);
+        for (GuestInfo& guest : present_) {
+            if (guest.number == number) guest.printer = printer;
+        }
+    }
+    presentChanged();
+}
+
+bool VncServer::sendPrintJob(const ReceivedDocument& document) {
+    const std::scoped_lock lock(mutex_);
+    const auto guest = std::ranges::find_if(guests_, [&](const auto& item) { return item->number() == document.owner; });
+    if (guest == guests_.end()) return false;
+    printDesk_->expect(document.path);
+    return (*guest)->sendPrintJob({document.path, document.settings.title, document.settings});
+}
+
 void VncServer::presentChanged() {
     {
         const std::scoped_lock lock(presentMutex_);
+        // The newest user with a printer gets the print jobs.
+        const auto printing = std::ranges::find_if(present_.rbegin(), present_.rend(), [](const GuestInfo& guest) { return !guest.printer.name.empty(); });
+        if (printing == present_.rend()) {
+            prints_.select({}, 0);
+        } else {
+            prints_.select(printing->printer, printing->number);
+        }
         sound_.select(std::ranges::any_of(present_, [](const GuestInfo& guest) { return has(guest.features, Feature::Sound); }));
     }
     if (observer_) observer_->onGuestsChanged();
@@ -525,7 +574,12 @@ void VncServer::onTransfersChanged() {
     for (const FileTransfer& transfer : transfers) {
         if (transfer.step != TransferStep::Done && transfer.step != TransferStep::Stopped) continue;
         ended.insert(transfer.number);
-        if (!endedTransfers_.contains(transfer.number)) onTransferEnded(transfer);
+        if (endedTransfers_.contains(transfer.number)) continue;
+        if (transfer.print) {
+            printDesk_->forget(transfer.path);
+            prints_.finish(transfer.path, transfer.step == TransferStep::Done);
+        }
+        onTransferEnded(transfer);
     }
     endedTransfers_ = std::move(ended);
     std::erase_if(transfers, [&](const FileTransfer& transfer) { return endedTransfers_.contains(transfer.number); });
@@ -538,7 +592,7 @@ void VncServer::onTransfersChanged() {
 }
 
 void VncServer::onTransferEnded(const FileTransfer& transfer) {
-    ActivityRecord record{transfer.outgoing ? Activity::FileSent : Activity::FileReceived, {}, {}, transfer.name};
+    ActivityRecord record{transfer.print ? Activity::Printed : transfer.outgoing ? Activity::FileSent : Activity::FileReceived, {}, {}, transfer.name};
     {
         const std::scoped_lock lock(presentMutex_);
         const auto guest = std::ranges::find(present_, transfer.peer, &GuestInfo::filePeer);
@@ -552,7 +606,7 @@ void VncServer::onTransferEnded(const FileTransfer& transfer) {
         return log_.add(record);
     }
     if (!transfer.outgoing || transfer.reason == FileStop::Cancelled) return;
-    if (observer_) observer_->onNotice("The server did not send the file " + transfer.name + ".");
+    if (observer_) observer_->onNotice(std::string("The server did not send the ") + (transfer.print ? "print job " : "file ") + transfer.name + ".");
 }
 
 std::vector<GuestInfo> VncServer::guests() {

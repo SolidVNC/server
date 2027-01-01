@@ -56,6 +56,21 @@ head -c 3000000 /dev/urandom >"/tmp/$file"
 "$build/sendkeys" 127.0.0.1::$port send="/tmp/$file" files=1
 cmp "/tmp/$file" "$HOME/Downloads/$file" || fail 'The user does not have the file.'
 
+# Print on the printer of the client, as a PDF file and as pictures.
+python3 "$(dirname "$0")/pages.py" /tmp/solidvnc-pages.pdf
+for format in pdf images; do
+  "$build/sendkeys" 127.0.0.1::$port printer=$format files=1 >/tmp/solidvnc-print 2>&1 & client=$!
+  for _ in {1..100}; do lpstat -p SolidVNC >/dev/null 2>&1 && break; sleep 0.2; done
+  lp -d SolidVNC -t 'The title' /tmp/solidvnc-pages.pdf || fail 'The user does not add a printer.'
+  wait $client || true
+  cat /tmp/solidvnc-print
+  grep -q "^print The title: $format, 1 copies" /tmp/solidvnc-print || fail "The client did not get the document ($format). $(lpstat -t)"
+  # The server removes the printer after the client left.
+  for _ in {1..100}; do lpstat -p SolidVNC >/dev/null 2>&1 || break; sleep 0.2; done
+  if lpstat -p SolidVNC 2>/dev/null; then fail 'The printer stays after the user left.'; fi
+done
+[ "$(grep -c '^page .* not empty' /tmp/solidvnc-print)" = 3 ] || fail 'The page images are wrong.'
+
 sudo cat "$settings/activity.log"
 sudo "$program" --uninstall
 sleep 1

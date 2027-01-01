@@ -21,6 +21,7 @@ const char* nameOf(Activity activity) {
         case Activity::SettingsChanged: return "settings-changed";
         case Activity::FileReceived: return "file-received";
         case Activity::FileSent: return "file-sent";
+        case Activity::Printed: return "printed";
         case Activity::RecordingStarted: return "recording-started";
         case Activity::RecordingStopped: return "recording-stopped";
         case Activity::Problem: return "problem";
