@@ -19,17 +19,21 @@ first=$SOLIDVNC_TEST_USER
 second=svsecond
 export PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 work=$(mktemp -d)
+# The users start the helper, thus they must be able to open its directory.
+chmod 711 "$work"
+program=$work/solidvnc-server
 settings=/etc/solidvnc/server.conf
 server=
 unit=solidvnc-own-desktops
 install -d -m 755 "$pictures"
+install -m 755 "$build/solidvnc-server" "$program"
 
 # Tell if the computer has systemd. A container can operate without it.
 has_systemd() { [ -d /run/systemd/system ]; }
 
 # Start the service, with the options of its file for systemd.
 start_server() {
-  local command=("$build/solidvnc-server" --service)
+  local command=("$program" --service)
   if has_systemd; then
     local options
     mapfile -t options < <(grep -E '^(KillMode|Protect.*)=' "$(dirname "$0")/../../packaging/systemd/solidvnc-server.service")
@@ -97,7 +101,7 @@ starts() { grep -c ' started ' "$work/server.log"; }
 change() {
   local before
   before=$(starts)
-  "$build/solidvnc-server" --change "$@"
+  "$program" --change "$@"
   for _ in {1..100}; do
     if [ "$(starts)" -gt "$before" ]; then return; fi
     sleep 0.2
