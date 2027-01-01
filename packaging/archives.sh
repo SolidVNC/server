@@ -59,5 +59,6 @@ unix() {
 for target in win95 winxp win7-x64 win10-arm64; do windows "$target"; done
 unix macos11-arm64 program-macos-15 sharetrial-macos11-arm64 solidvnc.macos
 unix macos11-x86_64 program-macos-15-intel sharetrial-macos11-x86_64 solidvnc.macos
-unix linux-x86_64 program-linux-x86_64 program-linux-x86_64 solidvnc.debian solidvnc.fedora
+unix linux-x86_64 program-linux-x86_64 program-linux-x86_64 solidvnc.debian solidvnc.fedora \
+  solidvnc-desktop.debian solidvnc-desktop.fedora
 ls -l "$output"

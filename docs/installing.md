@@ -23,7 +23,7 @@ does not test the server on the older systems of this list. Refer to
 [Status](../README.md#status).
 
 On Linux and macOS, the directory `pam` has the files for the
-[sign-in](access.md#sign-in).
+[sign-in](access.md#sign-in) and, on Linux, for the [own desktops](own-desktops.md).
 
 ## Examine a download
 
