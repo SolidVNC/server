@@ -96,13 +96,17 @@ Confirm-That ($LASTEXITCODE -eq 0) 'The server does not write the files for the 
 Set-Policy $others ([ordered] @{ port = 5993; encryption = 'require-256'; notify = 'off' })
 Get-ItemProperty "HKLM:\$key" | Format-List port, encryption, notify | Out-Host
 
-# Windows finds the names of the policies only if the files are correct.
-$report = "$work\report.xml"
-gpresult /scope computer /x $report /f | Out-Host
-$text = Get-Content -Raw $report
-([regex]::Matches($text, '(?s)<(\w+):Policy>.*?</\1:Policy>') | Where-Object Value -Match 'SolidVNC').Value | Out-Host
-foreach ($name in 'port', 'encryption', 'notify') {
-    Confirm-That ($text -match "(?s):Name>$name</.{0,900}?SolidVNC Server</") "The report of Windows has no policy `"$name`"."
+# Windows finds the names of the policies only if the files for the editor are correct. The build machine with a
+# client version of Windows does not permit this report, thus only the servers make it.
+if ((Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) {
+    $report = "$work\report.xml"
+    gpresult /scope computer /x $report /f | Out-Host
+    Confirm-That (Test-Path $report) 'Windows does not make a report.'
+    $text = Get-Content -Raw $report
+    ([regex]::Matches($text, '(?s)<(\w+):Policy>.*?</\1:Policy>') | Where-Object Value -Match 'SolidVNC').Value | Out-Host
+    foreach ($name in 'port', 'encryption', 'notify') {
+        Confirm-That ($text -match "(?s):Name>$name</.{0,900}?SolidVNC Server</") "The report of Windows has no policy `"$name`"."
+    }
 }
 
 $process = Start-Process $server '--port=5901' -PassThru -NoNewWindow -RedirectStandardOutput "$work\log"

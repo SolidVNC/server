@@ -76,7 +76,7 @@ the functions of the system, for example AppLocker.
 | Script | What it does |
 | --- | --- |
 | `tests/rigs/policy.sh` | Uses, changes and damages a policy on Linux |
-| `tests/windows/policy.ps1` | Uses the local Group Policy of Windows, and examines the names in the report of `gpresult` |
+| `tests/windows/policy.ps1` | Uses the local Group Policy of Windows, and examines the names in the report of `gpresult` on Windows Server |
 | `tests/rigs/service-macos.sh` | Writes the file that a profile makes |
 
 We did not test a domain, a device management service, or the window of the Group
