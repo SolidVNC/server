@@ -86,6 +86,8 @@ again to stop. In service mode, only an administrator can do this. While there
 is a recording, the window shows it below **Connectivity**. It also shows each
 user who records the session.
 
+![The window during a recording](images/server-recording.png)
+
 To record each session, open the settings and select **Record each session to a
 file** on the page **Privacy**. [Recording](server.md#recording) tells where the
 files are.

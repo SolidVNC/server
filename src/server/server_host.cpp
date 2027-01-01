@@ -65,7 +65,7 @@ void ServerHost::run(const std::atomic<bool>& stop) {
 
 void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorway& doorway) {
     ServerSettings complete = settings;
-    if (complete.recordDirectory.empty()) complete.recordDirectory = joinPath(directory_, "recordings");
+    if (complete.recordDirectory.empty()) complete.recordDirectory = recordings_;
     VncServer server(complete, platform, doorway, credentials(), log_, computerName(), this);
     port_ = server.port();
     {
@@ -225,8 +225,8 @@ void ServerHost::onNotice(const std::string& text) {
     if (control_) control_->tell(text);
 }
 
-UserHost::UserHost(std::string directory, ActivityLog& log, Values values)
-    : ServerHost(ServerMode::User, std::move(directory), log), values_(std::move(values)) {
+UserHost::UserHost(const std::string& directory, ActivityLog& log, Values values)
+    : ServerHost(ServerMode::User, directory, log, besideSettings(directory)), values_(std::move(values)) {
     // Find a wrong value now. A later start again could not correct it.
     ServerSettings settings;
     for (const auto& [name, value] : values_) setSetting(settings, name, value);

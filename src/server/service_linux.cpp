@@ -22,6 +22,7 @@ constexpr char kUnitFile[] = "/etc/systemd/system/solidvnc-server.service";
 constexpr char kSignInFile[] = "/etc/pam.d/solidvnc";
 
 constexpr char kDirectory[] = "/etc/solidvnc";
+constexpr char kRecordings[] = "/var/lib/solidvnc";
 constexpr char kSocketDirectory[] = "/var/run/solidvnc";
 
 /** Get the path of this program. */
@@ -46,7 +47,7 @@ int runService() {
     });
     LinuxSeat seat;
     makePublicDirectory(kSocketDirectory);
-    SeatHost(kDirectory, seat, log).run(stopOnSignal());
+    SeatHost(kDirectory, seat, log, [] {}, kRecordings).run(stopOnSignal());
     return 0;
 }
 

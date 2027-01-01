@@ -164,7 +164,7 @@ shows is in the picture.
 
 The recording starts when a user is connected, and ends when the last user
 disconnects. Each recording has its own file, with the date and the time (UTC)
-as its name. SolidVNC shows such a file. On Linux and macOS, only the account of
+as its name. SolidVNC shows such a file. Its name ends with `.svr`. On Linux and macOS, only the account of
 the server can read it. On Windows, the directory selects who can read it. The
 file has no encryption, and the server does not remove old files.
 
