@@ -187,20 +187,7 @@ std::string programPath() {
  * @param arguments  The arguments after "netsh advfirewall firewall".
  */
 void changeFirewall(const std::string& arguments) {
-    char system[MAX_PATH] = {};
-    GetSystemDirectoryA(system, MAX_PATH);
-    const std::string program = std::string(system) + "\\netsh.exe";
-    std::string command = "\"" + program + "\" advfirewall firewall " + arguments;
-    STARTUPINFOA startup{};
-    startup.cb = sizeof startup;
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessA(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                        &startup, &process)) {
-        throw windowsError("netsh");
-    }
-    CloseHandle(process.hThread);
-    const Handle owner(process.hProcess);
-    WaitForSingleObject(owner.get(), 30000);
+    runSystemProgram("netsh.exe", "advfirewall firewall " + arguments, std::chrono::seconds(30));
 }
 
 /** Permit a service to press Ctrl+Alt+Delete, if the administrator made no other decision. */

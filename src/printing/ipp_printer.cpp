@@ -164,6 +164,14 @@ std::string randomName() {
     return result;
 }
 
+std::string randomId() {
+    std::string result = randomName();
+    result[12] = '4';
+    result[16] = '8';
+    for (const std::size_t position : {20, 16, 12, 8}) result.insert(position, 1, '-');
+    return result;
+}
+
 IppPrinter::IppPrinter(std::string directory, Receiver receiver)
     : directory_(std::move(directory)), receiver_(std::move(receiver)), listener_({"127.0.0.1", 0}) {
     makeDirectory(directory_);
@@ -434,6 +442,10 @@ void IppPrinter::describePrinter(const IppMessage& request, IppMessage& answer) 
     group.add("printer-name", IppTag::Name, {"SolidVNC"});
     group.add("printer-info", IppTag::Text, {printer.name.empty() ? "SolidVNC" : printer.name});
     group.add("printer-make-and-model", IppTag::Text, {"SolidVNC Remote Printer"});
+    // Windows uses these values to find the driver for all printers.
+    group.add("printer-device-id", IppTag::Text, {"MFG:SolidVNC;MDL:Remote Printer;CMD:" + std::string(printer.accepts(PrintFormat::Pdf) ? "PDF," : "") + "PWGRaster;"});
+    group.add("printer-uuid", IppTag::Uri, {"urn:uuid:" + id_});
+    keywords("ipp-features-supported", {"ipp-everywhere"});
     group.add("printer-state", {IppValue::integer(!ready ? 5 : busy ? 4 : 3, IppTag::Enum)});
     keywords("printer-state-reasons", {ready ? "none" : "offline-report"});
     group.add("printer-is-accepting-jobs", {IppValue::boolean(ready)});

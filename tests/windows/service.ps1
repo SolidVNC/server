@@ -169,6 +169,26 @@ $received = Join-Path $env:USERPROFILE 'Downloads\solidvnc-test.bin'
 Confirm-That (Test-Path $received) 'The user does not have the file.'
 Confirm-That ((Get-FileHash $received).Hash -eq (Get-FileHash $file).Hash) 'The file is different.'
 
+# Print on the printer of the client, as a PDF file and as pictures.
+foreach ($format in 'pdf', 'images') {
+    $log = Join-Path $env:TEMP "solidvnc-print-$format.txt"
+    $client = Start-Process "$programs\sendkeys.exe" "127.0.0.1::$port", "printer=$format", 'files=1' -NoNewWindow -PassThru -RedirectStandardOutput $log
+    foreach ($i in 1..100) {
+        $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
+        if ($printer) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    $printer | Format-List Name, DriverName, PortName, Comment, PrinterStatus | Out-Host
+    Confirm-That $printer 'The user does not add a printer.'
+    'The first line of the document' | Out-Printer -Name $printer.Name
+    $client.WaitForExit()
+    Get-PrintJob -PrinterName $printer.Name -ErrorAction SilentlyContinue | Format-List Id, DocumentName, JobStatus | Out-Host
+    $text = Get-Content $log
+    $text | Out-Host
+    Confirm-That (($text -join "`n") -match '(?m)^print .*(pdf|images), 1 copies') "The client did not get the document ($format)."
+}
+Confirm-That (($text -join "`n") -match 'not empty') 'The page images are empty.'
+
 rundll32.exe user32.dll,LockWorkStation
 Confirm-That (Wait-HelperOwner SYSTEM) 'The helper on the lock screen has the wrong account.'
 Start-Sleep 3

@@ -11,12 +11,6 @@
 
 namespace solidvnc::server {
 
-/** Closes a Windows handle. */
-struct HandleCloser {
-    void operator()(HANDLE handle) const { CloseHandle(handle); }
-};
-using Handle = std::unique_ptr<void, HandleCloser>;
-
 /**
  * One end of a pipe in two directions.
  *

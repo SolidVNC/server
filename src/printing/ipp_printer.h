@@ -33,6 +33,9 @@ struct ReceivedDocument {
 /** Make a file name that no person can guess. */
 std::string randomName();
 
+/** Make the text of a random UUID of version 4 (RFC 9562). */
+std::string randomId();
+
 /** Receives print jobs. All threads can use an object of this class. */
 class IppPrinter {
 public:
@@ -145,6 +148,7 @@ private:
 
     const std::string directory_;
     const Receiver receiver_;
+    const std::string id_ = randomId();  ///< A UUID of version 4.
     const std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     TcpListener listener_;
     std::mutex mutex_;  ///< Protects the values below.

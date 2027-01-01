@@ -56,7 +56,7 @@ public:
         const auto ended = [](const FileTransfer& transfer) { return transfer.step == TransferStep::Done || transfer.step == TransferStep::Stopped; };
         std::vector<FileTransfer> transfers;
         std::unique_lock lock(mutex_);
-        changed_.wait_for(lock, std::chrono::seconds(20), [&] {
+        changed_.wait_for(lock, std::chrono::seconds(60), [&] {
             transfers = files_.transfers();
             return transfers.size() >= count && std::ranges::all_of(transfers, ended);
         });

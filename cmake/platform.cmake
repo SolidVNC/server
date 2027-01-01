@@ -8,7 +8,7 @@
 
 if(WIN32)
   set(SOLIDVNC_PLATFORM_SOURCES src/platform/windows.cpp src/platform/dxgi.cpp
-    src/platform/windows_queue.cpp src/platform/windows_sound.cpp)
+    src/platform/windows_program.cpp src/platform/windows_queue.cpp src/platform/windows_sound.cpp)
   set(SOLIDVNC_PLATFORM_LIBRARIES user32 gdi32 advapi32 ole32)
   return()
 endif()

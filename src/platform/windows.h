@@ -3,12 +3,20 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
+
+/** Closes a Windows handle. */
+struct HandleCloser {
+    void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+using Handle = std::unique_ptr<void, HandleCloser>;
 
 /**
  * Get a function that old versions of Windows do not have.
@@ -39,6 +47,28 @@ std::wstring systemToWide(const std::string& text);
  * @param text  The text.
  */
 std::string wideToSystem(const std::wstring& text);
+
+/**
+ * Tell if this Windows is a version or later.
+ * @param major  The major version.
+ * @param build  The minimum build number, for Windows 10 and 11.
+ */
+bool isWindows(DWORD major, DWORD build = 0);
+
+/** The result of a program. */
+struct ProgramResult {
+    std::optional<DWORD> code;  ///< The exit code, or nothing if the program did not end.
+    std::string output;         ///< The start of its text.
+};
+
+/**
+ * Start a program of Windows without a window, and wait for its end.
+ * @param path       The path in the system directory, for example "netsh.exe".
+ * @param arguments  The arguments, as one text.
+ * @param timeout    The maximum time. Then the function stops the program.
+ * @throws std::runtime_error  The program cannot start.
+ */
+ProgramResult runSystemProgram(const std::string& path, const std::string& arguments, std::chrono::milliseconds timeout);
 
 /** Make the capture method that uses DirectX. It needs Windows 8 or later. */
 std::unique_ptr<ScreenCapture> makeDxgiCapture();
