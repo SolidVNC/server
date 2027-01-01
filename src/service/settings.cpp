@@ -89,6 +89,9 @@ const std::vector<SettingInfo>& settingTable() {
         {"router-port", &S::routerPort, "Ask the router to open a port, for connections from the internet."},
         {"record", &S::record, "Record each session to a file. The connected users see that."},
         {"record-directory", &S::recordDirectory, "The directory for the recordings. Empty uses \"recordings\" beside this file."},
+        {"own-desktop", &S::ownDesktop, "In service mode on Linux, give each user an own desktop. Off shares the monitor."},
+        {"desktop-size", &S::desktopSize, "The size of a new own desktop, for example 1280x800."},
+        {"desktop-command", &S::desktopCommand, "The command that starts the programs of an own desktop. Empty uses the standard desktop."},
         {"password", &S::password, "Permit a user name with a password. Off permits only single sign-on."},
         {"kerberos", &S::kerberos, "Permit single sign-on with an account of a Windows domain or a Kerberos realm."},
         {"openid-issuer", &S::openIdIssuer, "The https address of the account service for OpenID Connect. Empty is off."},
@@ -140,6 +143,7 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
     if (!changed.openIdIssuer.empty() && !changed.openIdIssuer.starts_with("https://")) {
         throw SettingError("The setting \"openid-issuer\" must start with https://.");
     }
+    static_cast<void>(parseDesktopSize(changed.desktopSize));
     settings = std::move(changed);
 }
 
@@ -166,6 +170,21 @@ std::string getSetting(const ServerSettings& settings, const SettingInfo& info) 
 
 std::string getSetting(const ServerSettings& settings, std::string_view name) {
     return getSetting(settings, findSetting(name));
+}
+
+DesktopSize parseDesktopSize(std::string_view text) {
+    constexpr int kMinimum = 320;
+    constexpr int kMaximum = 8192;
+    DesktopSize size{0, 0};
+    const char* const end = text.data() + text.size();
+    const auto width = std::from_chars(text.data(), end, size.width);
+    if (width.ec == std::errc{} && width.ptr != end && *width.ptr == 'x') {
+        const auto height = std::from_chars(width.ptr + 1, end, size.height);
+        const auto good = [](int length) { return length >= kMinimum && length <= kMaximum; };
+        if (height.ec == std::errc{} && height.ptr == end && good(size.width) && good(size.height)) return size;
+    }
+    throw SettingError("The setting \"desktop-size\" must be a width and a height from " + std::to_string(kMinimum) + " to " +
+                       std::to_string(kMaximum) + ", for example 1280x800.");
 }
 
 ServerSettings parseSettings(std::string_view text) {

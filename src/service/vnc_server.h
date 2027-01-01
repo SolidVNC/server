@@ -1,82 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
-#include <atomic>
-#include <functional>
+#include <condition_variable>
 #include <list>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "activity_log.h"
+#include "desktop_source.h"
 #include "gatekeeper.h"
-#include "printing/print_desk.h"
-#include "printing/print_feed.h"
-#include "session_recorder.h"
 #include "settings.h"
-#include "shared_desktop.h"
 #include "single_sign_on.h"
-#include "sound_feed.h"
+#include "workplace.h"
 #include "solidvnc/base/tcp_listener.h"
 #include "solidvnc/files/file_exchange.h"
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
 
-/** A connected user. */
-struct GuestInfo {
-    int number;  ///< The number of the connection.
-    std::string user;
-    std::string address;
-    Feature features = Feature::None;  ///< The functions between two SolidVNC computers that the user has.
-    PeerNumber filePeer = 0;           ///< The number of the connection at the file exchange.
-    bool records = false;              ///< The user records the session.
-    Printer printer{};                 ///< The printer of the user. Its name is empty if there is none.
-};
-
-/** Receives the events that a window shows. All threads of the server can call the functions. */
-class ServerObserver {
-public:
-    virtual ~ServerObserver() = default;
-
-    /** A user connected or disconnected. */
-    virtual void onGuestsChanged() = 0;
-
-    /**
-     * There is a message for the person at the computer.
-     * @param text  The message.
-     */
-    virtual void onNotice(const std::string& text) = 0;
-
-    /**
-     * A user wrote a chat message.
-     * @param text    The UTF-8 text.
-     * @param sender  The name of the user.
-     * @return False if the person at the computer cannot see it.
-     */
-    virtual bool onChat(const std::string& text, const std::string& sender) = 0;
-
-    /**
-     * The file transfers changed.
-     * @param transfers  The transfers that did not end.
-     */
-    virtual void onTransfers(const std::vector<FileTransfer>& transfers) = 0;
-};
-
 /**
  * Accepts connections, and gives each one a session.
  *
- * All sessions share one desktop. Each session has its own thread.
+ * All sessions share one desktop, or each user has an own desktop. Each
+ * session has its own thread.
  */
-class VncServer : private SharedDesktop::Listener, private FileExchangeListener {
+class VncServer {
 public:
     static constexpr std::size_t kMaxConnections = 32;  ///< The limit protects the memory of the computer.
 
     /**
-     * Start to listen. The server accepts connections after start().
+     * Start to listen, and share one desktop. The server accepts connections in run().
      * @param settings     The settings.
      * @param platform     The computer. It must exist longer than this object.
      * @param doorway      Examines the users. It must exist longer than this object.
@@ -90,7 +46,15 @@ public:
     VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
               const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
               ServerObserver* observer = nullptr);
-    ~VncServer() override;
+
+    /**
+     * Start to listen, and give each user an own desktop. The other parameters are the same.
+     * @param desktops  Makes the desktops. It must exist longer than this object.
+     */
+    VncServer(const ServerSettings& settings, DesktopSource& desktops, Doorway& doorway,
+              const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
+              ServerObserver* observer = nullptr);
+    ~VncServer();
     VncServer(const VncServer&) = delete;
     VncServer& operator=(const VncServer&) = delete;
 
@@ -134,20 +98,24 @@ public:
      */
     void record(bool on);
 
-    /** Tell if the server records the session. */
-    bool records() { return recorder_.active(); }
+    /** Tell if the server records a session. */
+    bool records();
 
 private:
     class Guest;
+    struct Place;
 
-    void onProblem(const std::string& problem) override;
-    void onClipboard(const std::string& text, SharedDesktop::User author) override;
-    void onTransfersChanged() override;
+    /**
+     * Prepare the parts that the two modes have in common. The parameters are the same as above.
+     * @param desktops  Makes the desktops, or null for one shared desktop.
+     */
+    VncServer(const ServerSettings& settings, DesktopSource* desktops, Doorway& doorway,
+              const tls::Credentials& credentials, ActivityLog& log, const std::string& name, ServerObserver* observer);
 
     /** Accept connections until stop(). */
     void acceptGuests();
 
-    /** Remove the sessions that ended, and stop the idle ones, until stop(). */
+    /** Remove the sessions and the workplaces that ended, and stop the idle sessions, until stop(). */
     void watchGuests();
 
     /**
@@ -157,122 +125,45 @@ private:
     void welcome(std::unique_ptr<TcpStream> stream);
 
     /**
-     * Show a message to the person at the computer, if the settings say so.
-     * @param visitor  The user.
-     * @param event    The event, for example "connected".
+     * Get the workplace for a user, and make it if necessary. Call leave() at the end.
+     * @param account  The user.
+     * @throws NotAvailable  The user cannot have a desktop, or the server stops.
      */
-    void tellPerson(const Visitor& visitor, const std::string& event);
+    Place& enter(const Account& account);
 
     /**
-     * Show a message to the person at the computer, if the settings say so.
-     * @param text  The message.
+     * Tell that a session does not use a workplace now. After the last session, an own workplace ends.
+     * @param place  The workplace.
      */
-    void tellPerson(const std::string& text);
+    void leave(Place& place);
 
     /**
-     * Write the end of a file transfer to the log.
-     * @param transfer  The transfer.
+     * End the own workplaces that have no sessions. The desktops of the users continue.
+     * @param lock  The lock for mutex_. The function does not keep it while it waits.
      */
-    void onTransferEnded(const FileTransfer& transfer);
+    void removePlaces(std::unique_lock<std::mutex>& lock);
 
-    /**
-     * Send the chat message of a user to the other users and to the person at the computer.
-     * @param author  The user.
-     * @param text    The UTF-8 text.
-     */
-    void passChat(Guest& author, const std::string& text);
-
-    /**
-     * Add a user to the list of the connected users.
-     * @param guest  The user.
-     */
-    void addPresent(GuestInfo guest);
-
-    /**
-     * Remove a user from the list of the connected users.
-     * @param number  The number of the connection.
-     */
-    void removePresent(int number);
-
-    /** Tell about a change of present_, and record the sound if a user hears it. */
-    void presentChanged();
-
-    /**
-     * Send sound to all users who hear it.
-     * @param samples  The samples.
-     */
-    void sendSound(const SoundSamples& samples);
-
-    /**
-     * Remember which functions a user has.
-     * @param number    The number of the connection.
-     * @param features  The functions.
-     */
-    void setFeatures(int number, Feature features);
-
-    /**
-     * Remember if a user records the session, and tell the person at the computer.
-     * @param number  The number of the connection.
-     * @param on      True while the user records.
-     */
-    void setRecords(int number, bool on);
-
-    /**
-     * Keep the printer of a user.
-     * @param number   The number of the connection.
-     * @param printer  The printer.
-     */
-    void setPrinter(int number, const Printer& printer);
-
-    /**
-     * Send a document to the user with the printer.
-     * @param document  The document.
-     * @return False if the user is not connected now.
-     */
-    bool sendPrintJob(const ReceivedDocument& document);
-
-    /**
-     * Start or stop the recording if necessary, and tell the users about it.
-     * Only the thread of watchGuests() calls this function.
-     * @param lock  The lock for mutex_. The function does not keep it while it uses the disk.
-     */
-    void updateRecording(std::unique_lock<std::mutex>& lock);
-
-    /**
-     * Stop the recording.
-     * @param lock  The lock for mutex_. The function does not keep it while it uses the disk.
-     */
-    void stopRecording(std::unique_lock<std::mutex>& lock);
+    /** Get the workplaces that operate. The caller has the lock for mutex_. */
+    std::vector<Workplace*> workplaces();
 
     const ServerSettings settings_;
-    Platform& platform_;
+    DesktopSource* const desktops_;
     Doorway& doorway_;
     const tls::Credentials& credentials_;
     ActivityLog& log_;
+    const std::string name_;
     ServerObserver* const observer_;
     Gatekeeper gate_;
     SingleSignOn singleSignOn_;
     TcpListener listener_;
-    SharedDesktop desktop_;
-    std::mutex mutex_;  ///< Protects the values up to lastNumber_.
+    rfb::ServerScreen noScreen_{{1, 1}, {}};  ///< The picture of a session before its sign-in.
+    std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;
+    std::list<Place> places_;  ///< Only watchGuests() and then run() remove items.
+    Place* shared_ = nullptr;  ///< The workplace for all users, or null if each user has an own one.
     std::list<std::unique_ptr<Guest>> guests_;
     bool stopped_ = false;
-    bool recordWanted_;  ///< Record while a user is connected.
     int lastNumber_ = 0;  ///< The number of the newest connection.
-    std::mutex presentMutex_;
-    std::vector<GuestInfo> present_;  ///< The connected users.
-    std::set<TransferNumber> endedTransfers_;  ///< The transfers in the log. Only the thread of files_ uses it.
-    int receivedFiles_ = 0;                    ///< The files after the last message. Only the thread of files_ uses it.
-
-    SessionRecorder recorder_;
-    std::string recording_;  ///< The file of the recording. Only watchGuests() uses it.
-
-    // The threads of these members use the others.
-    SoundFeed sound_;
-    PrintFeed prints_;
-    PrintDesk* const printDesk_;  ///< files_ owns it.
-    FileExchange files_;
 };
 
 }  // namespace solidvnc::server

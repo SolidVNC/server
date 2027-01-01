@@ -240,6 +240,9 @@ public:
     /** Log off the current user. Programs with unsaved work can stop this. */
     virtual void logOff() = 0;
 
+    /** Get the cause if the desktop ended and does not come back, for example after a log off. If not, the text is empty. */
+    virtual std::string endCause() { return {}; }
+
     /** Tell if the lock screen waits for the password of the user of this program. */
     virtual bool screenLocked() { return false; }
 

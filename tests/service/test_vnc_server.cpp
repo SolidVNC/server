@@ -22,12 +22,12 @@ using Steps = std::vector<std::string>;
 
 namespace {
 
-/** A computer with one user, "alice", and the password "good". */
-class OneUser : public Doorway {
+/** A computer with the users "alice" and "bob", and the password "good". */
+class TwoUsers : public Doorway {
 public:
     std::optional<Account> signIn(const SignInRequest& request) override {
-        if (request.user != "alice" || request.password != "good") return std::nullopt;
-        return Account{"alice", {}};
+        if ((request.user != "alice" && request.user != "bob") || request.password != "good") return std::nullopt;
+        return Account{request.user, {}};
     }
     Permission defaultPermission(const Account&) override { return Permission::Normal; }
     bool someoneLoggedOn() override { return true; }
@@ -93,9 +93,11 @@ public:
      * @param port      The port.
      * @param password  The password.
      * @param files     Receives and sends the files, or null. It must exist longer than the client.
+     * @param user      The name of the user.
      */
-    explicit Client(int port, std::string password = "good", ClientFiles* files = nullptr)
-        : password_(std::move(password)),
+    explicit Client(int port, std::string password = "good", ClientFiles* files = nullptr, std::string user = "alice")
+        : user_(std::move(user)),
+          password_(std::move(password)),
           session_(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(port)}), *this, withFeatures()) {
         if (files != nullptr) joinFiles(files->exchange(), *session_.files(), "server", true);
         result_ = std::async(std::launch::async, [this] { return session_.run(); });
@@ -109,7 +111,7 @@ public:
     using FileExchangeEvents::filePeer;
 
     std::optional<solidvnc::Credentials> onCredentials(const solidvnc::CredentialRequest&) override {
-        return solidvnc::Credentials{"alice", password_};
+        return solidvnc::Credentials{user_, password_};
     }
     bool onIdentity(const solidvnc::ServerIdentity&) override { return true; }
     void onNameChanged(const std::string& value) override {
@@ -123,11 +125,14 @@ public:
         changed_.notify_all();
     }
 
-    /** Wait until the client shows the picture of the fake computer. */
-    bool seesDesktop() {
+    /**
+     * Wait until the client shows the picture of a fake computer.
+     * @param color  The color of the picture.
+     */
+    bool seesDesktop(std::uint32_t color = FakePlatform::kColor) {
         std::unique_lock lock(mutex_);
         return changed_.wait_for(lock, std::chrono::seconds(20), [&] {
-            return color_ == FakePlatform::kColor && size_ == solidvnc::Size{FakePlatform::kWidth, FakePlatform::kHeight};
+            return color_ == color && size_ == solidvnc::Size{FakePlatform::kWidth, FakePlatform::kHeight};
         });
     }
 
@@ -203,6 +208,7 @@ private:
 
     std::mutex mutex_;
     std::condition_variable changed_;
+    const std::string user_;
     std::string password_;
     std::string name_;
     std::string clipboard_;
@@ -282,7 +288,7 @@ public:
     }
 
     FakePlatform platform;
-    OneUser doorway;
+    TwoUsers doorway;
     Observer observer;
     std::string text;
 
@@ -314,6 +320,59 @@ public:
  * @param part  The part.
  */
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != text.npos; }
+
+/** Gives each user a fake computer, whose color tells its number. */
+class FakeDesktops : public DesktopSource {
+public:
+    std::unique_ptr<Platform> open(const Account& account, const ServerSettings&, std::function<void(const std::string&)>) override {
+        if (refuses) throw NotAvailable("There is no desktop.");
+        opened.add(account.name);
+        auto platform = std::make_unique<FakePlatform>();
+        platform->screens = {{"fake", true}};
+        platform->color = color(opened.list().size());
+        last = platform.get();
+        return platform;
+    }
+    void closeAll() override {}
+
+    /**
+     * Get the color of a desktop.
+     * @param number  The number of the desktop, from 1.
+     */
+    static std::uint32_t color(std::size_t number) { return 0x111111 * static_cast<std::uint32_t>(number); }
+
+    StepList opened;  ///< The user of each desktop.
+    std::atomic<bool> refuses{false};
+    std::atomic<FakePlatform*> last{nullptr};
+};
+
+/** A server that gives each user an own desktop. */
+class OwnDesktops {
+public:
+    OwnDesktops() : server_(ownPort(), desktops, doorway_, credentials(), log_, "fake"), thread_([this] { server_.run(); }) {}
+    ~OwnDesktops() {
+        server_.stop();
+        thread_.join();
+    }
+
+    int port() const { return server_.port(); }
+    VncServer& server() { return server_; }
+
+    FakeDesktops desktops;
+
+private:
+    /** Get the settings with a free port. */
+    static ServerSettings ownPort() {
+        ServerSettings settings;
+        settings.port = 0;
+        return settings;
+    }
+
+    TwoUsers doorway_;
+    ActivityLog log_{[](std::string_view) {}};
+    VncServer server_;
+    std::thread thread_;
+};
 
 }  // namespace
 
@@ -731,4 +790,48 @@ TEST_CASE("the server stops while a client is connected") {
     REQUIRE(client.seesDesktop());
     f.stop();
     CHECK(client.result().reason == EndReason::ServerClosed);
+}
+
+TEST_CASE("each user gets an own desktop") {
+    OwnDesktops fixture;
+    Client alice(fixture.port());
+    REQUIRE(alice.seesDesktop(FakeDesktops::color(1)));
+    Client bob(fixture.port(), "good", nullptr, "bob");
+    REQUIRE(bob.seesDesktop(FakeDesktops::color(2)));
+    // The second connection of a user shows the same desktop.
+    Client tablet(fixture.port());
+    REQUIRE(tablet.seesDesktop(FakeDesktops::color(1)));
+    CHECK(fixture.desktops.opened.list() == Steps{"alice", "bob"});
+    CHECK(fixture.server().guests().size() == 3);
+
+    // A message goes only to the same desktop.
+    REQUIRE(alice.features.waitFor(1));
+    REQUIRE(bob.features.waitFor(1));
+    REQUIRE(tablet.features.waitFor(1));
+    REQUIRE(alice.session().sendChat("Hello"));
+    REQUIRE(tablet.chats.waitFor(1));
+    CHECK(bob.chats.list().empty());
+}
+
+TEST_CASE("a log-off ends the connections of this desktop only") {
+    OwnDesktops fixture;
+    Client bob(fixture.port(), "good", nullptr, "bob");
+    REQUIRE(bob.seesDesktop(FakeDesktops::color(1)));
+    {
+        Client alice(fixture.port());
+        REQUIRE(alice.seesDesktop(FakeDesktops::color(2)));
+        fixture.desktops.last.load()->ended = true;
+        alice.result();
+    }
+    // The new desktop starts only after the end of the old connections.
+    Client again(fixture.port());
+    CHECK(again.seesDesktop(FakeDesktops::color(3)));
+    CHECK(fixture.server().guests().size() == 2);
+}
+
+TEST_CASE("a user without a desktop gets the cause") {
+    OwnDesktops fixture;
+    fixture.desktops.refuses = true;
+    Client alice(fixture.port());
+    CHECK(alice.result().message.find("There is no desktop.") != std::string::npos);
 }

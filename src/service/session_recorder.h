@@ -22,8 +22,10 @@ public:
      * Prepare the recorder.
      * @param screen     The picture. It must exist longer than this object.
      * @param directory  The UTF-8 path of the directory for the files.
+     * @param label      The last part of the file names, for example the name of a user, or an empty text.
      */
-    SessionRecorder(rfb::ServerScreen& screen, std::string directory) : screen_(screen), directory_(std::move(directory)) {}
+    SessionRecorder(rfb::ServerScreen& screen, std::string directory, std::string label = {})
+        : screen_(screen), directory_(std::move(directory)), label_(std::move(label)) {}
 
     /**
      * Start a recording.
@@ -57,6 +59,7 @@ public:
 private:
     rfb::ServerScreen& screen_;
     const std::string directory_;
+    const std::string label_;
     std::mutex problemMutex_;  ///< Protects problem_.
     std::string problem_;
     std::mutex mutex_;  ///< Protects recorder_. The thread of the recorder does not use it.

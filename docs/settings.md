@@ -24,6 +24,9 @@ access rules.
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
 | `record` | `off` | Record each session to a file. The connected users see that. Refer to [Recording](server.md#recording). |
 | `record-directory` | empty | The directory for the recordings. If it is empty, this is `recordings` beside the file with the settings, and `/var/lib/solidvnc` for the service on Linux. |
+| `own-desktop` | `off` | In service mode on Linux, give each user an own desktop. Off shares the monitor. Refer to [Own desktops](own-desktops.md). |
+| `desktop-size` | `1280x800` | The size of a new own desktop. Each side has 320 to 8192 pixels. |
+| `desktop-command` | empty | The command that starts the programs of an own desktop. Empty uses the standard desktop of the computer. |
 | `password` | `on` | Permit a user name with a password. Off permits only single sign-on. |
 | `kerberos` | `off` | Permit single sign-on with an account of a Windows domain or a Kerberos realm. Refer to [Single sign-on](access.md#single-sign-on). |
 | `openid-issuer` | empty | The https address of the account service for OpenID Connect. Empty is off. |

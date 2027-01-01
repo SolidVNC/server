@@ -18,6 +18,9 @@ TEST_CASE("the settings file keeps each setting") {
     settings.idleMinutes = 15;
     settings.removeBackground = settings.disableEffects = true;
     settings.lastUser = LastUserAction::LogOff;
+    settings.ownDesktop = true;
+    settings.desktopSize = "1920x1080";
+    settings.desktopCommand = "exec startxfce4";
     CHECK(parseSettings(formatSettings(settings)) == settings);
     CHECK(parseSettings(formatSettings({})) == ServerSettings{});
 }
@@ -34,6 +37,15 @@ TEST_CASE("an incorrect line stops the server") {
         CAPTURE(line);
         CHECK_THROWS_WITH_AS(parseSettings("\n" + std::string(line)),
                              doctest::Contains("Line 2:"), SettingError);
+    }
+}
+
+TEST_CASE("the size of a desktop has limits") {
+    CHECK(parseDesktopSize("1920x1080").width == 1920);
+    CHECK(parseDesktopSize("1920x1080").height == 1080);
+    for (const char* text : {"", "1920", "1920x", "x1080", "319x480", "8193x480", "1920x1080x24", "1920 x 1080", "-640x480"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parseSettings("desktop-size=" + std::string(text)), SettingError);
     }
 }
 
