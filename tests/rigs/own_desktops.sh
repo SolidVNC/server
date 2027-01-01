@@ -113,12 +113,23 @@ change() {
 #   $1  The user.
 screen_of() { pgrep -u "$1" -x Xvfb; }
 
+# Tell if the system has a session for the own desktop of a user. It has no seat,
+# because no monitor shows it.
+#   $1  The user.
+has_session() {
+  local session
+  for session in $(loginctl list-sessions --no-legend | awk -v user="$1" '$3 == user { print $1 }'); do
+    if [ "$(loginctl show-session "$session" -p Type -p Seat --value | xargs)" = x11 ]; then return; fi
+  done
+  return 1
+}
+
 # Tell if a user can open a desktop with the variables of its programs.
 #   $1  The user.
 #   $2  The owner of the desktop.
 can_open() {
   local variables
-  mapfile -t variables < <(tr '\0' '\n' <"/proc/$(pgrep -u "$2" -x xterm)/environ" | grep -E '^(DISPLAY|XAUTHORITY)=')
+  mapfile -t variables < <(tr '\0' '\n' <"/proc/$(pgrep -u "$2" -x tee)/environ" | grep -E '^(DISPLAY|XAUTHORITY)=')
   [ "${#variables[@]}" = 2 ] || fail 'The programs of the desktop do not have its address.'
   runuser -u "$1" -- env "${variables[@]}" xset q >/dev/null 2>&1
 }
@@ -163,8 +174,7 @@ can_open "$first" "$first" || fail 'A user cannot open the own desktop.'
 if has_systemd; then
   loginctl list-sessions --no-legend
   for user in "$first" "$second"; do
-    session=$(loginctl list-sessions --no-legend | awk -v user="$user" '$3 == user { print $1 }' | head -n 1)
-    [ "$(loginctl show-session "$session" -p Type --value)" = x11 ] || fail "The system has no session for $user."
+    has_session "$user" || fail "The system has no session for $user."
   done
 fi
 if can_open "$second" "$first"; then fail 'A user can open the desktop of a different user.'; fi
