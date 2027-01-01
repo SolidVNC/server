@@ -89,12 +89,26 @@ END
 echo '== Strangers use all connections'
 python3 - $port >"$work/strangers" <<'END' & programs+=($!)
 import socket, sys, time
-streams = [socket.create_connection(("127.0.0.1", int(sys.argv[1])), 30) for _ in range(200)]
+address = ("127.0.0.1", int(sys.argv[1]))
+# This connection is the oldest one, but it comes from a different computer.
+other = socket.create_connection(address, 30)
+other.recv(100)
+streams = [socket.create_connection(address, 30, ("127.0.0.2", 0)) for _ in range(200)]
+# The server closes a connection with an end or a reset. An open connection gives no data.
+other.settimeout(3)
+try:
+    other.recv(100)
+    print("closed", flush=True)
+except TimeoutError:
+    print("open", flush=True)
+except OSError:
+    print("closed", flush=True)
 print("ready", flush=True)
 time.sleep(60)
 END
 strangers=$!
 for _ in {1..300}; do grep -qs ready "$work/strangers" && break; sleep 0.1; done
+grep -q open "$work/strangers" || fail 'Strangers stop a connection from a different computer.'
 connect last || fail 'Strangers stop the user.'
 kill "$strangers"
 measure after
