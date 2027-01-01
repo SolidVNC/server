@@ -116,6 +116,7 @@ public:
     }
 
     std::string permission() const override { return permission_; }
+    bool opensWithoutQuestion() const override { return hasPortalPermission(); }
     bool hasClipboard() const override { return clipboard_; }
 
     void listenToClipboard(ClipboardListener listener) override {
@@ -387,6 +388,8 @@ public:
     ~MutterSession() override { close(); }
 
     std::string permission() const override { return "no prompt"; }
+    bool opensWithoutQuestion() const override { return true; }
+    void rest() override { close(); }
 
     void sendKey(std::uint32_t keysym, bool down) override {
         notify("NotifyKeyboardKeysym", g_variant_new("(ub)", keysym, down));

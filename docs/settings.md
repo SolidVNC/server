@@ -22,6 +22,9 @@ access rules.
 | `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
 | `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
+| `gateway` | empty | The address of a SolidVNC gateway. Clients can then connect with a code. Empty is off. Refer to [Connect with a code](gateway.md). |
+| `gateway-key` | empty | The access key of the gateway, if it has one. Only an administrator can see it. |
+| `gateway-signature` | empty | The signature of the gateway that an administrator accepted. |
 | `record` | `off` | Record each session to a file. The connected users see that. Refer to [Recording](server.md#recording). |
 | `record-directory` | empty | The directory for the recordings. If it is empty, this is `recordings` beside the file with the settings, and `/var/lib/solidvnc` for the service on Linux. |
 | `own-desktop` | `off` | In service mode on Linux, give each user an own desktop. Off shares the monitor. Refer to [Own desktops](own-desktops.md). |

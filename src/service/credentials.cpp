@@ -4,6 +4,8 @@
 #include <stdexcept>
 
 #include "solidvnc/base/files.h"
+#include "solidvnc/p2p/gateway.h"
+#include "text.h"
 
 namespace solidvnc::server {
 
@@ -21,6 +23,17 @@ tls::Credentials loadCredentials(const std::string& directory, const std::string
     writeFile(keyFile, credentials.keyPem(), FileAccess::Owner);
     writeFile(certificateFile, credentials.certificatePem());
     return credentials;
+}
+
+std::string loadGatewaySecret(const std::string& directory) {
+    const std::string file = joinPath(directory, "gateway.key");
+    if (const auto text = readFile(file)) {
+        std::string secret(trim(*text));
+        if (!secret.empty()) return secret;
+    }
+    const std::string secret = p2p::createGatewaySecret();
+    writeFile(file, secret + "\n", FileAccess::Owner);
+    return secret;
 }
 
 }  // namespace solidvnc::server

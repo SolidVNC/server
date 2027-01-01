@@ -17,4 +17,10 @@ namespace solidvnc::server {
  */
 tls::Credentials loadCredentials(const std::string& directory, const std::string& name);
 
+/**
+ * Get the secret that gives this computer its permanent code at a gateway. The first call makes it.
+ * @param directory  The directory with the file "gateway.key".
+ */
+std::string loadGatewaySecret(const std::string& directory);
+
 }  // namespace solidvnc::server

@@ -73,11 +73,7 @@ void ServerHost::serve(const ServerSettings& settings, Desktop& desktop, Doorway
         const std::scoped_lock lock(mutex_);
         server_ = &server;
     }
-    if (settings.routerPort && settings.encryption != Encryption::Optional) {
-        auto router = std::make_unique<PortKeeper>(static_cast<std::uint16_t>(port()), [this] { onGuestsChanged(); });
-        const std::scoped_lock lock(mutex_);
-        router_ = std::move(router);
-    }
+    openWays(settings, server);
     setProblem({});
     onStarted();
     std::atomic<bool> ended{false};
@@ -89,12 +85,31 @@ void ServerHost::serve(const ServerSettings& settings, Desktop& desktop, Doorway
     ended = true;
     watcher.join();
     std::unique_ptr<PortKeeper> router;
+    std::unique_ptr<GatewayDoor> gateway;
     {
         const std::scoped_lock lock(mutex_);
         server_ = nullptr;
         router = std::move(router_);
+        gateway = std::move(gateway_);
     }
-    // The end of the router object can use some time, thus the state must stay available.
+    // The end of these objects can use some time, thus the state must stay available.
+}
+
+void ServerHost::openWays(const ServerSettings& settings, VncServer& server) {
+    // Without encryption, a stranger on the internet could read the password.
+    if (settings.encryption == Encryption::Optional) return;
+    const auto changed = [this] { onGuestsChanged(); };
+    std::unique_ptr<PortKeeper> router;
+    std::unique_ptr<GatewayDoor> gateway;
+    if (settings.routerPort) router = std::make_unique<PortKeeper>(static_cast<std::uint16_t>(port()), changed);
+    if (!settings.gateway.empty()) {
+        gateway = std::make_unique<GatewayDoor>(
+            GatewaySettings{parseGateway(settings.gateway), settings.gatewayKey, settings.gatewaySignature, loadGatewaySecret(directory_)},
+            changed, [&server](std::unique_ptr<Stream> stream) { server.welcome(std::move(stream), "gateway"); });
+    }
+    const std::scoped_lock lock(mutex_);
+    router_ = std::move(router);
+    gateway_ = std::move(gateway);
 }
 
 void ServerHost::setProblem(const std::string& problem) {
@@ -127,6 +142,7 @@ ControlMessage ServerHost::state() {
         values.emplace_back(isTailscale(address) ? "tailscale-address" : "address", address);
     }
     addRouter(values);
+    addGateway(values);
     if (server_ && server_->records()) values.emplace_back("recording", "on");
     for (const GuestInfo& guest : guests) {
         values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
@@ -150,10 +166,32 @@ void ServerHost::addRouter(std::vector<std::pair<std::string, std::string>>& val
     }
 }
 
-ControlMessage ServerHost::settings() {
+void ServerHost::addGateway(std::vector<std::pair<std::string, std::string>>& values) const {
+    if (current_.gateway.empty()) return;
+    values.emplace_back("gateway", current_.gateway);
+    if (current_.encryption == Encryption::Optional) {
+        values.emplace_back("gateway-problem", "The server does not use the gateway, because the encryption is optional.");
+    } else if (gateway_) {
+        const auto [state, stranger] = gateway_->status();
+        if (!state.permanentCode.empty()) values.emplace_back("code", p2p::formatGatewayCode(state.permanentCode));
+        if (!state.oneTimeCode.empty()) values.emplace_back("one-time-code", p2p::formatGatewayCode(state.oneTimeCode));
+        if (!state.problem.empty()) values.emplace_back("gateway-problem", state.problem);
+        if (stranger) {
+            values.emplace_back("new-gateway-signature", stranger->fingerprint);
+            values.emplace_back("new-gateway-catchphrase", stranger->catchphrase);
+        }
+    }
+}
+
+ControlMessage ServerHost::settings(bool administrator) {
     const ServerSettings settings = load();
     ControlMessage message{"settings", {}};
-    for (const SettingInfo& info : settingTable()) message.values.emplace_back(info.name, getSetting(settings, info));
+    for (const SettingInfo& info : settingTable()) {
+        std::string value = getSetting(settings, info);
+        // A window can send only the values that the person changed. Thus the stars do not become the new value.
+        if (info.secret && !administrator && !value.empty()) value = "********";
+        message.values.emplace_back(info.name, std::move(value));
+    }
     return message;
 }
 
@@ -162,6 +200,8 @@ void ServerHost::change(const ControlMessage& change) {
     ServerSettings settings = loadSettings(directory_);
     const ServerSettings old = settings;
     for (const auto& [name, value] : change.values) setSetting(settings, name, value);
+    // The certificate belongs to the old gateway. A command can change the two values together.
+    if (settings.gateway != old.gateway && settings.gatewaySignature == old.gatewaySignature) settings.gatewaySignature.clear();
     if (settings == old) return;
     writeFile(joinPath(directory_, "server.conf"), formatSettings(settings), FileAccess::Owner);
     log_.add({Activity::SettingsChanged, "", "", ""});
@@ -192,6 +232,12 @@ void ServerHost::record(bool on) {
     const std::scoped_lock lock(mutex_);
     if (!server_) throw std::runtime_error("The server does not operate now.");
     server_->record(on);
+}
+
+void ServerHost::useOneTimeCode(bool on) {
+    const std::scoped_lock lock(mutex_);
+    if (!gateway_) throw std::runtime_error("The server does not use a gateway.");
+    gateway_->useOneTimeCode(on);
 }
 
 void ServerHost::sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) {

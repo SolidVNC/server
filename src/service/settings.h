@@ -7,6 +7,8 @@
 #include <variant>
 #include <vector>
 
+#include "solidvnc/base/endpoint.h"
+
 namespace solidvnc::server {
 
 /** When the person at the computer must accept a connection. */
@@ -46,6 +48,9 @@ struct ServerSettings {
     std::string openIdIssuer;   ///< The address of the account service.
     std::string openIdClient;   ///< The number of SolidVNC at the account service.
     std::string openIdSecret;   ///< Some services need it. All clients get it.
+    std::string gateway;           ///< The address of the gateway, or empty.
+    std::string gatewayKey;
+    std::string gatewaySignature;  ///< The fingerprint of the gateway that the administrator accepted.
     bool ownDesktop = false;    ///< Each user gets a desktop that no monitor shows.
     std::string desktopSize = "1280x800";
     std::string desktopCommand;  ///< If it is empty, the distribution selects the programs.
@@ -75,6 +80,7 @@ struct SettingInfo {
     const char* help;
     int minimum = 0;  ///< The limits of a number.
     int maximum = 0;
+    bool secret = false;  ///< Only an administrator can see the value.
 };
 
 /** Get all of the settings. */
@@ -103,6 +109,13 @@ std::string getSetting(const ServerSettings& settings, const SettingInfo& info);
  * @throws SettingError  There is no such setting.
  */
 std::string getSetting(const ServerSettings& settings, std::string_view name);
+
+/**
+ * Read the address of the gateway.
+ * @param text  The address, for example "gateway.example.com" or "gateway.example.com::5990".
+ * @throws SettingError  The text is not correct.
+ */
+Endpoint parseGateway(const std::string& text);
 
 /** The width and the height of an own desktop. */
 struct DesktopSize {

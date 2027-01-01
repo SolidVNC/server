@@ -11,6 +11,7 @@
 #include "router/port_keeper.h"
 #include "service/activity_log.h"
 #include "service/gatekeeper.h"
+#include "service/gateway_door.h"
 #include "service/seat.h"
 #include "service/settings.h"
 #include "service/vnc_server.h"
@@ -90,13 +91,14 @@ protected:
 
 private:
     ControlMessage state() override;
-    ControlMessage settings() override;
+    ControlMessage settings(bool administrator) override;
     void change(const ControlMessage& change) override;
     void disconnect(int guest) override;
     void stop() override;
     void chat(const std::string& text) override;
     void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) override;
     void record(bool on) override;
+    void useOneTimeCode(bool on) override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
     bool onChat(const std::string& text, const std::string& sender) override;
@@ -113,6 +115,19 @@ private:
      * @param values  The values of the state.
      */
     void addRouter(std::vector<std::pair<std::string, std::string>>& values) const;
+
+    /**
+     * Add the codes, or the problem of the gateway, to the state.
+     * @param values  The values of the state.
+     */
+    void addGateway(std::vector<std::pair<std::string, std::string>>& values) const;
+
+    /**
+     * Open the ways from the internet that the settings permit.
+     * @param settings  The settings.
+     * @param server   The server. It must exist longer than the ways.
+     */
+    void openWays(const ServerSettings& settings, VncServer& server);
 
     /** Tell if the server must stop now. */
     bool mustEnd() const { return mustStop() || again_; }
@@ -135,6 +150,7 @@ private:
     std::string problem_ = "The server starts.";
     VncServer* server_ = nullptr;
     std::unique_ptr<PortKeeper> router_;  ///< Null if the settings do not open the port of the router.
+    std::unique_ptr<GatewayDoor> gateway_;  ///< Null if the settings have no gateway.
     std::unique_ptr<ControlServer> control_;  ///< The last member, because its threads use the others.
 };
 

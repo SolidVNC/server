@@ -6,6 +6,7 @@
 
 #include "access_list.h"
 #include "address_rules.h"
+#include "solidvnc/p2p/gateway.h"
 #include "text.h"
 
 namespace solidvnc::server {
@@ -97,6 +98,9 @@ const std::vector<SettingInfo>& settingTable() {
         {"openid-issuer", &S::openIdIssuer, "The https address of the account service for OpenID Connect. Empty is off."},
         {"openid-client", &S::openIdClient, "The client ID of SolidVNC at the account service."},
         {"openid-secret", &S::openIdSecret, "The client secret, if the account service gives one. All clients can read it."},
+        {"gateway", &S::gateway, "The address of a SolidVNC gateway. Clients can then connect with a code. Empty is off."},
+        {"gateway-key", &S::gatewayKey, "The access key of the gateway, if it needs one.", 0, 0, true},
+        {"gateway-signature", &S::gatewaySignature, "The signature of the gateway that you accepted."},
     };
     return table;
 }
@@ -144,6 +148,7 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
         throw SettingError("The setting \"openid-issuer\" must start with https://.");
     }
     static_cast<void>(parseDesktopSize(changed.desktopSize));
+    if (!changed.gateway.empty()) static_cast<void>(parseGateway(changed.gateway));
     settings = std::move(changed);
 }
 
@@ -170,6 +175,16 @@ std::string getSetting(const ServerSettings& settings, const SettingInfo& info) 
 
 std::string getSetting(const ServerSettings& settings, std::string_view name) {
     return getSetting(settings, findSetting(name));
+}
+
+Endpoint parseGateway(const std::string& text) {
+    try {
+        Endpoint address = parseEndpoint(text, p2p::kGatewayPort);
+        if (!address.host.empty()) return address;
+    } catch (const std::invalid_argument&) {
+        // The message below is better for this setting.
+    }
+    throw SettingError("The setting \"gateway\" must be an address, for example gateway.example.com.");
 }
 
 DesktopSize parseDesktopSize(std::string_view text) {

@@ -67,6 +67,13 @@ public:
     /** Make run() end. Any thread can call this function, but not a signal handler. */
     void stop();
 
+    /**
+     * Start a session for a client that did not come to the TCP port. The address rules do not apply to it.
+     * @param stream   The connection. It needs no encryption, because the session adds it.
+     * @param address  The text that replaces the address, for example in the log. It must have no spaces.
+     */
+    void welcome(std::unique_ptr<Stream> stream, const std::string& address);
+
     /** Get the connected users. */
     std::vector<GuestInfo> guests();
 
@@ -117,12 +124,6 @@ private:
 
     /** Remove the sessions and the workplaces that ended, and stop the idle sessions, until stop(). */
     void watchGuests();
-
-    /**
-     * Start a session for a connection, if the rules permit it.
-     * @param stream  The connection.
-     */
-    void welcome(std::unique_ptr<TcpStream> stream);
 
     /**
      * Get the workplace for a user, and make it if necessary. Call leave() at the end.

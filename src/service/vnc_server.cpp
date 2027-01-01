@@ -111,14 +111,15 @@ class VncServer::Guest : public Workplace::Member, private FileExchangeEvents<rf
 public:
     /**
      * Start the session.
-     * @param server  The server.
-     * @param stream  The connection.
-     * @param number  The number of the connection.
+     * @param server   The server.
+     * @param stream   The connection.
+     * @param address  The address of the client.
+     * @param number   The number of the connection.
      */
-    Guest(VncServer& server, std::unique_ptr<TcpStream> stream, int number)
+    Guest(VncServer& server, std::unique_ptr<Stream> stream, std::string address, int number)
         : server_(server),
           number_(number),
-          address_(stream->remote().host),
+          address_(std::move(address)),
           session_(std::move(stream), server.noScreen_, server.credentials_, *this,
                    protocolOptions(server.settings_, server.singleSignOn_.methods())),
           thread_([this] { operate(); }) {}
@@ -554,7 +555,8 @@ void VncServer::acceptGuests() {
         try {
             auto stream = listener_.accept();
             if (!stream) return;
-            welcome(std::move(stream));
+            const std::string address = stream->remote().host;
+            if (gate_.permitsAddress(address)) welcome(std::move(stream), address);
         } catch (const std::exception& error) {
             // The system can have no more sockets or threads for a short time.
             log_.add({Activity::Problem, {}, {}, error.what()});
@@ -564,16 +566,14 @@ void VncServer::acceptGuests() {
     }
 }
 
-void VncServer::welcome(std::unique_ptr<TcpStream> stream) {
-    const std::string address = stream->remote().host;
-    if (!gate_.permitsAddress(address)) return;
+void VncServer::welcome(std::unique_ptr<Stream> stream, const std::string& address) {
     const std::scoped_lock lock(mutex_);
     if (stopped_) return;
     if (guests_.size() >= kMaxConnections) {
         log_.add({Activity::Refused, address, {}, "There are too many connections."});
         return;
     }
-    guests_.push_back(std::make_unique<Guest>(*this, std::move(stream), ++lastNumber_));
+    guests_.push_back(std::make_unique<Guest>(*this, std::move(stream), address, ++lastNumber_));
 }
 
 void VncServer::watchGuests() {

@@ -43,6 +43,8 @@ protected:
     afx_msg void OnChat() { chat_.open(); }
     afx_msg void OnSendFiles();
     afx_msg void OnRecord();
+    afx_msg void OnCode();
+    afx_msg void OnGateway();
     afx_msg void OnDropFiles(HDROP drop);
     afx_msg void OnSettings();
     afx_msg void OnAbout();
@@ -55,7 +57,7 @@ protected:
 
 private:
     /** The commands that an administrator must permit. */
-    enum class Task { None, Install, Change, Disconnect, Record };
+    enum class Task { None, Install, Change, Disconnect, Record, Code };
 
     /** Show the last state of the server. */
     void showState();
@@ -133,6 +135,7 @@ private:
     ControlMessage transfers_;  ///< The file transfers that did not end.
     bool asked_ = false;     ///< The window asked how to start the server.
     bool expanded_ = false;  ///< The window shows the other addresses.
+    bool newGateway_ = false;  ///< The person changed the gateway, and did not see its signature.
     bool hidden_ = false;    ///< The window is only an icon in the notification area.
     bool tray_ = false;      ///< There is an icon in the notification area.
 

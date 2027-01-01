@@ -89,6 +89,12 @@ public:
     /** Tell how the user gave permission. */
     virtual std::string permission() const { return {}; }
 
+    /** Stop the session if nobody looks at the screen now. The portal keeps its session, because the clipboard needs it. */
+    virtual void rest() {}
+
+    /** Tell if open() can start the session again without a question for the user. */
+    virtual bool opensWithoutQuestion() const = 0;
+
 protected:
     /** Do the first start. */
     virtual void start() = 0;
