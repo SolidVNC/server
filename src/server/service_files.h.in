@@ -10,6 +10,8 @@ inline constexpr char kAgent[] = R"file(@SOLIDVNC_AGENT@)file";
 inline constexpr char kMacSignIn[] = R"file(@SOLIDVNC_PAM_MACOS@)file";
 inline constexpr char kUnit[] = R"file(@SOLIDVNC_UNIT@)file";
 inline constexpr char kDebianSignIn[] = R"file(@SOLIDVNC_PAM_DEBIAN@)file";
+inline constexpr char kDebianDesktop[] = R"file(@SOLIDVNC_PAM_DESKTOP_DEBIAN@)file";
+inline constexpr char kFedoraDesktop[] = R"file(@SOLIDVNC_PAM_DESKTOP_FEDORA@)file";
 inline constexpr char kFedoraSignIn[] = R"file(@SOLIDVNC_PAM_FEDORA@)file";
 
 }  // namespace solidvnc::server::files

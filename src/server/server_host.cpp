@@ -63,10 +63,11 @@ void ServerHost::run(const std::atomic<bool>& stop) {
     control_.reset();
 }
 
-void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorway& doorway) {
+template <class Desktop>
+void ServerHost::serve(const ServerSettings& settings, Desktop& desktop, Doorway& doorway) {
     ServerSettings complete = settings;
     if (complete.recordDirectory.empty()) complete.recordDirectory = recordings_;
-    VncServer server(complete, platform, doorway, credentials(), log_, computerName(), this);
+    VncServer server(complete, desktop, doorway, credentials(), log_, computerName(), this);
     port_ = server.port();
     {
         const std::scoped_lock lock(mutex_);
@@ -254,6 +255,18 @@ void UserHost::onStarted() {
 }
 
 void SeatHost::operate(const ServerSettings& settings) {
+    DesktopSource* const desktops = seat_.desktops();
+    sharesMonitor_ = !settings.ownDesktop;
+    if (settings.ownDesktop) {
+        // Never share the monitor instead, because this is less private.
+        if (!desktops) throw NotAvailable("This system cannot give each user an own desktop. Set own-desktop to off.");
+        ServerSettings changed = settings;
+        // No monitor and no local keyboard is part of an own desktop, and it has no logon screen.
+        changed.blankScreen = changed.blockLocalInput = changed.passSignIn = false;
+        OwnDesktopDoorway doorway;
+        return serve(changed, *desktops, doorway);
+    }
+    if (desktops) desktops->closeAll();
     const auto problem = [this](const std::string& text) { report(text); };
     HelperPlatform platform(settings.directX, problem, [this] { seat_.pressSecureAttention(); });
     const HelperKeeper keeper(seat_, platform, problem);

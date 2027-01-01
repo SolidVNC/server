@@ -1,0 +1,10 @@
+#%PAM-1.0
+# The session of an own desktop of SolidVNC server on Fedora and similar
+# systems. The file solidvnc examined the user before.
+auth     required  pam_permit.so
+account  required  pam_permit.so
+session  required  pam_selinux.so close
+session  optional  pam_loginuid.so
+session  required  pam_selinux.so open
+session  optional  pam_env.so
+session  include   password-auth

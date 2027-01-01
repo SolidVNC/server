@@ -23,13 +23,13 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change, Disconnect, StartRecording, StopRecording };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, Desktop, State, Change, Disconnect, StartRecording, StopRecording };
 
 /** The values from the command line. */
 struct Options {
     Command command = Command::ShareDesktop;
     std::vector<std::pair<std::string, std::string>> settings;
-    std::string connection;  ///< For the helper.
+    std::string connection;  ///< For the helper and the own desktop.
     bool system = false;     ///< For the helper.
 };
 
@@ -60,6 +60,9 @@ Options readOptions(int count, char** arguments) {
             options.system = true;
         } else if (argument.starts_with("--helper=")) {
             options.command = Command::Helper;
+            options.connection = argument.substr(equals + 1);
+        } else if (argument.starts_with("--desktop=")) {
+            options.command = Command::Desktop;
             options.connection = argument.substr(equals + 1);
         } else if (argument.starts_with("--") && equals != argument.npos) {
             options.settings.emplace_back(argument.substr(2, equals - 2), argument.substr(equals + 1));
@@ -128,6 +131,12 @@ int perform(const Options& options) {
         case Command::Uninstall: removeService(); break;
         case Command::Service: return runService();
         case Command::Helper: return runHelper(options.connection, options.system);
+        case Command::Desktop:
+#ifdef __linux__
+            return runDesktop(options.connection);
+#else
+            throw std::runtime_error("This system cannot give each user an own desktop.");
+#endif
         case Command::State: showState(); break;
         case Command::Change: askServer({"change", options.settings}); break;
         case Command::Disconnect: askServer({"disconnect", {{"guest", "0"}}}); break;

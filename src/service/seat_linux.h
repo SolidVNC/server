@@ -3,12 +3,10 @@
 // The monitor of a Linux computer, and the helper programs on its desktops.
 #pragma once
 
+#include "linux_desktops.h"
 #include "seat.h"
 
 namespace solidvnc::server {
-
-/** The number of the file that the helper uses for its connection. */
-inline constexpr int kHelperSocket = 3;
 
 /**
  * Operates in the service, which has the account root.
@@ -30,6 +28,11 @@ public:
      * @param account  The user.
      */
     LogonStep logOn(const SignInRequest& request, const Account& account) override;
+
+    DesktopSource* desktops() override { return &desktops_; }
+
+private:
+    LinuxDesktops desktops_;
 };
 
 }  // namespace solidvnc::server

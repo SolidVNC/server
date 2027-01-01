@@ -70,10 +70,11 @@ protected:
     /**
      * Accept connections until the host must stop, or start the server again.
      * @param settings  The settings.
-     * @param platform  The computer.
+     * @param desktop   The Platform that all users share, or the DesktopSource for own desktops.
      * @param doorway   Examines the users.
      */
-    void serve(const ServerSettings& settings, Platform& platform, Doorway& doorway);
+    template <class Desktop>
+    void serve(const ServerSettings& settings, Desktop& desktop, Doorway& doorway);
 
     /**
      * Write a problem to the log.
@@ -163,7 +164,7 @@ private:
     std::unique_ptr<Platform> platform_;
 };
 
-/** Shares the monitor of the computer, as a service. */
+/** Shares the monitor of the computer, or gives each user an own desktop, as a service. */
 class SeatHost : public ServerHost {
 public:
     /**
@@ -183,10 +184,11 @@ public:
 protected:
     void operate(const ServerSettings& settings) override;
     void onStarted() override { started_(); }
-    bool atComputer(std::uint32_t login) override { return seat_.hasMonitor(login); }
+    bool atComputer(std::uint32_t login) override { return sharesMonitor_ && seat_.hasMonitor(login); }
 
 private:
     Seat& seat_;
+    std::atomic<bool> sharesMonitor_{true};  ///< If not, the person at the monitor cannot chat with the users.
     const std::function<void()> started_;
 };
 

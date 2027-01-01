@@ -100,6 +100,7 @@ public:
 
     std::unique_ptr<PrinterQueue> printerQueue() override { return std::make_unique<Queue>(printers); }
 
+    std::string endCause() override { return ended ? "The desktop ended." : ""; }
     bool screenLocked() override { return locked; }
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
@@ -123,6 +124,8 @@ public:
     PointerStore pointer;  ///< The shape of the mouse pointer.
     StepList steps;
     std::atomic<bool> locked{false};
+    std::atomic<bool> ended{false};  ///< The user logged off, and there is no new desktop.
+    std::uint32_t color = kColor;
     std::atomic<bool> playing{false};  ///< There is a sound device, which plays a tone.
     const std::string downloads;
     StepList messages;
@@ -164,7 +167,7 @@ private:
                 throw NotPermitted("The desktop changed.");
             }
             image.resize(kWidth, kHeight);
-            std::fill_n(image.row(0), kWidth * kHeight, kColor);
+            std::fill_n(image.row(0), kWidth * kHeight, owner_.color);
             image.setMonitors(owner_.monitors);
             return true;
         }

@@ -21,6 +21,15 @@ int runService();
  */
 int runHelper(const std::string& connection, bool system);
 
+#ifdef __linux__
+/**
+ * Operate the own desktop of a user, until the user logs off. The variables of the process tell the user.
+ * @param connection  The connection, as the service wrote it in the command line.
+ * @return The exit code.
+ */
+int runDesktop(const std::string& connection);
+#endif
+
 /** Install the service, and start it. The caller must be an administrator. */
 void installService();
 

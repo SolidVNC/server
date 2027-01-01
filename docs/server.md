@@ -51,11 +51,14 @@ The computer must have systemd and a graphical logon screen.
 3. Write down the catchphrase.
 
 The installation adds the service `solidvnc-server.service`. It also adds the
-file `/etc/pam.d/solidvnc`, if there is none. To see the activity log, use
+files `solidvnc` and `solidvnc-desktop` to `/etc/pam.d`, if there are none. To see the activity log, use
 `journalctl -u solidvnc-server`. `sudo solidvnc-server --uninstall` removes
 the service.
 
 If the monitor shows a text console, the client gets no new picture.
+
+The service can also give each user an own desktop, without a monitor. Refer to
+[Own desktops](own-desktops.md).
 
 ## Install the service on macOS
 

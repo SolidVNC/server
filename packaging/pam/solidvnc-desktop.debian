@@ -1,0 +1,9 @@
+#%PAM-1.0
+# The session of an own desktop of SolidVNC server on Debian and Ubuntu. The
+# file solidvnc examined the user before.
+auth     required  pam_permit.so
+account  required  pam_permit.so
+session  optional  pam_loginuid.so
+session  optional  pam_env.so readenv=1
+session  optional  pam_env.so readenv=1 envfile=/etc/default/locale
+@include common-session

@@ -20,6 +20,7 @@ namespace {
 constexpr char kUnit[] = "solidvnc-server.service";
 constexpr char kUnitFile[] = "/etc/systemd/system/solidvnc-server.service";
 constexpr char kSignInFile[] = "/etc/pam.d/solidvnc";
+constexpr char kDesktopFile[] = "/etc/pam.d/solidvnc-desktop";
 
 constexpr char kDirectory[] = "/etc/solidvnc";
 constexpr char kRecordings[] = "/var/lib/solidvnc";
@@ -28,11 +29,11 @@ constexpr char kSocketDirectory[] = "/var/run/solidvnc";
 /** Get the path of this program. */
 std::string programPath() { return std::filesystem::read_symlink("/proc/self/exe"); }
 
-/** Install the file for PAM, if the distribution did not supply it. */
+/** Install the files for PAM, if the distribution did not supply them. */
 void installSignIn() {
-    if (std::filesystem::exists(kSignInFile)) return;
     const bool debian = std::filesystem::exists("/etc/pam.d/common-auth");
-    writeFile(kSignInFile, debian ? files::kDebianSignIn : files::kFedoraSignIn);
+    if (!std::filesystem::exists(kSignInFile)) writeFile(kSignInFile, debian ? files::kDebianSignIn : files::kFedoraSignIn);
+    if (!std::filesystem::exists(kDesktopFile)) writeFile(kDesktopFile, debian ? files::kDebianDesktop : files::kFedoraDesktop);
 }
 
 }  // namespace

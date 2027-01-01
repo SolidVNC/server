@@ -60,8 +60,54 @@ rfb::ServerOptions protocolOptions(const ServerSettings& settings, const std::ve
 
 }  // namespace
 
+/** A workplace, and the sessions that use it. The mutex of the server protects users and closing. */
+struct VncServer::Place {
+    /**
+     * Prepare the workplace.
+     * @param server    The server.
+     * @param platform  The computer.
+     * @param user      The user of an own desktop, or an empty text for the shared desktop.
+     */
+    Place(VncServer& server, Platform& platform, std::string user)
+        : owner(std::move(user)),
+          workplace(std::make_unique<Workplace>(server.settings_, platform, server.log_, server.name_, owner, server.observer_)) {}
+
+    /**
+     * Prepare the workplace of an own desktop, and operate it in a thread.
+     * @param server    The server.
+     * @param platform  The desktop.
+     * @param user      The user.
+     */
+    Place(VncServer& server, std::unique_ptr<Platform> platform, std::string user) : Place(server, *platform, std::move(user)) {
+        own = std::move(platform);
+        thread = std::thread([this] { workplace->run(); });
+    }
+
+    ~Place() { close(); }
+
+    /** End the workplace. The function waits for its threads, and for the programs that the platform uses. */
+    void close() {
+        if (!workplace) return;
+        workplace->stop();
+        if (thread.joinable()) thread.join();
+        workplace->endRecording();
+        workplace.reset();
+        own.reset();
+    }
+
+    /** Tell if a session can enter. The user of a desktop that ended must wait for a new one. */
+    bool open() const { return !closing && workplace->endCause().empty(); }
+
+    const std::string owner;
+    int users = 0;         ///< The number of sessions.
+    bool closing = false;  ///< No session can enter now.
+    std::unique_ptr<Platform> own;  ///< Null for the shared desktop.
+    std::unique_ptr<Workplace> workplace;
+    std::thread thread;
+};
+
 /** One client, from the first byte to the end of its connection. */
-class VncServer::Guest : private FileExchangeEvents<rfb::ServerListener> {
+class VncServer::Guest : public Workplace::Member, private FileExchangeEvents<rfb::ServerListener> {
 public:
     /**
      * Start the session.
@@ -73,7 +119,7 @@ public:
         : server_(server),
           number_(number),
           address_(stream->remote().host),
-          session_(std::move(stream), server.desktop_.screen(), server.credentials_, *this,
+          session_(std::move(stream), server.noScreen_, server.credentials_, *this,
                    protocolOptions(server.settings_, server.singleSignOn_.methods())),
           thread_([this] { operate(); }) {}
 
@@ -83,65 +129,33 @@ public:
         thread_.join();
     }
 
-    /** Stop the session. The function does not wait. */
-    void stop() { session_.stop(); }
+    void stop() override { session_.stop(); }
 
-    /**
-     * Send the text of the clipboard, if the user has the permission.
-     * @param text    The text.
-     * @param author  The user who sent the text. This user already has it.
-     */
-    void sendClipboard(const std::string& text, SharedDesktop::User author) {
+    void sendClipboard(const std::string& text, SharedDesktop::User author) override {
         if (connected_ && sharesClipboard() && *user_ != author) session_.sendClipboard(text);
     }
 
-    /**
-     * Send a chat message. The function does not wait.
-     * @param text    The text.
-     * @param sender  The user who wrote it, or an empty text for the person at the computer.
-     * @return False if the user cannot chat.
-     */
-    bool sendChat(const std::string& text, const std::string& sender = {}) {
+    bool sendChat(const std::string& text, const std::string& sender = {}) override {
         return connected_ && session_.sendChat(text, sender);
     }
 
-    /**
-     * Send sound. The function does not wait.
-     * @param samples  The samples.
-     */
-    void sendSound(const SoundSamples& samples) {
+    void sendSound(const SoundSamples& samples) override {
         if (connected_) session_.sendSound({SoundCapture::kRate, SoundCapture::kChannels}, samples);
     }
 
-    /**
-     * Send files. The function does not wait.
-     * @param files  The files.
-     * @return False if the user cannot get files.
-     */
-    bool sendFiles(const std::vector<FileToSend>& files) {
+    bool sendFiles(const std::vector<FileToSend>& files) override {
         if (!connected_ || ended_ || !has(session_.features(), Feature::FilesToClient)) return false;
-        for (const FileToSend& file : files) server_.files_.send(filePeer_, file);
+        for (const FileToSend& file : files) workplace().files().send(filePeer_, file);
         return true;
     }
 
-    /**
-     * Send a print job. The function does not wait.
-     * @param file  The document with its settings.
-     * @return False if the user is not connected now.
-     */
-    bool sendPrintJob(const FileToSend& file) {
+    bool sendPrintJob(const FileToSend& file) override {
         if (!connected_ || ended_) return false;
-        server_.files_.send(filePeer_, file);
+        workplace().files().send(filePeer_, file);
         return true;
     }
 
-    /**
-     * Tell the user that the server records the session, or does not record it now.
-     * Call the function again each second, because the server does not know a new client immediately.
-     * @param on  True before the start of the recording, false after its end.
-     * @return True one time if the program of the user possibly does not show it.
-     */
-    bool tellRecording(bool on) {
+    bool tellRecording(bool on) override {
         if (!connected_ || ended_ || recordingTold_ == on) return false;
         if (session_.announceRecording(on) == RecordingNotice::Told || !on) {
             recordingTold_ = on;
@@ -151,14 +165,11 @@ public:
         return recordingTold_ = true;
     }
 
-    /** Tell if the user is connected now. */
-    bool connected() const { return connected_ && !ended_; }
+    bool connected() const override { return connected_ && !ended_; }
 
-    /** Get the name of the user for persons. Use this function only after the user is connected. */
-    const std::string& user() const { return visitor_.account.shownName(); }
+    const std::string& user() const override { return visitor_.account.shownName(); }
 
-    /** Get the number of the connection. */
-    int number() const { return number_; }
+    int number() const override { return number_; }
 
     /** Tell if the session ended. */
     bool ended() const { return ended_; }
@@ -167,16 +178,33 @@ public:
     Clock::duration idleTime() const { return connected_ ? Clock::now() - lastInput_.load() : Clock::duration::zero(); }
 
 private:
+    /** Get the workplace. Use this function only after the sign-in. */
+    Workplace& workplace() const { return *place_->workplace; }
+
+    /**
+     * Refuse the user, and write the cause to the log.
+     * @param cause  The cause. The user also sees it.
+     */
+    rfb::Decision refuse(const std::string& cause) {
+        server_.log_.add({Activity::Refused, address_, visitor_.account.name, cause});
+        return rfb::Decision::refuse(cause);
+    }
+
     /** Operate the session until it ends. */
     void operate() {
         const SessionResult result = session_.run();
         forgetSignIn();
         leaveFiles();
-        if (user_) server_.desktop_.leave(*user_);
+        if (user_) workplace().desktop().leave(*user_);
         if (connected_) {
-            server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
-            server_.removePresent(number_);
-            server_.tellPerson(visitor_, "disconnected");
+            const std::string cause = result.message.empty() ? workplace().endCause() : result.message;
+            server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, cause});
+            workplace().removePresent(number_);
+            workplace().tellPerson(visitor_, "disconnected");
+        }
+        if (place_) {
+            workplace().remove(*this);
+            server_.leave(*place_);
         }
         ended_ = true;
         server_.changed_.notify_all();
@@ -188,9 +216,16 @@ private:
         if (!visitor) return rfb::Decision::refuse("The server did not accept the sign-in.");
         visitor_ = *visitor;
         protection_ = attempt.security().name;
-        joinFiles(server_.files_, session_.files(), user(), true);
+        try {
+            place_ = &server_.enter(visitor_.account);
+        } catch (const std::exception& error) {
+            return refuse(error.what());
+        }
+        workplace().add(*this);
+        session_.setScreen(workplace().desktop().screen());
+        joinFiles(workplace().files(), session_.files(), user(), true);
         filePeer_ = filePeer();
-        session_.permit(featuresOf(visitor_.permission, server_.prints_.available()));
+        session_.permit(featuresOf(visitor_.permission, workplace().prints()));
         return rfb::Decision::accept();
     }
 
@@ -265,10 +300,9 @@ private:
             return rfb::Decision::refuse("The person at the computer did not accept the connection.");
         }
         try {
-            user_ = server_.desktop_.join(visitor_.permission);
+            user_ = workplace().desktop().join(visitor_.permission);
         } catch (const std::exception& error) {
-            server_.log_.add({Activity::Refused, address_, visitor_.account.name, error.what()});
-            return rfb::Decision::refuse(error.what());
+            return refuse(error.what());
         }
         return rfb::Decision::accept();
     }
@@ -280,39 +314,39 @@ private:
         connectTime_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
-        server_.addPresent({number_, user(), address_, session_.features(), filePeer_});
-        server_.tellPerson(visitor_, "connected");
+        workplace().addPresent({number_, user(), address_, session_.features(), filePeer_});
+        workplace().tellPerson(visitor_, "connected");
         server_.changed_.notify_all();
         passSignIn();
     }
 
     void onKey(std::uint32_t keysym, bool down) override {
         lastInput_ = Clock::now();
-        server_.desktop_.key(*user_, keysym, down);
+        workplace().desktop().key(*user_, keysym, down);
     }
 
     void onPointer(solidvnc::Point position, std::uint8_t buttons) override {
         lastInput_ = Clock::now();
-        server_.desktop_.pointer(*user_, {position.x, position.y}, buttons);
+        workplace().desktop().pointer(*user_, {position.x, position.y}, buttons);
     }
 
     void onClipboard(const std::string& text) override {
-        if (sharesClipboard()) server_.desktop_.setClipboard(*user_, text);
+        if (sharesClipboard()) workplace().desktop().setClipboard(*user_, text);
     }
 
     void onFeaturesChanged() override {
         FileExchangeEvents::onFeaturesChanged();
-        server_.setFeatures(number_, session_.features());
+        workplace().setFeatures(number_, session_.features());
     }
 
     void onPrinterChanged(const Printer& printer) override {
         FileExchangeEvents::onPrinterChanged(printer);
-        server_.setPrinter(number_, printer);
+        workplace().setPrinter(number_, printer);
     }
 
-    void onRecordingChanged(bool on) override { server_.setRecords(number_, on); }
+    void onRecordingChanged(bool on) override { workplace().setRecords(number_, on); }
 
-    void onChat(const std::string& text, const std::string&) override { server_.passChat(*this, text); }
+    void onChat(const std::string& text, const std::string&) override { workplace().passChat(*this, text); }
 
     /** Use the password for the logon screen, and then remove it from the memory. */
     void passSignIn() {
@@ -320,7 +354,7 @@ private:
         try {
             server_.doorway_.passSignIn(*signIn_, visitor_.account);
         } catch (const std::exception& error) {
-            server_.onProblem(error.what());
+            workplace().onProblem(error.what());
         }
         forgetSignIn();
     }
@@ -338,6 +372,7 @@ private:
     const int number_;
     const std::string address_;
     Visitor visitor_;
+    Place* place_ = nullptr;  ///< It is null before the sign-in.
     std::string protection_;
     std::optional<SignInRequest> signIn_;  ///< Only until the user is connected.
     std::optional<SharedDesktop::User> user_;
@@ -351,267 +386,121 @@ private:
     std::thread thread_;  ///< The last member, because it uses all of the others.
 };
 
-VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
+VncServer::VncServer(const ServerSettings& settings, DesktopSource* desktops, Doorway& doorway,
                      const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
                      ServerObserver* observer)
     : settings_(settings),
-      platform_(platform),
+      desktops_(desktops),
       doorway_(doorway),
       credentials_(credentials),
       log_(log),
+      name_(name),
       observer_(observer),
       gate_(settings, doorway, log),
       singleSignOn_(settings),
-      listener_({"", static_cast<std::uint16_t>(settings.port)}),
-      desktop_(platform, settings, name, *this),
-      recordWanted_(settings.record),
-      recorder_(desktop_.screen(), settings.recordDirectory),
-      sound_(platform, [this](const SoundSamples& samples) { sendSound(samples); }, [this](const std::string& text) { onProblem(text); }),
-      prints_(platform.printerQueue(), [this](const ReceivedDocument& document) { return sendPrintJob(document); },
-              [this](const std::string& text) { onProblem(text); }),
-      printDesk_(new PrintDesk(platform.fileDesk())),
-      files_(std::unique_ptr<FileDesk>(printDesk_), *this) {
-    for (const std::string& problem : singleSignOn_.problems()) onProblem(problem);
+      listener_({"", static_cast<std::uint16_t>(settings.port)}) {
+    for (const std::string& problem : singleSignOn_.problems()) log_.add({Activity::Problem, {}, {}, problem});
 }
 
-VncServer::~VncServer() {
-    stop();
-    prints_.stop();
+VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway& doorway,
+                     const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
+                     ServerObserver* observer)
+    : VncServer(settings, nullptr, doorway, credentials, log, name, observer) {
+    shared_ = &places_.emplace_back(*this, platform, std::string());
 }
 
-void VncServer::onProblem(const std::string& problem) { log_.add({Activity::Problem, {}, {}, problem}); }
+VncServer::VncServer(const ServerSettings& settings, DesktopSource& desktops, Doorway& doorway,
+                     const tls::Credentials& credentials, ActivityLog& log, const std::string& name,
+                     ServerObserver* observer)
+    : VncServer(settings, &desktops, doorway, credentials, log, name, observer) {}
 
-void VncServer::onClipboard(const std::string& text, SharedDesktop::User author) {
-    const std::scoped_lock lock(mutex_);
-    for (const auto& guest : guests_) guest->sendClipboard(text, author);
-}
+VncServer::~VncServer() { stop(); }
 
-void VncServer::tellPerson(const Visitor& visitor, const std::string& event) {
-    tellPerson(visitor.account.shownName() + " (" + visitor.address + ") " + event + ".");
-}
-
-void VncServer::tellPerson(const std::string& text) {
-    if (!settings_.notify) return;
-    if (observer_) observer_->onNotice(text);
-    try {
-        platform_.notify("SolidVNC", text);
-    } catch (const NotAvailable&) {
-        // On this system, the window with the settings shows the text.
-    } catch (const std::exception& error) {
-        onProblem(error.what());
-    }
-}
-
-void VncServer::addPresent(GuestInfo guest) {
-    {
-        const std::scoped_lock lock(presentMutex_);
-        present_.push_back(std::move(guest));
-    }
-    presentChanged();
-}
-
-void VncServer::removePresent(int number) {
-    {
-        const std::scoped_lock lock(presentMutex_);
-        std::erase_if(present_, [&](const GuestInfo& guest) { return guest.number == number; });
-    }
-    presentChanged();
-}
-
-void VncServer::setFeatures(int number, Feature features) {
-    {
-        const std::scoped_lock lock(presentMutex_);
-        for (GuestInfo& guest : present_) {
-            if (guest.number == number) guest.features = features;
-        }
-    }
-    presentChanged();
-}
-
-void VncServer::setPrinter(int number, const Printer& printer) {
-    {
-        const std::scoped_lock lock(presentMutex_);
-        for (GuestInfo& guest : present_) {
-            if (guest.number == number) guest.printer = printer;
-        }
-    }
-    presentChanged();
-}
-
-bool VncServer::sendPrintJob(const ReceivedDocument& document) {
-    const std::scoped_lock lock(mutex_);
-    const auto guest = std::ranges::find_if(guests_, [&](const auto& item) { return item->number() == document.owner; });
-    if (guest == guests_.end()) return false;
-    printDesk_->expect(document.path);
-    return (*guest)->sendPrintJob({document.path, document.settings.title, document.settings});
-}
-
-void VncServer::presentChanged() {
-    {
-        const std::scoped_lock lock(presentMutex_);
-        // The newest user with a printer gets the print jobs.
-        const auto printing = std::ranges::find_if(present_.rbegin(), present_.rend(), [](const GuestInfo& guest) { return !guest.printer.name.empty(); });
-        if (printing == present_.rend()) {
-            prints_.select({}, 0);
+VncServer::Place& VncServer::enter(const Account& account) {
+    std::unique_lock lock(mutex_);
+    Place* place = shared_;
+    if (!place) {
+        const auto find = [&] { return std::ranges::find(places_, account.name, &Place::owner); };
+        // The old workplace of the user must release the desktop first.
+        changed_.wait(lock, [&] { return stopped_ || find() == places_.end() || find()->open(); });
+        if (stopped_) throw NotAvailable("The server stops.");
+        const auto found = find();
+        if (found != places_.end()) {
+            place = &*found;
         } else {
-            prints_.select(printing->printer, printing->number);
+            const auto problem = [this](const std::string& text) { log_.add({Activity::Problem, {}, {}, text}); };
+            place = &places_.emplace_back(*this, desktops_->open(account, settings_, problem), account.name);
         }
-        sound_.select(std::ranges::any_of(present_, [](const GuestInfo& guest) { return has(guest.features, Feature::Sound); }));
     }
-    if (observer_) observer_->onGuestsChanged();
+    ++place->users;
+    return *place;
 }
 
-void VncServer::setRecords(int number, bool on) {
-    std::string user, address;
+void VncServer::leave(Place& place) {
     {
-        const std::scoped_lock lock(presentMutex_);
-        const auto guest = std::ranges::find(present_, number, &GuestInfo::number);
-        if (guest == present_.end() || guest->records == on) return;
-        guest->records = on;
-        user = guest->user;
-        address = guest->address;
+        const std::scoped_lock lock(mutex_);
+        --place.users;
     }
-    log_.add({on ? Activity::RecordingStarted : Activity::RecordingStopped, address, user, {}});
-    tellPerson(user + " (" + address + ") " + (on ? "records this session now." : "stopped the recording."));
-    if (observer_) observer_->onGuestsChanged();
+    changed_.notify_all();
+}
+
+void VncServer::removePlaces(std::unique_lock<std::mutex>& lock) {
+    for (auto place = places_.begin(); place != places_.end();) {
+        if (&*place == shared_ || place->users > 0) {
+            ++place;
+            continue;
+        }
+        // Keep the item until the desktop is free, so that its user waits in enter().
+        place->closing = true;
+        lock.unlock();
+        place->close();
+        lock.lock();
+        place = places_.erase(place);
+        changed_.notify_all();
+    }
+}
+
+std::vector<Workplace*> VncServer::workplaces() {
+    std::vector<Workplace*> result;
+    for (const Place& place : places_) {
+        if (!place.closing) result.push_back(place.workplace.get());
+    }
+    return result;
+}
+
+std::vector<GuestInfo> VncServer::guests() {
+    const std::scoped_lock lock(mutex_);
+    std::vector<GuestInfo> result;
+    for (Workplace* const workplace : workplaces()) std::ranges::move(workplace->guests(), std::back_inserter(result));
+    return result;
+}
+
+bool VncServer::records() {
+    const std::scoped_lock lock(mutex_);
+    return std::ranges::any_of(workplaces(), &Workplace::records);
 }
 
 void VncServer::record(bool on) {
     const std::scoped_lock lock(mutex_);
-    if (on && std::ranges::none_of(guests_, [](const auto& guest) { return guest->connected(); })) {
-        throw NotAvailable("No user is connected.");
-    }
-    recordWanted_ = on;
+    bool used = false;
+    for (Workplace* const workplace : workplaces()) used = workplace->record(on) || used;
+    if (on && !used) throw NotAvailable("No user is connected.");
     changed_.notify_all();
-}
-
-void VncServer::updateRecording(std::unique_lock<std::mutex>& lock) {
-    if (std::ranges::none_of(guests_, [](const auto& guest) { return guest->connected(); })) {
-        if (recorder_.active()) stopRecording(lock);
-        recordWanted_ = settings_.record;
-        return;
-    }
-    if (const std::string problem = recorder_.problem(); recorder_.active() && !problem.empty()) {
-        onProblem(problem);
-        tellPerson("The recording stopped. " + problem);
-        recordWanted_ = false;
-    }
-    if (!recordWanted_) {
-        if (recorder_.active()) stopRecording(lock);
-        return;
-    }
-    // The users must know it before the start.
-    for (const auto& guest : guests_) {
-        if (guest->tellRecording(true)) {
-            tellPerson("The program of " + guest->user() + " possibly does not show that the server records the session. Tell this person.");
-        }
-    }
-    if (recorder_.active()) return;
-    lock.unlock();
-    try {
-        desktop_.showRecording(true);
-        recording_ = recorder_.start();
-        log_.add({Activity::RecordingStarted, {}, {}, recording_});
-        if (observer_) observer_->onGuestsChanged();
-        lock.lock();
-    } catch (const std::exception& error) {
-        onProblem(error.what());
-        tellPerson(std::string("The server cannot record the session. ") + error.what());
-        lock.lock();
-        recordWanted_ = false;
-        for (const auto& guest : guests_) guest->tellRecording(false);
-        desktop_.showRecording(false);
-    }
-}
-
-void VncServer::stopRecording(std::unique_lock<std::mutex>& lock) {
-    lock.unlock();
-    recorder_.stop();
-    desktop_.showRecording(false);
-    log_.add({Activity::RecordingStopped, {}, {}, recording_});
-    if (observer_) observer_->onGuestsChanged();
-    lock.lock();
-    for (const auto& guest : guests_) guest->tellRecording(false);
-}
-
-void VncServer::sendSound(const SoundSamples& samples) {
-    recorder_.addSound(samples);
-    const std::scoped_lock lock(mutex_);
-    for (const auto& guest : guests_) guest->sendSound(samples);
-}
-
-void VncServer::passChat(Guest& author, const std::string& text) {
-    recorder_.addChat(text, author.user());
-    bool seen = observer_ && observer_->onChat(text, author.user());
-    const std::scoped_lock lock(mutex_);
-    for (const auto& guest : guests_) {
-        if (guest.get() != &author && guest->sendChat(text, author.user())) seen = true;
-    }
-    if (!seen) author.sendChat("Nobody can read this message now. The window of SolidVNC Server is not open at the computer.", "SolidVNC Server");
 }
 
 void VncServer::chat(const std::string& text) {
     if (text.size() > kMaxChat) throw NotAvailable("The message is too long.");
     const std::scoped_lock lock(mutex_);
     bool sent = false;
-    for (const auto& guest : guests_) sent = guest->sendChat(text) || sent;
+    for (Workplace* const workplace : workplaces()) sent = workplace->chat(text) || sent;
     if (!sent) throw NotAvailable("No connected user can get chat messages.");
-    recorder_.addChat(text, {});
 }
 
 void VncServer::sendFiles(int guest, const std::vector<FileToSend>& files) {
     const std::scoped_lock lock(mutex_);
     bool sent = false;
-    for (const auto& item : guests_) {
-        if (guest == 0 || item->number() == guest) sent = item->sendFiles(files) || sent;
-    }
+    for (Workplace* const workplace : workplaces()) sent = workplace->sendFiles(guest, files) || sent;
     if (!sent) throw NotAvailable("No connected user can get files.");
-}
-
-void VncServer::onTransfersChanged() {
-    std::vector<FileTransfer> transfers = files_.transfers();
-    std::set<TransferNumber> ended;
-    for (const FileTransfer& transfer : transfers) {
-        if (transfer.step != TransferStep::Done && transfer.step != TransferStep::Stopped) continue;
-        ended.insert(transfer.number);
-        if (endedTransfers_.contains(transfer.number)) continue;
-        if (transfer.print) {
-            printDesk_->forget(transfer.path);
-            prints_.finish(transfer.path, transfer.step == TransferStep::Done);
-        }
-        onTransferEnded(transfer);
-    }
-    endedTransfers_ = std::move(ended);
-    std::erase_if(transfers, [&](const FileTransfer& transfer) { return endedTransfers_.contains(transfer.number); });
-    // A folder can have many files, thus tell the person only after the last one.
-    if (receivedFiles_ > 0 && std::ranges::none_of(transfers, [](const FileTransfer& transfer) { return !transfer.outgoing; })) {
-        const int count = std::exchange(receivedFiles_, 0);
-        tellPerson((count == 1 ? "One new file is" : std::to_string(count) + " new files are") + std::string(" in the directory for downloads."));
-    }
-    if (observer_) observer_->onTransfers(transfers);
-}
-
-void VncServer::onTransferEnded(const FileTransfer& transfer) {
-    ActivityRecord record{transfer.print ? Activity::Printed : transfer.outgoing ? Activity::FileSent : Activity::FileReceived, {}, {}, transfer.name};
-    {
-        const std::scoped_lock lock(presentMutex_);
-        const auto guest = std::ranges::find(present_, transfer.peer, &GuestInfo::filePeer);
-        if (guest != present_.end()) {
-            record.address = guest->address;
-            record.user = guest->user;
-        }
-    }
-    if (transfer.step == TransferStep::Done) {
-        if (!transfer.outgoing) ++receivedFiles_;
-        return log_.add(record);
-    }
-    if (!transfer.outgoing || transfer.reason == FileStop::Cancelled) return;
-    if (observer_) observer_->onNotice(std::string("The server did not send the ") + (transfer.print ? "print job " : "file ") + transfer.name + ".");
-}
-
-std::vector<GuestInfo> VncServer::guests() {
-    const std::scoped_lock lock(presentMutex_);
-    return present_;
 }
 
 void VncServer::disconnect(int number) {
@@ -625,11 +514,16 @@ void VncServer::run() {
     log_.add({Activity::Started, {}, {}, "port " + std::to_string(port())});
     std::thread acceptor([this] { acceptGuests(); });
     std::thread watcher([this] { watchGuests(); });
-    desktop_.run();
+    if (shared_) {
+        shared_->workplace->run();
+    } else {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return stopped_; });
+    }
     stop();
     acceptor.join();
     watcher.join();
-    // The desktop does no more work, thus the sessions end quickly.
+    // A shared desktop does no more work, thus the sessions end quickly.
     std::list<std::unique_ptr<Guest>> guests;
     {
         // A session that ends uses the mutex, thus do not wait for it here.
@@ -638,6 +532,10 @@ void VncServer::run() {
     }
     for (const auto& guest : guests) guest->stop();
     guests.clear();
+    {
+        std::unique_lock lock(mutex_);
+        removePlaces(lock);
+    }
     log_.add({Activity::Stopped, {}, {}, {}});
 }
 
@@ -648,7 +546,7 @@ void VncServer::stop() {
     }
     changed_.notify_all();
     listener_.stop();
-    desktop_.stop();
+    if (shared_) shared_->workplace->stop();
 }
 
 void VncServer::acceptGuests() {
@@ -684,13 +582,20 @@ void VncServer::watchGuests() {
     while (!stopped_) {
         changed_.wait_for(lock, 1s);
         guests_.remove_if([](const auto& guest) { return guest->ended(); });
-        updateRecording(lock);
+        removePlaces(lock);
+        // Only this thread removes workplaces, thus the list stays correct without the lock.
+        const auto places = workplaces();
+        lock.unlock();
+        for (Workplace* const workplace : places) workplace->maintain();
+        lock.lock();
         if (limit == 0min) continue;
         for (const auto& guest : guests_) {
             if (guest->idleTime() >= limit) guest->stop();
         }
     }
-    if (recorder_.active()) stopRecording(lock);
+    const auto places = workplaces();
+    lock.unlock();
+    for (Workplace* const workplace : places) workplace->endRecording();
 }
 
 }  // namespace solidvnc::server
