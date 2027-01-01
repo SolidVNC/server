@@ -173,10 +173,15 @@ Confirm-That ((Get-FileHash $received).Hash -eq (Get-FileHash $file).Hash) 'The 
 foreach ($format in 'pdf', 'images') {
     $log = Join-Path $env:TEMP "solidvnc-print-$format.txt"
     $client = Start-Process "$programs\sendkeys.exe" "127.0.0.1::$port", "printer=$format", 'files=1' -NoNewWindow -PassThru -RedirectStandardOutput $log
-    foreach ($i in 1..250) {
+    foreach ($i in 1..800) {
         $printer = Get-Printer | Where-Object Name -EQ 'Test Printer (SolidVNC)'
         if ($printer) { break }
         Start-Sleep -Milliseconds 200
+    }
+    if ($null -eq $printer) {
+        Get-Printer | Format-Table Name, DriverName, PortName | Out-Host
+        Get-PrinterDriver | Format-Table Name | Out-Host
+        Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message | Out-Host
     }
     $printer | Format-List Name, DriverName, PortName, Comment, PrinterStatus | Out-Host
     Confirm-That ($null -ne $printer) 'The user does not add a printer.'

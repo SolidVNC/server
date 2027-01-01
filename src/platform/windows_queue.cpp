@@ -41,7 +41,7 @@ public:
         const std::string command = "$ProgressPreference = 'SilentlyContinue'; Add-Printer -Name " + expressionOf(description) +
                                     " -IppURL '" + url + "' -ErrorAction Stop";
         const ProgramResult result = runSystemProgram("WindowsPowerShell\\v1.0\\powershell.exe",
-                                                      "-NoProfile -NonInteractive -Command \"" + command + "\"", 60s, &cancelled());
+                                                      "-NoProfile -NonInteractive -Command \"" + command + "\"", 150s, &cancelled());
         if (result.code == 0U) return;
         const std::string cause = result.code ? result.output.substr(0, result.output.find("\r\n")) : "The command did not end.";
         throw NotAvailable("Windows did not accept the printer. " + cause);
