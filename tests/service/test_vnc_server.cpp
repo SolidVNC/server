@@ -256,8 +256,25 @@ public:
      * @param count  The number of users.
      */
     bool waitChat(std::ptrdiff_t count) {
+        return waitUntil([&] {
+            return std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count;
+        });
+    }
+
+    /** Wait until the server records. The users get the notice before this time. */
+    bool waitRecording() {
+        return waitUntil([&] { return server_.records(); });
+    }
+
+    /**
+     * Wait for a condition, for 5 seconds or less.
+     * @param condition  Tells if the condition is true.
+     * @return False if the time ended.
+     */
+    template <typename Condition>
+    static bool waitUntil(Condition condition) {
         for (int i = 0; i < 500; ++i) {
-            if (std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count) return true;
+            if (condition()) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
@@ -383,13 +400,15 @@ TEST_CASE("the server records the session to a file and tells the users") {
         CHECK(files().empty());
         f.server().record(true);
         REQUIRE(client.recordings.waitFor(1));
+        REQUIRE(f.waitRecording());
+        CHECK(f.waitUntil([&] { return contains(client.name(), "records this session"); }));
         CHECK(client.session().sendChat("hello"));
         REQUIRE(f.observer.chats.waitFor(1));
         SUBCASE("the person stops the recording") {
             f.server().record(false);
             REQUIRE(client.recordings.waitFor(2));
             CHECK(client.recordings.list() == Steps{"on", "off"});
-            CHECK(client.name() == "fake");
+            CHECK(f.waitUntil([&] { return client.name() == "fake"; }));
         }
         SUBCASE("the last user disconnects") {}
         client.session().stop();
