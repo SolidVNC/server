@@ -66,16 +66,16 @@ tail -c +16 "$work/picture.ppm" | od -An -v -tx1 -w3 | sort -u | grep -q 'ff ff 
 grep -q '#' "$work/terminal" && grep -q '#' "$work/desktop" || fail 'The client did not get the shape of the pointer.'
 if cmp -s "$work/terminal" "$work/desktop"; then fail 'The shape of the pointer did not change.'; fi
 
-# Play a tone of 440 Hz.
+# Play a tone of 440 Hz. With ThreadSanitizer, the sound starts only after approximately two seconds.
 python3 -c "
 import math, sys, wave
 with wave.open(sys.argv[1], 'wb') as file:
     file.setparams((1, 2, 44100, 0, 'NONE', ''))
-    file.writeframes(b''.join(int(9000 * math.sin(i * 440 * 2 * math.pi / 44100)).to_bytes(2, 'little', signed=True) for i in range(5 * 44100)))
+    file.writeframes(b''.join(int(9000 * math.sin(i * 440 * 2 * math.pi / 44100)).to_bytes(2, 'little', signed=True) for i in range(8 * 44100)))
 " "$work/settings/tone.wav"
 (as_user paplay "$work/settings/tone.wav") & programs+=($!)
-"$build/sendkeys" 127.0.0.1::$port wait=2000 sound | tee "$work/sound"
-grep -Eq 'sound: [12]\.[0-9] seconds, 4[34][0-9] Hz' "$work/sound" || fail "The client did not hear the tone. $(cat "$work/pulse")"
+"$build/sendkeys" 127.0.0.1::$port wait=5000 sound | tee "$work/sound"
+grep -Eq 'sound: [2-5]\.[0-9] seconds, 4[34][0-9] Hz' "$work/sound" || fail "The client did not hear the tone. $(cat "$work/pulse")"
 
 # Send a folder.
 mkdir -p "$work/folder/inner"
