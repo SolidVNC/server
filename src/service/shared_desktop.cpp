@@ -72,15 +72,32 @@ InputControl& SharedDesktop::input() {
     return *input_;
 }
 
+void SharedDesktop::showName() {
+    // The name is the only text that each client shows. The user must know that
+    // a person at the computer can see the work, or that there is a recording.
+    const std::scoped_lock lock(mutex_);
+    screen_.setName(name_ + warning_ + (recorded_ ? " - The server records this session." : ""));
+}
+
+void SharedDesktop::showRecording(bool on) {
+    {
+        const std::scoped_lock lock(mutex_);
+        recorded_ = on;
+    }
+    showName();
+}
+
 void SharedDesktop::addUser(User& user, Permission permission) {
     std::string warning;
     for (const std::string& message : effects_.userConnected(settings_)) {
         report(message);
         warning += " - " + message;
     }
-    // The name is the only text that each client shows. The user must know that
-    // a person at the computer can see the work.
-    screen_.setName(name_ + warning);
+    {
+        const std::scoped_lock lock(mutex_);
+        warning_ = warning;
+    }
+    showName();
     queue_.attempt([&] { user = input().add(permission); });
     if (permits(permission, Permission::Clipboard) && !clipboard_) queue_.attempt([this] { clipboard_ = platform_.clipboard(); });
     if (!pointer_) queue_.attempt([this] { pointer_ = platform_.pointerWatch(); });

@@ -64,7 +64,9 @@ void ServerHost::run(const std::atomic<bool>& stop) {
 }
 
 void ServerHost::serve(const ServerSettings& settings, Platform& platform, Doorway& doorway) {
-    VncServer server(settings, platform, doorway, credentials(), log_, computerName(), this);
+    ServerSettings complete = settings;
+    if (complete.recordDirectory.empty()) complete.recordDirectory = recordings_;
+    VncServer server(complete, platform, doorway, credentials(), log_, computerName(), this);
     port_ = server.port();
     {
         const std::scoped_lock lock(mutex_);
@@ -124,10 +126,12 @@ ControlMessage ServerHost::state() {
         values.emplace_back(isTailscale(address) ? "tailscale-address" : "address", address);
     }
     addRouter(values);
+    if (server_ && server_->records()) values.emplace_back("recording", "on");
     for (const GuestInfo& guest : guests) {
         values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
         if (has(guest.features, Feature::Chat)) values.emplace_back("chat-guest", std::to_string(guest.number));
         if (has(guest.features, Feature::FilesToClient)) values.emplace_back("file-guest", std::to_string(guest.number));
+        if (guest.records) values.emplace_back("record-guest", std::to_string(guest.number));
     }
     return message;
 }
@@ -183,6 +187,12 @@ void ServerHost::chat(const std::string& text) {
     server_->chat(text);
 }
 
+void ServerHost::record(bool on) {
+    const std::scoped_lock lock(mutex_);
+    if (!server_) throw std::runtime_error("The server does not operate now.");
+    server_->record(on);
+}
+
 void ServerHost::sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) {
     std::vector<FileToSend> list;
     for (const auto& [path, name] : files) list.push_back({path, name});
@@ -215,8 +225,8 @@ void ServerHost::onNotice(const std::string& text) {
     if (control_) control_->tell(text);
 }
 
-UserHost::UserHost(std::string directory, ActivityLog& log, Values values)
-    : ServerHost(ServerMode::User, std::move(directory), log), values_(std::move(values)) {
+UserHost::UserHost(const std::string& directory, ActivityLog& log, Values values)
+    : ServerHost(ServerMode::User, directory, log, besideSettings(directory)), values_(std::move(values)) {
     // Find a wrong value now. A later start again could not correct it.
     ServerSettings settings;
     for (const auto& [name, value] : values_) setSetting(settings, name, value);

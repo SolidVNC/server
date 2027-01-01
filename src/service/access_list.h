@@ -21,10 +21,11 @@ enum class Permission : std::uint32_t {
     SendFiles = 1U << 6,     ///< The user can send files to this computer.
     GetFiles = 1U << 7,      ///< This computer can offer files to the user.
     Sound = 1U << 8,         ///< The user hears the sound of this computer.
+    Record = 1U << 9,        ///< The user can record the session.
 
     ViewOnly = View,
     Normal = View | Keyboard | Mouse | Clipboard | Chat | SendFiles | GetFiles | Sound,
-    Administrator = Normal | SkipApproval,
+    Administrator = Normal | Record | SkipApproval,
 };
 
 /**

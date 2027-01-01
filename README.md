@@ -16,7 +16,8 @@ screen, or share only your desktop.
 
 A connected user and the person at the computer can chat and send files to each
 other. The user can also hear the sound of the computer. You select what each
-user can do.
+user can do. The server can also record a session, and the connected users then
+see that.
 
 ![The window of the server](docs/images/server-window-windows.png)
 

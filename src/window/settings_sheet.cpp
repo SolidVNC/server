@@ -11,7 +11,7 @@ namespace {
 using gui::toCString;
 
 /** The check boxes of the users page, and their permissions. */
-constexpr std::array<std::pair<int, Permission>, 9> kPermissions{{{IDC_MAY_VIEW, Permission::View},
+constexpr std::array<std::pair<int, Permission>, 10> kPermissions{{{IDC_MAY_VIEW, Permission::View},
                                                                   {IDC_MAY_TYPE, Permission::Keyboard},
                                                                   {IDC_MAY_POINT, Permission::Mouse},
                                                                   {IDC_MAY_COPY, Permission::Clipboard},
@@ -19,6 +19,7 @@ constexpr std::array<std::pair<int, Permission>, 9> kPermissions{{{IDC_MAY_VIEW,
                                                                   {IDC_MAY_SEND_FILES, Permission::SendFiles},
                                                                   {IDC_MAY_GET_FILES, Permission::GetFiles},
                                                                   {IDC_MAY_HEAR, Permission::Sound},
+                                                                  {IDC_MAY_RECORD, Permission::Record},
                                                                   {IDC_MAY_SKIP, Permission::SkipApproval}}};
 
 }  // namespace
@@ -80,7 +81,7 @@ BEGIN_MESSAGE_MAP(UsersPage, SettingsPage)
     ON_LBN_SELCHANGE(IDC_USER_LIST, OnSelect)
     ON_BN_CLICKED(IDC_USER_ADD, OnAdd)
     ON_BN_CLICKED(IDC_USER_REMOVE, OnRemove)
-    ON_CONTROL_RANGE(BN_CLICKED, IDC_MAY_VIEW, IDC_MAY_SKIP, OnPermission)
+    ON_CONTROL_RANGE(BN_CLICKED, IDC_MAY_VIEW, IDC_MAY_RECORD, OnPermission)
 END_MESSAGE_MAP()
 
 BOOL UsersPage::OnInitDialog() {
@@ -179,7 +180,8 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                           {IDC_LAST_USER,
                            "last-user",
                            {{"nothing", "Do nothing"}, {"lock", "Lock the computer"}, {"log-off", "Log off"}}},
-                          {IDC_PASS_SIGN_IN, "pass-sign-in"}});
+                          {IDC_PASS_SIGN_IN, "pass-sign-in"},
+                          {IDC_RECORD, "record"}});
     SettingsPage desktop(IDD_DESKTOP_PAGE, values,
                          {{IDC_REMOVE_BACKGROUND, "remove-background"},
                           {IDC_DISABLE_EFFECTS, "disable-effects"},

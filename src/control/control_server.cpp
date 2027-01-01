@@ -154,6 +154,8 @@ private:
             target_.change(request);
         } else if (request.type == "disconnect") {
             target_.disconnect(guestNumber(request));
+        } else if (request.type == "record") {
+            target_.record(request.value("on") == "on");
         } else if (request.type == "stop") {
             target_.stop();
         } else {

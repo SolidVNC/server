@@ -49,6 +49,28 @@ Linux, only the administrator can usually examine the password of a
 different user. Thus, in user mode, only the user that started the server can
 sign in.
 
+## Directories
+
+The server can use the accounts of a company directory, for example LDAP or
+Active Directory. Connect the computer to the directory first. The server then
+needs no settings of its own, because it asks the system.
+
+| System | How to connect the computer |
+| --- | --- |
+| Linux | Use SSSD, or `nslcd` with `libpam-ldapd` and `libnss-ldapd` |
+| macOS | Add a network account server in System Settings |
+| Windows | Join the computer to the domain |
+
+The groups of the directory also operate in `permissions`. Use TLS between the
+computer and the directory. If not, other persons in the network can see the
+passwords.
+
+The test `tests/rigs/directory.sh` signs in with an account that only an LDAP
+directory has. The tests do not include SSSD, Active Directory and macOS.
+
+If the system asks for a second value, for example a code from a telephone, the
+sign-in fails. The client cannot answer this question yet.
+
 ## Permissions
 
 The setting `permissions` has entries with a comma between them. Each entry has
@@ -67,8 +89,9 @@ a user name, or `@` and the name of a group, or `*` for all users. Then comes
 | `send-files` | Send files to this computer |
 | `get-files` | Get the files that the person at this computer sends |
 | `sound` | Hear the sound of this computer |
+| `record` | Record the session. Refer to [Recording](server.md#recording). |
 | `skip-approval` | Connect without a question to the person at the computer |
-| `normal` | All items before this line, but not `skip-approval` |
+| `normal` | All items before this line, but not `record` and `skip-approval` |
 | `admin` | All items |
 | `none` | Refuse the user |
 

@@ -14,6 +14,7 @@
 #include "service/seat.h"
 #include "service/settings.h"
 #include "service/vnc_server.h"
+#include "solidvnc/base/files.h"
 #include "solidvnc/server/platform.h"
 #include "solidvnc/tls/tls_stream.h"
 
@@ -40,12 +41,19 @@ public:
 protected:
     /**
      * Prepare the host.
-     * @param mode       The mode.
-     * @param directory  The directory with the settings and the certificate.
-     * @param log        The activity log. It must exist longer than this object.
+     * @param mode        The mode.
+     * @param directory   The directory with the settings and the certificate.
+     * @param log         The activity log. It must exist longer than this object.
+     * @param recordings  The directory for the recordings, if the settings do not have one.
      */
-    ServerHost(ServerMode mode, std::string directory, ActivityLog& log)
-        : mode_(mode), directory_(std::move(directory)), log_(log) {}
+    ServerHost(ServerMode mode, std::string directory, ActivityLog& log, std::string recordings)
+        : mode_(mode), directory_(std::move(directory)), recordings_(std::move(recordings)), log_(log) {}
+
+    /**
+     * Get the usual directory for the recordings.
+     * @param directory  The directory with the settings.
+     */
+    static std::string besideSettings(const std::string& directory) { return joinPath(directory, "recordings"); }
 
     /** Read the settings. */
     virtual ServerSettings load() const;
@@ -87,6 +95,7 @@ private:
     void stop() override;
     void chat(const std::string& text) override;
     void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) override;
+    void record(bool on) override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
     bool onChat(const std::string& text, const std::string& sender) override;
@@ -112,6 +121,7 @@ private:
 
     const ServerMode mode_;
     const std::string directory_;
+    const std::string recordings_;
     ActivityLog& log_;
     const std::atomic<bool>* stop_ = nullptr;
     std::atomic<bool> stopWanted_{false};  ///< The window wants the end of the server.
@@ -139,7 +149,7 @@ public:
      * @param values     The settings from the command line. They have priority over the file.
      * @throws SettingError  A value is not correct.
      */
-    UserHost(std::string directory, ActivityLog& log, Values values);
+    UserHost(const std::string& directory, ActivityLog& log, Values values);
 
 protected:
     ServerSettings load() const override;
@@ -158,13 +168,17 @@ class SeatHost : public ServerHost {
 public:
     /**
      * Prepare the host.
-     * @param directory  The directory with the settings and the certificate.
-     * @param seat       The monitor. It must exist longer than this object.
-     * @param log        The activity log. It must exist longer than this object.
-     * @param started    Called one time or more, when the service operates.
+     * @param directory   The directory with the settings and the certificate.
+     * @param seat        The monitor. It must exist longer than this object.
+     * @param log         The activity log. It must exist longer than this object.
+     * @param started     Called one time or more, when the service operates.
+     * @param recordings  The directory for the recordings. If it is empty, they are beside the settings.
      */
-    SeatHost(std::string directory, Seat& seat, ActivityLog& log, std::function<void()> started = [] {})
-        : ServerHost(ServerMode::Service, std::move(directory), log), seat_(seat), started_(std::move(started)) {}
+    SeatHost(const std::string& directory, Seat& seat, ActivityLog& log, std::function<void()> started = [] {},
+             const std::string& recordings = {})
+        : ServerHost(ServerMode::Service, directory, log, recordings.empty() ? besideSettings(directory) : recordings),
+          seat_(seat),
+          started_(std::move(started)) {}
 
 protected:
     void operate(const ServerSettings& settings) override;

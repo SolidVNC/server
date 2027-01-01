@@ -82,6 +82,7 @@ BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
     ON_COMMAND(ID_SERVER_OPEN, OnOpen)
     ON_COMMAND(ID_SERVER_CHAT, OnChat)
     ON_COMMAND(ID_SERVER_SEND_FILES, OnSendFiles)
+    ON_COMMAND(ID_SERVER_RECORD, OnRecord)
     ON_WM_DROPFILES()
     ON_COMMAND(ID_SERVER_SETTINGS, OnSettings)
     ON_COMMAND(ID_SERVER_DISCONNECT, OnDisconnect)
@@ -231,10 +232,13 @@ void ServerWindow::showGuests() {
     for (const auto& [verb, name] : {std::pair{"Receiving", "receiving"}, std::pair{"Sending", "sending"}}) {
         if (const std::string value = transfers_.value(name); !value.empty()) lines.push_back(transferText(verb, value));
     }
+    if (!state_.value("recording").empty()) lines.push_back("This server records the session.");
+    const std::vector<std::string> recorders = state_.all("record-guest");
     for (const std::string& guest : state_.all("guest")) {
         const std::size_t address = guest.find(' ') + 1;
         const std::size_t user = guest.find(' ', address) + 1;
-        guests.push_back(guest.substr(user) + " (" + guest.substr(address, user - address - 1) + ")");
+        guests.push_back(guest.substr(user) + " (" + guest.substr(address, user - address - 1) + ")" +
+                         (std::ranges::count(recorders, guest.substr(0, address - 1)) > 0 ? ", records the session" : ""));
     }
     CString title = _T("Nobody is connected");
     if (guests.size() == 1) title = _T("One user is connected");
@@ -356,6 +360,11 @@ void ServerWindow::OnStartUser() {
 
 void ServerWindow::OnDisconnect() { changeServer(Task::Disconnect, {"disconnect", {{"guest", "0"}}}, {"--disconnect"}); }
 
+void ServerWindow::OnRecord() {
+    const bool start = state_.value("recording").empty();
+    changeServer(Task::Record, {"record", {{"on", start ? "on" : "off"}}}, {start ? "--start-recording" : "--stop-recording"});
+}
+
 void ServerWindow::OnSendFiles() {
     constexpr int kMaxPaths = 32 * 1024;  ///< In characters, for all of the paths.
     CFileDialog dialog(TRUE, nullptr, nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_ALLOWMULTISELECT | OFN_EXPLORER,
@@ -444,6 +453,8 @@ void ServerWindow::showMenu(CPoint position) {
     enable(ID_SERVER_SETTINGS, mode_.has_value());
     enable(ID_SERVER_CHAT, mode_.has_value());
     enable(ID_SERVER_SEND_FILES, !state_.all("file-guest").empty());
+    enable(ID_SERVER_RECORD, !state_.all("guest").empty());
+    items.CheckMenuItem(ID_SERVER_RECORD, MF_BYCOMMAND | (state_.value("recording").empty() ? MF_UNCHECKED : MF_CHECKED));
     enable(ID_SERVER_DISCONNECT, !state_.all("guest").empty());
     enable(ID_SERVER_SERVICE, mode_ != ServerMode::Service);
     if (!hidden_) items.DeleteMenu(ID_SERVER_OPEN, MF_BYCOMMAND);

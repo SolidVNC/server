@@ -3,7 +3,7 @@
 #
 # Install the service on a computer with systemd, connect to the logon screen,
 # log on with the keyboard of the client, stay connected on the desktop of the
-# user, and send a file.
+# user, send a file, and record the session.
 #
 # Usage: service.sh BUILD_DIRECTORY PICTURE_DIRECTORY
 #
@@ -102,6 +102,17 @@ head -c 3000000 /dev/urandom >"$pictures/file.bin"
 cmp "$pictures/file.bin" "/home/$PROBE_USER/Downloads/file.bin" || fail 'The user does not have the file.'
 [ "$(stat -c %U "/home/$PROBE_USER/Downloads/file.bin")" = "$PROBE_USER" ] || fail 'A wrong user owns the file.'
 rm "$pictures/file.bin"
+
+"$build/sendkeys" "$host" wait=6000 & client=$!
+sleep 3
+/usr/local/sbin/solidvnc-server --start-recording
+sleep 1
+/usr/local/sbin/solidvnc-server --state | grep -qx 'recording = on' || fail 'The server does not record the session.'
+wait "$client"
+sleep 2
+recording=$(find /var/lib/solidvnc -name '*.svr')
+[ "$(tail -qc 8 "$recording")" = SVNCEND ] || fail 'The recording has no end.'
+[ "$(stat -c '%U %a' "$recording")" = 'root 600' ] || fail 'Other users can read the recording.'
 
 journalctl --no-pager -o cat -u solidvnc-server
 /usr/local/sbin/solidvnc-server --uninstall

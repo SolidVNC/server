@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# Incorrect reports of ThreadSanitizer. Add only a function of a different
+# library, and write the cause.
+
+# PulseAudio makes some mutexes at the first use, and gives them to its other
+# thread with an atomic operation (pa_static_mutex_get). ThreadSanitizer cannot
+# see this operation, because the library of the system is not built for it. A
+# program without the code of SolidVNC gets the same report.
+race:^pa_mutex_lock$

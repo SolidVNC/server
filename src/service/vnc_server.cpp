@@ -16,9 +16,13 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+/** The time after which the server knows the functions of a new client. */
+constexpr auto kTimeToKnow = 5s;
+
 /** The permissions for the functions between two SolidVNC computers. */
 constexpr std::pair<Permission, Feature> kFeatures[] = {{Permission::Chat, Feature::Chat},
                                                        {Permission::Sound, Feature::Sound},
+                                                       {Permission::Record, Feature::Recording},
                                                        {Permission::SendFiles, Feature::FilesToServer},
                                                        {Permission::GetFiles, Feature::FilesToClient}};
 
@@ -114,6 +118,25 @@ public:
         return true;
     }
 
+    /**
+     * Tell the user that the server records the session, or does not record it now.
+     * Call the function again each second, because the server does not know a new client immediately.
+     * @param on  True before the start of the recording, false after its end.
+     * @return True one time if the program of the user possibly does not show it.
+     */
+    bool tellRecording(bool on) {
+        if (!connected_ || ended_ || recordingTold_ == on) return false;
+        if (session_.announceRecording(on) == RecordingNotice::Told || !on) {
+            recordingTold_ = on;
+            return false;
+        }
+        if (Clock::now() - connectTime_.load() < kTimeToKnow) return false;
+        return recordingTold_ = true;
+    }
+
+    /** Tell if the user is connected now. */
+    bool connected() const { return connected_ && !ended_; }
+
     /** Get the name of the user. Use this function only after the user is connected. */
     const std::string& user() const { return visitor_.account.name; }
 
@@ -176,10 +199,12 @@ private:
         // The client can ask to disconnect the others. The permissions decide who
         // can work, thus the server ignores this request.
         lastInput_ = Clock::now();
+        connectTime_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
         server_.addPresent({number_, visitor_.account.name, address_, session_.features(), filePeer_});
         server_.tellPerson(visitor_, "connected");
+        server_.changed_.notify_all();
         passSignIn();
     }
 
@@ -201,6 +226,8 @@ private:
         FileExchangeEvents::onFeaturesChanged();
         server_.setFeatures(number_, session_.features());
     }
+
+    void onRecordingChanged(bool on) override { server_.setRecords(number_, on); }
 
     void onChat(const std::string& text, const std::string&) override { server_.passChat(*this, text); }
 
@@ -233,6 +260,8 @@ private:
     std::optional<SharedDesktop::User> user_;
     std::atomic<Clock::time_point> lastInput_{};
     std::atomic<PeerNumber> filePeer_{0};  ///< The number of the connection at the file exchange.
+    std::atomic<Clock::time_point> connectTime_{};
+    bool recordingTold_ = false;  ///< The user knows about the recording. The mutex of the server protects it.
     std::atomic<bool> connected_{false};
     std::atomic<bool> ended_{false};
     rfb::ServerSession session_;
@@ -251,6 +280,8 @@ VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway
       gate_(settings, doorway, log),
       listener_({"", static_cast<std::uint16_t>(settings.port)}),
       desktop_(platform, settings, name, *this),
+      recordWanted_(settings.record),
+      recorder_(desktop_.screen(), settings.recordDirectory),
       sound_(platform, [this](const SoundSamples& samples) { sendSound(samples); }, [this](const std::string& text) { onProblem(text); }),
       files_(platform.fileDesk(), *this) {}
 
@@ -313,12 +344,87 @@ void VncServer::presentChanged() {
     if (observer_) observer_->onGuestsChanged();
 }
 
+void VncServer::setRecords(int number, bool on) {
+    std::string user, address;
+    {
+        const std::scoped_lock lock(presentMutex_);
+        const auto guest = std::ranges::find(present_, number, &GuestInfo::number);
+        if (guest == present_.end() || guest->records == on) return;
+        guest->records = on;
+        user = guest->user;
+        address = guest->address;
+    }
+    log_.add({on ? Activity::RecordingStarted : Activity::RecordingStopped, address, user, {}});
+    tellPerson(user + " (" + address + ") " + (on ? "records this session now." : "stopped the recording."));
+    if (observer_) observer_->onGuestsChanged();
+}
+
+void VncServer::record(bool on) {
+    const std::scoped_lock lock(mutex_);
+    if (on && std::ranges::none_of(guests_, [](const auto& guest) { return guest->connected(); })) {
+        throw NotAvailable("No user is connected.");
+    }
+    recordWanted_ = on;
+    changed_.notify_all();
+}
+
+void VncServer::updateRecording(std::unique_lock<std::mutex>& lock) {
+    if (std::ranges::none_of(guests_, [](const auto& guest) { return guest->connected(); })) {
+        if (recorder_.active()) stopRecording(lock);
+        recordWanted_ = settings_.record;
+        return;
+    }
+    if (const std::string problem = recorder_.problem(); recorder_.active() && !problem.empty()) {
+        onProblem(problem);
+        tellPerson("The recording stopped. " + problem);
+        recordWanted_ = false;
+    }
+    if (!recordWanted_) {
+        if (recorder_.active()) stopRecording(lock);
+        return;
+    }
+    // The users must know it before the start.
+    for (const auto& guest : guests_) {
+        if (guest->tellRecording(true)) {
+            tellPerson("The program of " + guest->user() + " possibly does not show that the server records the session. Tell this person.");
+        }
+    }
+    if (recorder_.active()) return;
+    lock.unlock();
+    try {
+        desktop_.showRecording(true);
+        recording_ = recorder_.start();
+        log_.add({Activity::RecordingStarted, {}, {}, recording_});
+        if (observer_) observer_->onGuestsChanged();
+        lock.lock();
+    } catch (const std::exception& error) {
+        onProblem(error.what());
+        tellPerson(std::string("The server cannot record the session. ") + error.what());
+        lock.lock();
+        recordWanted_ = false;
+        for (const auto& guest : guests_) guest->tellRecording(false);
+        desktop_.showRecording(false);
+    }
+}
+
+void VncServer::stopRecording(std::unique_lock<std::mutex>& lock) {
+    lock.unlock();
+    recorder_.stop();
+    desktop_.showRecording(false);
+    log_.add({Activity::RecordingStopped, {}, {}, recording_});
+    if (observer_) observer_->onGuestsChanged();
+    lock.lock();
+    for (const auto& guest : guests_) guest->tellRecording(false);
+}
+
 void VncServer::sendSound(const SoundSamples& samples) {
+    recorder_.addSound(samples);
     const std::scoped_lock lock(mutex_);
     for (const auto& guest : guests_) guest->sendSound(samples);
 }
 
 void VncServer::passChat(Guest& author, const std::string& text) {
+    recorder_.addChat(text, author.user());
     bool seen = observer_ && observer_->onChat(text, author.user());
     const std::scoped_lock lock(mutex_);
     for (const auto& guest : guests_) {
@@ -333,6 +439,7 @@ void VncServer::chat(const std::string& text) {
     bool sent = false;
     for (const auto& guest : guests_) sent = guest->sendChat(text) || sent;
     if (!sent) throw NotAvailable("No connected user can get chat messages.");
+    recorder_.addChat(text, {});
 }
 
 void VncServer::sendFiles(int guest, const std::vector<FileToSend>& files) {
@@ -455,11 +562,13 @@ void VncServer::watchGuests() {
     while (!stopped_) {
         changed_.wait_for(lock, 1s);
         guests_.remove_if([](const auto& guest) { return guest->ended(); });
+        updateRecording(lock);
         if (limit == 0min) continue;
         for (const auto& guest : guests_) {
             if (guest->idleTime() >= limit) guest->stop();
         }
     }
+    if (recorder_.active()) stopRecording(lock);
 }
 
 }  // namespace solidvnc::server

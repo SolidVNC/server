@@ -22,6 +22,8 @@ access rules.
 | `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
 | `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
+| `record` | `off` | Record each session to a file. The connected users see that. Refer to [Recording](server.md#recording). |
+| `record-directory` | empty | The directory for the recordings. If it is empty, this is `recordings` beside the file with the settings, and `/var/lib/solidvnc` for the service on Linux. |
 
 `require-256` accepts only connections with 256-bit keys. `require` accepts each
 encrypted connection. `optional` also accepts connections without encryption.

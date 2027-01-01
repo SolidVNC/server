@@ -93,6 +93,8 @@ Use Tailscale, or let the server open a port of the router. Refer to
 | `--state` | Shows the state, the addresses, the catchphrase and the connected users |
 | `--change --name=value` | Changes one or more settings |
 | `--disconnect` | Disconnects all users |
+| `--start-recording` | Records the session, until the last user disconnects |
+| `--stop-recording` | Ends the recording |
 
 These commands go to the service. If there is no service, they go to the
 server in user mode. If the server cannot start, for example because a
@@ -114,8 +116,8 @@ permission `chat`. Refer to [Access to the server](access.md).
 - The person at the computer reads and writes in [the window](window.md#chat).
 - Each other connected user with the permission gets the messages too.
 - If nobody can read a message, the server tells the author.
-- The server does not keep the messages, and does not write them to the
-  activity log.
+- The server does not write the messages to the activity log. It keeps them only
+  in a [recording](#recording).
 
 ## Files
 
@@ -148,6 +150,42 @@ The server records it only while a viewer plays it.
 | Linux | PulseAudio, or PipeWire with its PulseAudio functions. The library `libpulse-simple` is necessary. |
 
 Other systems send no sound. The computer also plays the sound.
+
+## Recording
+
+The server can write the picture, the pointer, the sound and the chat to a file.
+It writes no keys, no passwords and no clipboard. But a password that the screen
+shows is in the picture.
+
+- **For one session:** select **Record the session** in the menu of
+  [the window](window.md), or use `--start-recording`. In service mode, this
+  needs an administrator.
+- **For each session:** set [`record = on`](settings.md).
+
+The recording starts when a user is connected, and ends when the last user
+disconnects. Each recording has its own file, with the date and the time (UTC)
+as its name. SolidVNC shows such a file. Its name ends with `.svr`. On Linux and macOS, only the account of
+the server can read it. On Windows, the directory selects who can read it. The
+file has no encryption, and the server does not remove old files.
+
+The sound is in the file only while a connected user hears it.
+
+**The connected users know about the recording.** SolidVNC shows it. For other
+VNC programs, the server adds a text to the name of the computer, which most
+programs show in their title. If a program possibly does not show it, the
+person at the computer gets a message, and must tell the user. In some
+countries, the law says that you must ask each person before you record.
+
+**A user can also record**, but only with the permission `record`. The person at
+the computer sees this in the window, and gets a message. This is a rule for
+correct programs: no server can prevent a recording with a camera or with a
+different program.
+
+If the disk is full, the recording ends and the session continues. The activity
+log has the start and the end of each recording.
+
+[Session recordings](https://github.com/SolidVNC/core/blob/main/docs/session-recordings.md)
+gives the file format.
 
 ## The logon screen
 

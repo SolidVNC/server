@@ -7,6 +7,7 @@
 
 #include "service/vnc_server.h"
 #include "solidvnc/base/tcp_stream.h"
+#include "solidvnc/base/disk_file.h"
 #include "solidvnc/files/file_exchange.h"
 #include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
@@ -168,11 +169,14 @@ public:
     }
     void onChat(const std::string& text, const std::string& sender) override { chats.add(sender + ": " + text); }
 
+    void onRecordingChanged(bool on) override { recordings.add(on ? "on" : "off"); }
+
     void onSound(const solidvnc::SoundFormat& format, std::span<const std::int16_t>) override {
         sounds.add(std::to_string(format.rate) + "," + std::to_string(format.channels));
     }
 
     StepList sounds;    ///< The format of each sound that came.
+    StepList recordings;  ///< The messages that the server records.
     StepList features;  ///< The functions after each change.
     StepList chats;     ///< The messages that came.
 
@@ -191,7 +195,8 @@ private:
     /** Get the options of a client that can use all functions. */
     static solidvnc::rfb::ClientOptions withFeatures() {
         solidvnc::rfb::ClientOptions options;
-        options.features = solidvnc::Feature::Chat | solidvnc::Feature::Sound | solidvnc::Feature::FilesToServer | solidvnc::Feature::FilesToClient;
+        options.features = solidvnc::Feature::Chat | solidvnc::Feature::Sound | solidvnc::Feature::FilesToServer | solidvnc::Feature::FilesToClient |
+                           solidvnc::Feature::Recording;
         return options;
     }
 
@@ -251,8 +256,25 @@ public:
      * @param count  The number of users.
      */
     bool waitChat(std::ptrdiff_t count) {
+        return waitUntil([&] {
+            return std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count;
+        });
+    }
+
+    /** Wait until the server records. The users get the notice before this time. */
+    bool waitRecording() {
+        return waitUntil([&] { return server_.records(); });
+    }
+
+    /**
+     * Wait for a condition, for 5 seconds or less.
+     * @param condition  Tells if the condition is true.
+     * @return False if the time ended.
+     */
+    template <typename Condition>
+    static bool waitUntil(Condition condition) {
         for (int i = 0; i < 500; ++i) {
-            if (std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count) return true;
+            if (condition()) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
@@ -359,6 +381,92 @@ TEST_CASE("the users and the person at the computer chat") {
     CHECK(first.chats.list() == Steps{": good morning"});
     REQUIRE(second.chats.waitFor(2));
     CHECK_THROWS_AS(f.server().chat(std::string(solidvnc::kMaxChat + 1, 'x')), NotAvailable);
+}
+
+TEST_CASE("the server records the session to a file and tells the users") {
+    TemporaryDirectory directory;
+    ServerSettings settings;
+    settings.recordDirectory = directory.path() + "/recordings";
+    const auto files = [&] {
+        std::vector<std::string> names;
+        for (const auto& entry : solidvnc::listDirectory(settings.recordDirectory)) names.push_back(entry.name);
+        return names;
+    };
+    Fixture f(settings);
+    CHECK_THROWS_AS(f.server().record(true), NotAvailable);
+    {
+        Client client(f.port());
+        REQUIRE(f.waitChat(1));
+        CHECK(files().empty());
+        f.server().record(true);
+        REQUIRE(client.recordings.waitFor(1));
+        REQUIRE(f.waitRecording());
+        CHECK(f.waitUntil([&] { return contains(client.name(), "records this session"); }));
+        CHECK(client.session().sendChat("hello"));
+        REQUIRE(f.observer.chats.waitFor(1));
+        SUBCASE("the person stops the recording") {
+            f.server().record(false);
+            REQUIRE(client.recordings.waitFor(2));
+            CHECK(client.recordings.list() == Steps{"on", "off"});
+            CHECK(f.waitUntil([&] { return client.name() == "fake"; }));
+        }
+        SUBCASE("the last user disconnects") {}
+        client.session().stop();
+        client.result();
+    }
+    f.stop();
+    REQUIRE(files().size() == 1);
+    const std::string data = directory.read("recordings/" + files()[0]);
+    CHECK(data.starts_with("SolidVNC session"));
+    CHECK(contains(data, "hello"));
+    CHECK(contains(data, "SVNCEND"));
+    CHECK(contains(f.text, " recording-started detail="));
+    CHECK(contains(f.text, " recording-stopped detail="));
+}
+
+TEST_CASE("the setting records each session, and a failure does not stop the session") {
+    TemporaryDirectory directory;
+    ServerSettings settings;
+    settings.record = true;
+    settings.recordDirectory = directory.path();
+    SUBCASE("the directory is correct") {
+        Fixture f(settings);
+        Client client(f.port());
+        REQUIRE(client.recordings.waitFor(1));
+        CHECK(client.recordings.list() == Steps{"on"});
+    }
+    SUBCASE("the server cannot write") {
+        settings.recordDirectory = directory.write("file", "") + "/recordings";
+        Fixture f(settings);
+        Client client(f.port());
+        REQUIRE(client.seesDesktop());
+        REQUIRE(f.observer.notices.waitFor(2));
+        CHECK(contains(f.observer.notices.list().back() + f.observer.notices.list().front(), "The server cannot record the session."));
+        CHECK_FALSE(f.server().records());
+    }
+}
+
+TEST_CASE("the person at the computer sees that a user records the session") {
+    ServerSettings settings;
+    SUBCASE("with the permission") {
+        settings.permissions = "alice:normal+record";
+        Fixture f(settings);
+        Client client(f.port());
+        REQUIRE(f.waitChat(1));
+        CHECK(client.session().announceRecording(true) == solidvnc::RecordingNotice::Told);
+        REQUIRE(f.observer.notices.waitFor(2));
+        CHECK(f.observer.notices.list().back() == "alice (127.0.0.1) records this session now.");
+        CHECK(f.server().guests()[0].records);
+        f.stop();
+        CHECK(contains(f.text, " recording-started address=\"127.0.0.1\" user=\"alice\""));
+    }
+    SUBCASE("without the permission") {
+        Fixture f(settings);
+        Client client(f.port());
+        REQUIRE(f.waitChat(1));
+        REQUIRE(client.features.waitFor(1));
+        CHECK(client.session().announceRecording(true) == solidvnc::RecordingNotice::NotPermitted);
+    }
 }
 
 TEST_CASE("the server records the sound only while a user hears it") {

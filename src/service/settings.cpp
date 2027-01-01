@@ -87,6 +87,8 @@ const std::vector<SettingInfo>& settingTable() {
         {"directx", &S::directX, "Use DirectX to read the screen, where Windows supports it."},
         {"pass-sign-in", &S::passSignIn, "In service mode, unlock the computer with the sign-in of the user."},
         {"router-port", &S::routerPort, "Ask the router to open a port, for connections from the internet."},
+        {"record", &S::record, "Record each session to a file. The connected users see that."},
+        {"record-directory", &S::recordDirectory, "The directory for the recordings. Empty uses \"recordings\" beside this file."},
     };
     return table;
 }
