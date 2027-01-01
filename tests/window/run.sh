@@ -90,13 +90,13 @@ click "$settings" 107 43
 click "$settings" 84 289
 xdotool type "$(id -un)"
 click "$settings" 236 288
-click "$settings" 223 137
+click "$settings" 223 132
 import -window root "$pictures/settings.png"
 click "$settings" 147 43
 click "$settings" 34 113
 import -window root "$pictures/sign-in.png"
 click "$settings" 275 343
-wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound"
+wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound+print"
 
 echo "Chat with a connected user"
 wait_for "The server did not start again." has_state "condition = ready"

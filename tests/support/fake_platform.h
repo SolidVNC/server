@@ -98,6 +98,8 @@ public:
         return std::make_unique<Desk>(steps);
     }
 
+    std::unique_ptr<PrinterQueue> printerQueue() override { return std::make_unique<Queue>(printers); }
+
     bool screenLocked() override { return locked; }
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
@@ -124,11 +126,24 @@ public:
     std::atomic<bool> playing{false};  ///< There is a sound device, which plays a tone.
     const std::string downloads;
     StepList messages;
+    StepList printers;  ///< The changes of the print system.
     std::vector<Screen> screens;
     std::vector<Rect> monitors;
     int failNextGrabs = 0;
 
 private:
+    /** Writes the changes of the print system. */
+    class Queue : public PrinterQueue {
+    public:
+        /** @param steps  Gets the changes. */
+        explicit Queue(StepList& steps) : steps_(steps) {}
+        void add(const std::string& description, const std::string& address) override { steps_.add("add " + description + " " + address); }
+        void remove() override { steps_.add("remove"); }
+
+    private:
+        StepList& steps_;
+    };
+
     /** Gives a small picture, or fails as the test wants. */
     class Capture : public ScreenCapture {
     public:

@@ -13,6 +13,8 @@
 
 #include "activity_log.h"
 #include "gatekeeper.h"
+#include "printing/print_desk.h"
+#include "printing/print_feed.h"
 #include "session_recorder.h"
 #include "settings.h"
 #include "shared_desktop.h"
@@ -32,6 +34,7 @@ struct GuestInfo {
     Feature features = Feature::None;  ///< The functions between two SolidVNC computers that the user has.
     PeerNumber filePeer = 0;           ///< The number of the connection at the file exchange.
     bool records = false;              ///< The user records the session.
+    Printer printer{};                 ///< The printer of the user. Its name is empty if there is none.
 };
 
 /** Receives the events that a window shows. All threads of the server can call the functions. */
@@ -215,6 +218,20 @@ private:
     void setRecords(int number, bool on);
 
     /**
+     * Keep the printer of a user.
+     * @param number   The number of the connection.
+     * @param printer  The printer.
+     */
+    void setPrinter(int number, const Printer& printer);
+
+    /**
+     * Send a document to the user with the printer.
+     * @param document  The document.
+     * @return False if the user is not connected now.
+     */
+    bool sendPrintJob(const ReceivedDocument& document);
+
+    /**
      * Start or stop the recording if necessary, and tell the users about it.
      * Only the thread of watchGuests() calls this function.
      * @param lock  The lock for mutex_. The function does not keep it while it uses the disk.
@@ -253,6 +270,8 @@ private:
 
     // The threads of these members use the others.
     SoundFeed sound_;
+    PrintFeed prints_;
+    PrintDesk* const printDesk_;  ///< files_ owns it.
     FileExchange files_;
 };
 

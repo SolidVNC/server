@@ -22,9 +22,10 @@ enum class Permission : std::uint32_t {
     GetFiles = 1U << 7,      ///< This computer can offer files to the user.
     Sound = 1U << 8,         ///< The user hears the sound of this computer.
     Record = 1U << 9,        ///< The user can record the session.
+    Print = 1U << 10,        ///< This computer can use the printer of the user.
 
     ViewOnly = View,
-    Normal = View | Keyboard | Mouse | Clipboard | Chat | SendFiles | GetFiles | Sound,
+    Normal = View | Keyboard | Mouse | Clipboard | Chat | SendFiles | GetFiles | Sound | Print,
     Administrator = Normal | Record | SkipApproval,
 };
 

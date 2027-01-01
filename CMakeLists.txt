@@ -42,6 +42,11 @@ add_executable(sharetrial tools/sharetrial.cpp)
 target_link_libraries(sharetrial PRIVATE solidvnc_platform)
 
 add_library(solidvnc_service STATIC
+  src/printing/ipp_message.cpp
+  src/printing/ipp_printer.cpp
+  src/printing/local_http.cpp
+  src/printing/print_desk.cpp
+  src/printing/print_feed.cpp
   src/router/find_router.cpp
   src/router/http.cpp
   src/router/port_control.cpp
@@ -74,7 +79,7 @@ add_library(solidvnc_service STATIC
   src/service/vnc_server.cpp
   src/service/work_queue.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
-target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::rfb solidvnc::sso)
+target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::print solidvnc::rfb solidvnc::sso)
 if(WIN32)
   target_sources(solidvnc_service PRIVATE src/service/seat_windows.cpp)
   target_link_libraries(solidvnc_service PRIVATE advapi32 wsock32)

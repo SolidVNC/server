@@ -153,6 +153,7 @@ computer. Then comes
 | `send-files` | Send files to this computer |
 | `get-files` | Get the files that the person at this computer sends |
 | `sound` | Hear the sound of this computer |
+| `print` | Get the documents that persons print on this computer. Refer to [Printing](printing.md). |
 | `record` | Record the session. Refer to [Recording](server.md#recording). |
 | `skip-approval` | Connect without a question to the person at the computer |
 | `normal` | All items before this line, but not `record` and `skip-approval` |

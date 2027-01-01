@@ -17,8 +17,9 @@ changes the settings. The server can start with the computer and show the logon
 screen, or share only your desktop.
 
 A connected user and the person at the computer can chat and send files to each
-other. The user can also hear the sound of the computer. You select what each
-user can do. The server can also record a session, and the connected users then
+other. The user can also hear the sound of the computer. Programs of a Linux or
+Mac computer can print on the printer of the user. You select what each user can
+do. The server can also record a session, and the connected users then
 see that.
 
 ![The window of the server](docs/images/server-window-windows.png)
@@ -40,6 +41,7 @@ Windows.
 - [How to connect from the internet](docs/router.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
+- [How to print](docs/printing.md)
 - [The settings window](docs/window.md)
 - [The channel to the window](docs/control-channel.md)
 - [The channel to the helper](docs/helper-channel.md)

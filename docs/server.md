@@ -151,6 +151,11 @@ The server records it only while a viewer plays it.
 
 Other systems send no sound. The computer also plays the sound.
 
+## Printing
+
+A program of this computer can print on the printer of the connected user.
+Refer to [Printing](printing.md).
+
 ## Recording
 
 The server can write the picture, the pointer, the sound and the chat to a file.

@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include "linux.h"
 
-#include <spawn.h>
 #include <sys/utsname.h>
-#include <sys/wait.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <thread>
 
 #include "icons.h"
+#include "run_program.h"
 #include "solidvnc/base/files.h"
-
-extern char** environ;
 
 namespace solidvnc::server {
 namespace {
@@ -26,33 +22,6 @@ namespace {
  */
 void useLoginService(const char* command, const std::string& action) {
     if (std::system(command) != 0) throw NotAvailable("The command loginctl cannot " + action + " the session.");
-}
-
-/**
- * Start a program without a shell, and wait for its end.
- * @param command  The name of the program, and its arguments.
- * @param timeout  The maximum time. Then the function stops the program.
- * @return The exit code, or nothing if the program does not exist or did not end.
- */
-std::optional<int> runProgram(std::vector<std::string> command, std::chrono::milliseconds timeout) {
-    std::vector<char*> arguments;
-    for (std::string& argument : command) arguments.push_back(argument.data());
-    arguments.push_back(nullptr);
-    pid_t child = 0;
-    if (posix_spawnp(&child, arguments[0], nullptr, nullptr, arguments.data(), environ) != 0) return std::nullopt;
-    const auto end = std::chrono::steady_clock::now() + timeout;
-    int status = 0;
-    while (waitpid(child, &status, WNOHANG) == 0) {
-        if (std::chrono::steady_clock::now() >= end) {
-            kill(child, SIGTERM);
-            waitpid(child, &status, 0);
-            return std::nullopt;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    // A program that the system could not start gives the code 127.
-    if (!WIFEXITED(status) || WEXITSTATUS(status) == 127) return std::nullopt;
-    return WEXITSTATUS(status);
 }
 
 /** The code of a zenity that does not know one of its options. */

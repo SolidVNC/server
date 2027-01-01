@@ -2,7 +2,7 @@
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
 // It can also move the pointer, show the shape of the pointer as text, chat, send
-// and receive files, and measure the sound.
+// and receive files, get print jobs, and measure the sound.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -17,10 +17,12 @@
 #include <thread>
 #include <vector>
 
+#include "solidvnc/base/disk_stream.h"
 #include "solidvnc/base/tcp_stream.h"
 #include "solidvnc/files/file_exchange.h"
 #include "solidvnc/base/files.h"
 #include "solidvnc/files/local_files.h"
+#include "solidvnc/print/page_images.h"
 #include "solidvnc/rfb/client_session.h"
 #include "solidvnc/sso/kerberos.h"
 
@@ -154,6 +156,30 @@ public:
     }
 
 private:
+    /**
+     * Write the sizes of the pages of a print job, and how many pixels are not white.
+     * @param path  The file with the page images.
+     */
+    static void showPages(const std::string& path) {
+        const auto file = openDiskStream(path);
+        print::PageImageReader reader(*file);
+        while (const auto page = reader.nextPage()) {
+            std::vector<std::uint8_t> row(page->rowBytes());
+            std::ptrdiff_t dark = 0;
+            while (reader.readRow(row)) dark += std::ranges::count_if(row, [](std::uint8_t value) { return value < 128; });
+            std::printf("page %d x %d, %d dpi, %s\n", page->width, page->height, page->dpi, dark > 1000 ? "not empty" : "empty");
+        }
+    }
+
+    /** Write the settings of a print job. */
+    void onPrintJob(const FileTransfer& job) override {
+        const PrintJob& print = *job.print;
+        std::printf("print %s: %s, %d copies, sides %d, %s, %s\n", print.title.c_str(), print.format == PrintFormat::Pdf ? "pdf" : "images",
+                    print.copies, static_cast<int>(print.sides), print.color ? "color" : "gray", job.path.c_str());
+        if (print.format == PrintFormat::PageImages) showPages(job.path);
+        std::fflush(stdout);
+    }
+
     void onTransfersChanged() override {
         const std::scoped_lock lock(mutex_);
         changed_.notify_all();
@@ -197,11 +223,16 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
  * @param listener  The listener of the session.
  * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "send=PATH" to send a file, "files=COUNT" to wait
  *                  for the end of the transfers, "move=X,Y", "pointer" to show its shape, "sound" to show its frequency,
+ *                  "printer=pdf" or "printer=images" for a printer with this format,
  *                  or hexadecimal key symbols with "+" between them.
  */
 void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
     if (step == "pointer") return listener.showPointer();
     if (step == "sound") return listener.showSound();
+    if (step.starts_with("printer=")) {
+        Printer printer{.name = "Test Printer", .pdf = step.ends_with("pdf"), .twoSides = true};
+        return session.setPrinter(printer);
+    }
     if (step.starts_with("send=")) return listener.sendFiles(std::string(step.substr(5)));
     if (step.starts_with("files=")) return listener.showFiles(std::stoul(std::string(step.substr(6))));
     if (step.starts_with("move=")) {
@@ -247,7 +278,7 @@ int main(int count, char** arguments) {
     try {
         Listener listener;
         rfb::ClientOptions options;
-        options.features = Feature::Chat | Feature::Sound | Feature::FilesToServer | Feature::FilesToClient;
+        options.features = Feature::Chat | Feature::Sound | Feature::FilesToServer | Feature::FilesToClient | Feature::Printing;
         rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, options);
         listener.useFiles(session);
         SessionResult result;

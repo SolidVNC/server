@@ -19,6 +19,7 @@ constexpr struct {
     {"keyboard", Permission::Keyboard},   {"mouse", Permission::Mouse},
     {"clipboard", Permission::Clipboard}, {"chat", Permission::Chat},
     {"send-files", Permission::SendFiles}, {"get-files", Permission::GetFiles}, {"sound", Permission::Sound},
+    {"print", Permission::Print},
     {"record", Permission::Record},       {"skip-approval", Permission::SkipApproval},
 };
 

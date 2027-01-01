@@ -12,6 +12,7 @@
 #include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
 #include "support/fake_platform.h"
+#include "support/print_program.h"
 #include "support/temporary_directory.h"
 
 using namespace solidvnc::server;
@@ -196,7 +197,7 @@ private:
     static solidvnc::rfb::ClientOptions withFeatures() {
         solidvnc::rfb::ClientOptions options;
         options.features = solidvnc::Feature::Chat | solidvnc::Feature::Sound | solidvnc::Feature::FilesToServer | solidvnc::Feature::FilesToClient |
-                           solidvnc::Feature::Recording;
+                           solidvnc::Feature::Recording | solidvnc::Feature::Printing;
         return options;
     }
 
@@ -508,6 +509,52 @@ TEST_CASE("the users and the person at the computer send files") {
     f.stop();
     CHECK(contains(f.text, " file-received address=\"127.0.0.1\" user=\"alice\""));
     CHECK(contains(f.text, " file-sent address=\"127.0.0.1\" user=\"alice\""));
+}
+
+TEST_CASE("a program of the computer prints on the printer of the newest user") {
+    TemporaryDirectory computer;
+    ServerSettings settings;
+    SUBCASE("the user has no permission") {
+        settings.permissions = "alice:view+chat";
+        Fixture f(settings, computer.path());
+        Client client(f.port());
+        REQUIRE(f.waitChat(1));
+        client.session().setPrinter({.name = "Office"});
+        client.session().stop();
+        client.result();
+        f.stop();
+        CHECK(f.platform.printers.list() == Steps{"remove"});
+    }
+    SUBCASE("two users") {
+        Fixture f(settings, computer.path());
+        ClientFiles files;
+        Client first(f.port(), "good", &files);
+        REQUIRE(f.waitChat(1));
+        first.session().setPrinter({.name = "Office", .pdf = true});
+        REQUIRE(f.platform.printers.waitFor(2));
+        const std::string added = f.platform.printers.list()[1];
+        REQUIRE(added.starts_with("add Office (SolidVNC) ipp://127.0.0.1:"));
+        PrintProgram program(added.substr(0, added.rfind('/')).substr(0, added.rfind("/ipp/")));
+
+        const int job = program.print("application/pdf", "%PDF of the letter").number("job-id", 0);
+        CHECK(files.waitEnded(1) == std::vector{solidvnc::TransferStep::Done});
+        CHECK(files.directory().read("print.pdf") == "%PDF of the letter");
+        CHECK(f.waitUntil([&] { return program.state(job) == 9; }));
+
+        {
+            Client second(f.port());
+            REQUIRE(f.waitChat(2));
+            second.session().setPrinter({.name = "Home"});
+            REQUIRE(f.platform.printers.waitFor(4));
+            CHECK(f.platform.printers.list()[3].starts_with("add Home (SolidVNC) "));
+            second.session().stop();
+            second.result();
+        }
+        REQUIRE(f.platform.printers.waitFor(6));
+        CHECK(f.platform.printers.list()[5] == added);
+        f.stop();
+        CHECK(contains(f.text, " printed address=\"127.0.0.1\" user=\"alice\" detail=\"Letter\""));
+    }
 }
 
 TEST_CASE("the server tells a user that nobody can read a message") {

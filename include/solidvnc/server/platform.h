@@ -15,6 +15,7 @@
 #include "solidvnc/files/file_desk.h"
 #include "solidvnc/server/image.h"
 #include "solidvnc/server/pointer_shape.h"
+#include "solidvnc/server/printer_queue.h"
 #include "solidvnc/server/sound_capture.h"
 
 namespace solidvnc::server {
@@ -213,6 +214,9 @@ public:
 
     /** Get the access to the files of the person at the computer. Received files go to the directory for downloads. */
     virtual std::unique_ptr<FileDesk> fileDesk();
+
+    /** Get the print system, or null if the server cannot use it. In service mode, the service itself uses it. */
+    virtual std::unique_ptr<PrinterQueue> printerQueue();
 
     /**
      * Ask the person at the computer a question. Any thread can call this function.
