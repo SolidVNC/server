@@ -22,6 +22,9 @@ computer can print on the printer of the user. You select what each user can
 do. The server can also record a session, and the connected users then see
 that.
 
+On Linux, the server can also give each user an own desktop. Each user signs
+in, works alone, and finds the open programs again at the next connection.
+
 ![The window of the server](docs/images/server-window-windows.png)
 
 **It is not ready for daily use.** The tests of the service on macOS and on
@@ -41,6 +44,7 @@ Windows.
 - [How to connect from the internet](docs/router.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
+- [How to give each user an own desktop](docs/own-desktops.md)
 - [How to print](docs/printing.md)
 - [The settings window](docs/window.md)
 - [The channel to the window](docs/control-channel.md)

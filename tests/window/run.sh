@@ -95,12 +95,16 @@ import -window root "$pictures/settings.png"
 click "$settings" 147 43
 click "$settings" 34 113
 import -window root "$pictures/sign-in.png"
+click "$settings" 227 43
+click "$settings" 47 202
+import -window root "$pictures/desktop.png"
 click "$settings" 275 343
 wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound+print"
 
 echo "Chat with a connected user"
 wait_for "The server did not start again." has_state "condition = ready"
 has_setting 'kerberos = on' || fail "The window did not save the sign-in method."
+has_setting 'own-desktop = on' || fail "The window did not save the own desktops."
 # The chat must also open if the window is only an icon.
 click 'SolidVNC Server' 603 12
 wait_for "The window did not close." is_closed

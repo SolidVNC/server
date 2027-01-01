@@ -297,6 +297,7 @@ public:
 
     /** Start to read. Without a helper, there is no new picture until the next helper operates. */
     void open() override {
+        if (const std::string cause = platform_.endCause(); !cause.empty()) throw NotAvailable(cause);
         link_ = platform_.linkIfAny();
         if (link_) select(true);
     }

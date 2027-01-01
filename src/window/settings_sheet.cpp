@@ -193,7 +193,9 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
     SettingsPage desktop(IDD_DESKTOP_PAGE, values,
                          {{IDC_REMOVE_BACKGROUND, "remove-background"},
                           {IDC_DISABLE_EFFECTS, "disable-effects"},
-                          {IDC_DIRECTX, "directx"}});
+                          {IDC_DIRECTX, "directx"},
+                          {IDC_OWN_DESKTOP, "own-desktop"},
+                          {IDC_DESKTOP_SIZE, "desktop-size"}});
     CPropertySheet sheet(_T("SolidVNC Server settings"), parent);
     // There is no help, thus Windows must not show its button.
     constexpr DWORD kNoContextHelp = 0x02000000;

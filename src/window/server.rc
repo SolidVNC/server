@@ -165,6 +165,10 @@ BEGIN
   AUTOCHECKBOX "&Remove the desktop picture", IDC_REMOVE_BACKGROUND, 15, 20, 220, 10
   AUTOCHECKBOX "&Stop the visual effects", IDC_DISABLE_EFFECTS, 15, 34, 220, 10
   AUTOCHECKBOX "Use &DirectX to read the screen (Windows 8 and later)", IDC_DIRECTX, 7, 62, 236, 10
+  GROUPBOX "Service on Linux", -1, 7, 80, 236, 50
+  AUTOCHECKBOX "&Give each user an own desktop", IDC_OWN_DESKTOP, 15, 94, 220, 10
+  LTEXT "Si&ze of a new desktop:", -1, 15, 112, 84, 10
+  EDITTEXT IDC_DESKTOP_SIZE, 102, 110, 60, 13, ES_AUTOHSCROLL
 END
 
 IDD_CHAT DIALOGEX 0, 0, 240, 176

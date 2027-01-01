@@ -6,6 +6,7 @@
 #include <string>
 
 #include "accounts.h"
+#include "desktop_source.h"
 #include "solidvnc/base/stream.h"
 
 namespace solidvnc::server {
@@ -73,6 +74,9 @@ public:
         static_cast<void>(account);
         return LogonStep::None;
     }
+
+    /** Get the part that gives each user an own desktop, or null if the system cannot do that. */
+    virtual DesktopSource* desktops() { return nullptr; }
 
     /** Do the work of Ctrl+Alt+Delete, on systems that keep these keys from programs. */
     virtual void pressSecureAttention() {}

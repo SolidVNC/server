@@ -8,6 +8,25 @@
 namespace solidvnc::server {
 
 /**
+ * Get the permissions of a user of a service without a list of users.
+ * @param account  The user.
+ */
+inline Permission administratorOnly(const Account& account) { return account.administrator ? Permission::Normal : Permission::None; }
+
+/**
+ * The doorway for own desktops. If the settings have no list of users, only
+ * the administrators of the computer can connect. No person can accept a user,
+ * because nobody sees the desktop.
+ */
+class OwnDesktopDoorway : public Doorway {
+public:
+    std::optional<Account> signIn(const SignInRequest& request) override { return server::signIn(request); }
+    Permission defaultPermission(const Account& account) override { return administratorOnly(account); }
+    bool someoneLoggedOn() override { return false; }
+    bool askPerson(const Account&, const std::string&, std::chrono::seconds) override { return false; }
+};
+
+/**
  * The doorway of service mode. If the settings have no list of users, only the
  * administrators of the computer can connect.
  */
@@ -20,9 +39,7 @@ public:
      */
     ServiceDoorway(Platform& platform, Seat& seat) : UserDoorway(platform), seat_(seat) {}
 
-    Permission defaultPermission(const Account& account) override {
-        return account.administrator ? Permission::Normal : Permission::None;
-    }
+    Permission defaultPermission(const Account& account) override { return administratorOnly(account); }
 
     bool someoneLoggedOn() override { return seat_.someoneLoggedOn(); }
 

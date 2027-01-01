@@ -192,8 +192,9 @@ void SharedDesktop::readScreen() {
                 good = reader.read(image, 100ms);
                 if (good) show(image);
             } catch (const std::exception& error) {
-                cause = error.what();
-                report(cause);
+                cause = platform_.endCause();
+                // A desktop that ended is not a problem of the server.
+                if (cause.empty()) report(cause = error.what());
             }
             lock.lock();
             if (good && !hasPicture_) {

@@ -46,6 +46,9 @@ struct ServerSettings {
     std::string openIdIssuer;   ///< The address of the account service.
     std::string openIdClient;   ///< The number of SolidVNC at the account service.
     std::string openIdSecret;   ///< Some services need it. All clients get it.
+    bool ownDesktop = false;    ///< Each user gets a desktop that no monitor shows.
+    std::string desktopSize = "1280x800";
+    std::string desktopCommand;  ///< If it is empty, the distribution selects the programs.
     std::string recordDirectory;  ///< If it is empty, the recordings are beside the settings.
 
     bool operator==(const ServerSettings&) const = default;
@@ -100,6 +103,19 @@ std::string getSetting(const ServerSettings& settings, const SettingInfo& info);
  * @throws SettingError  There is no such setting.
  */
 std::string getSetting(const ServerSettings& settings, std::string_view name);
+
+/** The width and the height of an own desktop. */
+struct DesktopSize {
+    int width;
+    int height;
+};
+
+/**
+ * Read the setting "desktop-size".
+ * @param text  The text, for example "1280x800".
+ * @throws SettingError  The size is not correct.
+ */
+DesktopSize parseDesktopSize(std::string_view text);
 
 /**
  * Read the contents of a settings file. An incorrect line stops the function,

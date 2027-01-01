@@ -77,7 +77,8 @@ add_library(solidvnc_service STATIC
   src/service/sound_feed.cpp
   src/service/text.cpp
   src/service/vnc_server.cpp
-  src/service/work_queue.cpp)
+  src/service/work_queue.cpp
+  src/service/workplace.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
 target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::print solidvnc::rfb solidvnc::sso)
 if(WIN32)
@@ -91,7 +92,8 @@ else()
       "-framework SystemConfiguration")
   else()
     pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
-    target_sources(solidvnc_service PRIVATE src/service/seat_linux.cpp)
+    target_sources(solidvnc_service PRIVATE src/service/linux_desktops.cpp src/service/linux_program.cpp
+      src/service/seat_linux.cpp)
     target_link_libraries(solidvnc_service PRIVATE PkgConfig::SYSTEMD)
   endif()
 endif()
@@ -111,6 +113,12 @@ else()
   file(READ packaging/systemd/solidvnc-server.service SOLIDVNC_UNIT)
   file(READ packaging/pam/solidvnc.debian SOLIDVNC_PAM_DEBIAN)
   file(READ packaging/pam/solidvnc.fedora SOLIDVNC_PAM_FEDORA)
+  file(READ packaging/pam/solidvnc-desktop.debian SOLIDVNC_PAM_DESKTOP_DEBIAN)
+  file(READ packaging/pam/solidvnc-desktop.fedora SOLIDVNC_PAM_DESKTOP_FEDORA)
+  if(NOT APPLE)
+    target_sources(solidvnc-server PRIVATE src/server/desktop_linux.cpp)
+    target_link_libraries(solidvnc-server PRIVATE pam)
+  endif()
   configure_file(src/server/service_files.h.in service_files.h @ONLY)
   target_include_directories(solidvnc-server PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 endif()
