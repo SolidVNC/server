@@ -50,10 +50,14 @@ export PULSE_SERVER=unix:$work/settings/sound
 as_user pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --load=module-null-sink \
   --load="module-native-protocol-unix socket=$work/settings/sound auth-anonymous=1" >"$work/pulse" 2>&1 & programs+=($!)
 
+begin=$SECONDS
 as_user env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
   >"$work/log" 2>&1 & programs+=($!)
 server=$!
-for _ in {1..50}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
+# The first start on a new computer must read many libraries from the disk.
+for _ in {1..300}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
+grep -q ' started ' "$work/log" || fail 'The server does not start.'
+echo "The server started after $((SECONDS - begin)) seconds."
 
 probe=$build/vncprobe
 [ -x "$probe" ] || fail 'There is no vncprobe. Build the target test_service.'

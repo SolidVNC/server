@@ -395,8 +395,8 @@ VncServer::VncServer(const ServerSettings& settings, DesktopSource* desktops, Do
       observer_(observer),
       gate_(settings, doorway, log),
       singleSignOn_(settings),
-      video_(findVideo(settings.video)),
-      listener_({"", static_cast<std::uint16_t>(settings.port)}) {
+      listener_({"", static_cast<std::uint16_t>(settings.port)}),
+      video_(findVideo(settings.video)) {
     for (const std::string& problem : singleSignOn_.problems()) log_.add({Activity::Problem, {}, {}, problem});
 }
 
