@@ -96,6 +96,7 @@ TEST_CASE("the virtual printer has the properties of the printer at the client")
     };
     using Texts = std::vector<std::string>;
     CHECK(texts("printer-info") == Texts{"Office"});
+    CHECK(texts("printer-name") == Texts{"Office (SolidVNC)"});
     CHECK(texts("document-format-supported") == Texts{"application/pdf", "image/pwg-raster"});
     CHECK(texts("sides-supported") == Texts{"one-sided", "two-sided-long-edge", "two-sided-short-edge"});
     CHECK(texts("media-default") == Texts{"iso_a4_210x297mm"});

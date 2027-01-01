@@ -36,12 +36,12 @@ bool isOurs(const char* name) { return name && std::string_view(name).ends_with(
 class WindowsQueue final : public PrinterQueue {
 public:
     void add(const std::string& description, const std::string& address) override {
-        // Windows accepts only the type "http" in this address.
+        // Windows accepts only the type "http" in this address. Windows 10 gets the name from the printer.
         const std::string url = "http" + address.substr(address.find(':'));
         const std::string command = "$ProgressPreference = 'SilentlyContinue'; Add-Printer -Name " + expressionOf(description) +
                                     " -IppURL '" + url + "' -ErrorAction Stop";
         const ProgramResult result = runSystemProgram("WindowsPowerShell\\v1.0\\powershell.exe",
-                                                      "-NoProfile -NonInteractive -Command \"" + command + "\"", 150s, &cancelled());
+                                                      "-NoProfile -NonInteractive -Command \"" + command + "\"", 60s, &cancelled());
         if (result.code == 0U) return;
         const std::string cause = result.code ? result.output.substr(0, result.output.find("\r\n")) : "The command did not end.";
         throw NotAvailable("Windows did not accept the printer. " + cause);
@@ -63,6 +63,8 @@ public:
             SetPrinterA(printer, 0, nullptr, PRINTER_CONTROL_PURGE);
             DeletePrinter(printer);
             ClosePrinter(printer);
+            // Each IPP printer has its own port.
+            DeletePortA(nullptr, nullptr, printers[i].pPortName);
         }
     }
 };

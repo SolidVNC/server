@@ -148,11 +148,11 @@ private:
 
     const std::string directory_;
     const Receiver receiver_;
-    const std::string id_ = randomId();  ///< A UUID of version 4.
     const std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     TcpListener listener_;
     std::mutex mutex_;  ///< Protects the values below.
     Printer printer_;
+    std::string id_ = randomId();  ///< A UUID of version 4. Windows refuses a printer with a UUID that it knows.
     int owner_ = 0;
     std::map<int, Job> jobs_;
     int lastJob_ = 0;

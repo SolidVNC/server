@@ -12,6 +12,7 @@
 #include "solidvnc/base/disk_stream.h"
 #include "solidvnc/base/files.h"
 #include "solidvnc/print/page_images.h"
+#include "solidvnc/server/printer_queue.h"
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
@@ -189,6 +190,7 @@ void IppPrinter::setPrinter(const Printer& printer, int owner) {
     const std::scoped_lock lock(mutex_);
     printer_ = printer;
     owner_ = owner;
+    id_ = randomId();
 }
 
 void IppPrinter::setState(Job& job, JobState state) {
@@ -439,7 +441,7 @@ void IppPrinter::describePrinter(const IppMessage& request, IppMessage& answer) 
     keywords("uri-authentication-supported", {"none"});
     group.add("printer-uri-supported", IppTag::Uri, {address()});
 
-    group.add("printer-name", IppTag::Name, {"SolidVNC"});
+    group.add("printer-name", IppTag::Name, {printer.name.empty() ? "SolidVNC" : printer.name + kPrinterSuffix});
     group.add("printer-info", IppTag::Text, {printer.name.empty() ? "SolidVNC" : printer.name});
     group.add("printer-make-and-model", IppTag::Text, {"SolidVNC Remote Printer"});
     // Windows uses these values to find the driver for all printers.
