@@ -41,7 +41,13 @@ for permission in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceP
 done
 
 sudo "$program" --install
-printf 'port = %s\npermissions = %s:normal\n' $port "$PROBE_USER" | sudo tee "$settings/server.conf" >/dev/null
+printf 'port = 5901\npermissions = %s:normal\n' "$PROBE_USER" | sudo tee "$settings/server.conf" >/dev/null
+# A device management service makes this file from its profile. It replaces the port.
+policy='/Library/Managed Preferences/com.solidvnc.server.plist'
+sudo mkdir -p "$(dirname "$policy")"
+sudo plutil -create xml1 "$policy"
+sudo plutil -insert port -integer $port "$policy"
+sudo plutil -insert notify -bool false "$policy"
 sudo "$program" --install
 [ "$(sudo stat -f '%Su %Lp' "$settings")" = 'root 700' ] || fail 'Other users can read the secret key.'
 
@@ -72,6 +78,9 @@ done
 [ "$(grep -c '^page .* not empty' /tmp/solidvnc-print)" = 3 ] || fail 'The page images are wrong.'
 
 sudo cat "$settings/activity.log"
+sudo "$program" --state | grep -qx "port = $port" || fail 'The server does not use the policy.'
+if sudo "$program" --change --notify=on; then fail 'The administrator of the computer changed a locked setting.'; fi
+sudo rm "$policy"
 sudo "$program" --uninstall
 sleep 1
 if pgrep -f 'solidvnc-server --'; then fail 'A program of the service still operates.'; fi

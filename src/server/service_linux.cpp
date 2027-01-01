@@ -40,7 +40,7 @@ void installSignIn() {
 
 int runService() {
     needRoot();
-    makeRootDirectory(kDirectory);
+    makePassableDirectory(kDirectory);
     // The journal of systemd keeps the output, and adds the time of day.
     ActivityLog log([](std::string_view line) {
         std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
@@ -60,8 +60,8 @@ int runHelper(const std::string& connection, bool) {
 
 void installService() {
     needRoot();
-    makeRootDirectory(kDirectory);
-    const ServerSettings settings = loadSettings(kDirectory);
+    makePassableDirectory(kDirectory);
+    const ServerSettings settings = loadManagedSettings(kDirectory);
     const tls::Credentials credentials = loadCredentials(kDirectory, computerName());
     installSignIn();
     writeFile(kUnitFile, withProgram(files::kUnit, programPath()));

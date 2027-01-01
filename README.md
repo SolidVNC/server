@@ -28,6 +28,9 @@ code and the usual sign-in.
 Video on the screen plays smoothly, because the server compresses it with the
 encoder of the computer. This needs the SolidVNC client.
 
+An organization can lock the settings of all its computers, for example with the
+Group Policy of Windows.
+
 On Linux, the server can also give each user an own desktop. Each user signs
 in, works alone, and finds the open programs again at the next connection.
 
@@ -53,6 +56,7 @@ changes after each improvement, and it is not a finished release.
 - [What each system permits](docs/screen-sharing.md)
 - [How the server sends video](docs/video.md)
 - [Who can connect](docs/access.md)
+- [How an organization locks the settings](docs/policy.md)
 - [How to connect from the internet](docs/router.md)
 - [How to connect with a code](docs/gateway.md)
 - [The settings](docs/settings.md)

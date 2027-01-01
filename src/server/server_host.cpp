@@ -8,6 +8,7 @@
 #include "service/credentials.h"
 #include "service/helper_keeper.h"
 #include "service/local_addresses.h"
+#include "service/managed_settings.h"
 #include "service/service_doorway.h"
 #include "solidvnc/base/files.h"
 
@@ -19,6 +20,12 @@ constexpr auto kPace = 100ms;  ///< A signal handler can only change a value, th
 
 /** The time between two attempts to start the server. */
 constexpr auto kRetry = 5s;
+
+/** The time between two tests for new policies. */
+constexpr auto kPolicyPace = 10s;
+
+/** Read the policies of the organization. */
+policy::Policy readPolicy() { return policy::systemPolicy(policy::Program::Server); }
 
 }  // namespace
 
@@ -44,7 +51,8 @@ void ServerHost::run(const std::atomic<bool>& stop) {
                 const std::scoped_lock lock(mutex_);
                 credentials_ = std::move(credentials);
             }
-            const ServerSettings settings = load();
+            policy_ = readPolicy();
+            const ServerSettings settings = withPolicy(load(), policy_);
             {
                 const std::scoped_lock lock(mutex_);
                 current_ = settings;
@@ -78,7 +86,17 @@ void ServerHost::serve(const ServerSettings& settings, Desktop& desktop, Doorway
     onStarted();
     std::atomic<bool> ended{false};
     std::thread watcher([&] {
-        while (!mustEnd() && !ended) std::this_thread::sleep_for(kPace);
+        PolicyWatch policies(policy_, readPolicy);
+        auto next = std::chrono::steady_clock::now() + kPolicyPace;
+        while (!mustEnd() && !ended) {
+            std::this_thread::sleep_for(kPace);
+            if (std::chrono::steady_clock::now() < next) continue;
+            next += kPolicyPace;
+            if (policies.changed()) {
+                log_.add({Activity::SettingsChanged, "", "", "The policy of the organization changed."});
+                again_ = true;
+            }
+        }
         server.stop();
     });
     server.run();
@@ -184,7 +202,8 @@ void ServerHost::addGateway(std::vector<std::pair<std::string, std::string>>& va
 }
 
 ControlMessage ServerHost::settings(bool administrator) {
-    const ServerSettings settings = load();
+    const policy::Policy policy = readPolicy();
+    const ServerSettings settings = withPolicy(load(), policy);
     ControlMessage message{"settings", {}};
     for (const SettingInfo& info : settingTable()) {
         std::string value = getSetting(settings, info);
@@ -192,6 +211,7 @@ ControlMessage ServerHost::settings(bool administrator) {
         if (info.secret && !administrator && !value.empty()) value = "********";
         message.values.emplace_back(info.name, std::move(value));
     }
+    for (const auto& [name, value] : policy.values()) message.values.emplace_back("locked", name);
     return message;
 }
 
@@ -199,7 +219,11 @@ void ServerHost::change(const ControlMessage& change) {
     const std::scoped_lock lock(changeMutex_);
     ServerSettings settings = loadSettings(directory_);
     const ServerSettings old = settings;
-    for (const auto& [name, value] : change.values) setSetting(settings, name, value);
+    const policy::Policy policy = readPolicy();
+    for (const auto& [name, value] : change.values) {
+        if (policy.find(name)) throw SettingError("Your organization manages the setting \"" + name + "\".");
+        setSetting(settings, name, value);
+    }
     // The certificate belongs to the old gateway. A command can change the two values together.
     if (settings.gateway != old.gateway && settings.gatewaySignature == old.gatewaySignature) settings.gatewaySignature.clear();
     if (settings == old) return;

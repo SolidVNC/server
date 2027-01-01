@@ -3,6 +3,7 @@
 
 #include <charconv>
 #include <type_traits>
+#include <utility>
 
 #include "access_list.h"
 #include "address_rules.h"
@@ -41,18 +42,6 @@ const std::vector<ValueName<Encryption>>& names(Encryption) {
                                                           {Encryption::Require, "require"},
                                                           {Encryption::Optional, "optional"}};
     return table;
-}
-
-/**
- * Find a setting.
- * @param name  The name.
- * @throws SettingError  There is no such setting.
- */
-const SettingInfo& findSetting(std::string_view name) {
-    for (const SettingInfo& info : settingTable()) {
-        if (info.name == name) return info;
-    }
-    throw SettingError("There is no setting with the name \"" + std::string(name) + "\".");
 }
 
 /**
@@ -104,6 +93,26 @@ const std::vector<SettingInfo>& settingTable() {
         {"gateway-signature", &S::gatewaySignature, "The signature of the gateway that you accepted."},
     };
     return table;
+}
+
+const SettingInfo& findSetting(std::string_view name) {
+    for (const SettingInfo& info : settingTable()) {
+        if (info.name == name) return info;
+    }
+    throw SettingError("There is no setting with the name \"" + std::string(name) + "\".");
+}
+
+std::vector<std::string> choicesOf(const SettingInfo& info) {
+    return std::visit(
+        [](auto member) {
+            std::vector<std::string> choices;
+            using Value = std::remove_cvref_t<decltype(std::declval<ServerSettings>().*member)>;
+            if constexpr (std::is_enum_v<Value>) {
+                for (const auto& entry : names(Value{})) choices.emplace_back(entry.name);
+            }
+            return choices;
+        },
+        info.member);
 }
 
 void setSetting(ServerSettings& settings, std::string_view name, std::string_view value) {

@@ -76,6 +76,10 @@ If one value of `change` is wrong, no setting changes. After a change, the
 server starts again and disconnects the users. The names and the values are
 those of [the settings](settings.md).
 
+The answer `settings` also has the name `locked` for each setting that the
+[policy](policy.md) of the organization gives. Its value is the name of the
+setting. The server refuses a `change` of this setting.
+
 Only a client with the right "Change" gets the secret value of the setting
 `gateway-key`. Other clients get `********`. Do not send these characters back
 as a new value.

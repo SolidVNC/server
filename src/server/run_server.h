@@ -22,6 +22,13 @@ std::string computerName();
 ServerSettings loadSettings(const std::string& directory);
 
 /**
+ * Read the file "server.conf", and then the policies of the organization.
+ * @param directory  The directory of the file.
+ * @throws std::exception  The file or a policy is not correct. Then the server must not operate.
+ */
+ServerSettings loadManagedSettings(const std::string& directory);
+
+/**
  * Write what the user of a client compares: the name, the port, the signature and the catchphrase.
  * @param credentials  The certificate.
  * @param port         The port.

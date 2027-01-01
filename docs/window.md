@@ -67,6 +67,11 @@ The page **Desktop** can give each user of a Linux computer an
 
 ![The settings, with the own desktops](images/server-own-desktops.png)
 
+An organization can lock settings with [a policy](policy.md). The window shows
+them in gray.
+
+![The settings, with the users that the organization selected](images/server-locked-settings.png)
+
 [Server settings](settings.md) explains each setting.
 
 ## Chat

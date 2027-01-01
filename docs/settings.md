@@ -4,6 +4,9 @@ The settings file has one setting on each line, as `name = value`. If a line is
 not correct, the server does not start. It does not use only a part of the
 access rules.
 
+An organization can lock the settings of many computers. Refer to
+[Policies](policy.md).
+
 | Name | Value at first | Meaning |
 | --- | --- | --- |
 | `port` | `5900` | The TCP port for connections. |

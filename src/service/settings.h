@@ -88,6 +88,20 @@ struct SettingInfo {
 const std::vector<SettingInfo>& settingTable();
 
 /**
+ * Find a setting.
+ * @param name  The name.
+ * @throws SettingError  There is no such setting.
+ */
+const SettingInfo& findSetting(std::string_view name);
+
+/**
+ * Get the texts that a setting can have.
+ * @param info  The setting.
+ * @return The texts, or nothing for a switch, a number and a text that a person writes.
+ */
+std::vector<std::string> choicesOf(const SettingInfo& info);
+
+/**
  * Change one setting.
  * @param settings  The settings to change.
  * @param name      The name of the setting.

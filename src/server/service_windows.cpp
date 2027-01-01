@@ -266,7 +266,7 @@ int runHelper(const std::string& connection, bool system) { return runWindowsHel
 void installService() {
     const ServiceHandle manager = openManager();
     const std::string directory = serviceDirectory();
-    const ServerSettings settings = loadSettings(directory);
+    const ServerSettings settings = loadManagedSettings(directory);
     const tls::Credentials credentials = loadCredentials(directory, computerName());
 
     const std::string program = programPath();

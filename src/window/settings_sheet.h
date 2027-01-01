@@ -27,7 +27,16 @@ public:
     std::string get(const std::string& name) const { return values_.value(name); }
 
     /**
-     * Change a setting. A name that the server does not know has no effect.
+     * Tell if the organization manages a setting. Then the person cannot change it.
+     * @param name  The name.
+     */
+    bool locked(const std::string& name) const;
+
+    /** Tell if the organization manages one setting or more. */
+    bool managed() const { return !old_.value("locked").empty(); }
+
+    /**
+     * Change a setting. A name that the server does not know, and a locked setting, do not change.
      * @param name   The name.
      * @param value  The new value.
      */

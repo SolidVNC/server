@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <filesystem>
 #include <stdexcept>
 
 #include "solidvnc/server/platform.h"
@@ -42,6 +43,16 @@ void makeRootDirectory(const std::string& path) { makeDirectory(path, 0700); }
 
 void makePublicDirectory(const std::string& path) { makeDirectory(path, 0755); }
 
+void makePassableDirectory(const std::string& path) {
+    makeRootDirectory(path);
+    // A file that the administrator wrote can have rights for other users.
+    for (const auto& entry : std::filesystem::directory_iterator(path)) {
+        if (entry.symlink_status().type() == std::filesystem::file_type::regular) {
+            std::filesystem::permissions(entry.path(), std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+        }
+    }
+    makeDirectory(path, 0711);
+}
 
 bool runCommand(std::vector<std::string> command) {
     std::vector<char*> arguments;

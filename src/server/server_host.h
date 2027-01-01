@@ -16,6 +16,7 @@
 #include "service/settings.h"
 #include "service/vnc_server.h"
 #include "solidvnc/base/files.h"
+#include "solidvnc/policy/policy.h"
 #include "solidvnc/server/platform.h"
 #include "solidvnc/tls/tls_stream.h"
 
@@ -56,7 +57,7 @@ protected:
      */
     static std::string besideSettings(const std::string& directory) { return joinPath(directory, "recordings"); }
 
-    /** Read the settings. */
+    /** Read the settings of this computer, without the policies of the organization. */
     virtual ServerSettings load() const;
 
     /**
@@ -143,6 +144,7 @@ private:
     std::atomic<bool> stopWanted_{false};  ///< The window wants the end of the server.
     std::atomic<bool> again_{false};  ///< The settings are different now.
     std::atomic<int> port_{0};
+    policy::Policy policy_;   ///< The policies that the server uses. Only run() changes them.
     std::mutex changeMutex_;  ///< Only one change at a time can write the file.
     std::mutex mutex_;        ///< Protects the values below.
     std::optional<tls::Credentials> credentials_;
