@@ -13,7 +13,7 @@ set -euo pipefail
 programs=$1
 shift
 port=5993
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 
 work=$(mktemp -d)
 mkdir "$work/settings"
@@ -30,7 +30,7 @@ fail() {
 }
 
 if [ $# -gt 0 ]; then "$programs/press" 5 - "$@" & jobs+=($!); fi
-"$programs/solidvnc-server" --port=$port "--permissions=$VNC_USER:normal" >"$work/log" 2>&1 & jobs+=($!)
+"$programs/solidvnc-server" --port=$port "--permissions=$PROBE_USER:normal" >"$work/log" 2>&1 & jobs+=($!)
 for _ in {1..300}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
 
 # The text must stay on the clipboard after the user left.

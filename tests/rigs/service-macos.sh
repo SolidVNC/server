@@ -15,7 +15,7 @@ picture=$2
 port=5997
 program=/usr/local/sbin/solidvnc-server
 settings='/Library/Application Support/SolidVNC'
-export VNC_USER=$SOLIDVNC_TEST_USER VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$SOLIDVNC_TEST_USER PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 
 # Stop with a message and the logs.
 #   $1  The message.
@@ -40,7 +40,7 @@ for permission in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceP
 done
 
 sudo "$program" --install
-printf 'port = %s\npermissions = %s:normal\n' $port "$VNC_USER" | sudo tee "$settings/server.conf" >/dev/null
+printf 'port = %s\npermissions = %s:normal\n' $port "$PROBE_USER" | sudo tee "$settings/server.conf" >/dev/null
 sudo "$program" --install
 [ "$(sudo stat -f '%Su %Lp' "$settings")" = 'root 700' ] || fail 'Other users can read the secret key.'
 

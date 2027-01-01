@@ -8,7 +8,7 @@
 # SOLIDVNC_TEST_USER and SOLIDVNC_TEST_PASSWORD give the account.
 
 user=$SOLIDVNC_TEST_USER
-export VNC_USER=$user VNC_PASSWORD=$SOLIDVNC_TEST_PASSWORD
+export PROBE_USER=$user PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD
 work=$(mktemp -d)
 programs=()
 networks=()
