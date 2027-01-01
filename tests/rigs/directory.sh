@@ -16,7 +16,14 @@ port=5998
 export DISPLAY=:98
 work=$(mktemp -d)
 programs=()
-trap 'kill "${programs[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+rules=$(realpath "$(dirname "$0")/../../packaging/pam/solidvnc.debian")
+# Stop the programs. Remove the question for the code, because the codes are only in this test.
+finish() {
+  kill "${programs[@]}" 2>/dev/null || true
+  install -m 644 "$rules" /etc/pam.d/solidvnc
+  rm -rf "$work"
+}
+trap finish EXIT
 
 # Stop with a message and the logs.
 #   $1  The message.
@@ -95,7 +102,7 @@ tls_reqcert demand
 tls_cacertfile $work/certificate.pem
 END
 sed -i -E 's/^(passwd|group|shadow):.*/\1: files ldap/' /etc/nsswitch.conf
-install -m 644 "$(dirname "$0")/../../packaging/pam/solidvnc.debian" /etc/pam.d/solidvnc
+install -m 644 "$rules" /etc/pam.d/solidvnc
 pkill -x nslcd || true
 mkdir -p /run/nslcd && chown nslcd: /run/nslcd
 nslcd -d >"$work/nslcd" 2>&1 & programs+=($!)
