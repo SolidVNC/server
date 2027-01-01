@@ -25,6 +25,7 @@ chmod 755 "$work"
 install -m 755 "$build/solidvnc-server" "$work/server"
 install -m 644 "$(dirname "$0")/thread-sanitizer.txt" "$work/thread-sanitizer.txt"
 install -d -m 700 -o "$user" "$work/settings"
+export TSAN_OPTIONS="suppressions=$work/thread-sanitizer.txt"
 
 # Stop with a message and the log of the server.
 #   $1  The message.
@@ -42,7 +43,7 @@ xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 #   $@  The command.
 as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env -i PATH="$PATH" \
   DISPLAY="$DISPLAY" PULSE_SERVER="${PULSE_SERVER:-}" HOME="$work/settings" XDG_RUNTIME_DIR="$work/settings" \
-  TSAN_OPTIONS="suppressions=$work/thread-sanitizer.txt" "$@"; }
+  TSAN_OPTIONS="$TSAN_OPTIONS" "$@"; }
 
 # The sound goes to a device without hardware.
 export PULSE_SERVER=unix:$work/settings/sound
