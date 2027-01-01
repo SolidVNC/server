@@ -42,9 +42,12 @@ Feature featuresOf(Permission permission) {
 /**
  * Get the protocol options for the settings.
  * @param settings  The settings.
+ * @param tokens    The single sign-on methods.
  */
-rfb::ServerOptions protocolOptions(const ServerSettings& settings) {
+rfb::ServerOptions protocolOptions(const ServerSettings& settings, const std::vector<TokenMethod>& tokens) {
     rfb::ServerOptions options;
+    options.acceptUserName = settings.password;
+    options.tokens = tokens;
     switch (settings.encryption) {
         case Encryption::Require256: options.minimumKeyBits = 256; break;
         case Encryption::Require: options.minimumKeyBits = 128; break;
@@ -69,7 +72,7 @@ public:
           number_(number),
           address_(stream->remote().host),
           session_(std::move(stream), server.desktop_.screen(), server.credentials_, *this,
-                   protocolOptions(server.settings_)),
+                   protocolOptions(server.settings_, server.singleSignOn_.methods())),
           thread_([this] { operate(); }) {}
 
     /** Stop the session and wait for its end. */
@@ -138,8 +141,8 @@ public:
     /** Tell if the user is connected now. */
     bool connected() const { return connected_ && !ended_; }
 
-    /** Get the name of the user. Use this function only after the user is connected. */
-    const std::string& user() const { return visitor_.account.name; }
+    /** Get the name of the user for persons. Use this function only after the user is connected. */
+    const std::string& user() const { return visitor_.account.shownName(); }
 
     /** Get the number of the connection. */
     int number() const { return number_; }
@@ -167,32 +170,81 @@ private:
     }
 
     rfb::Decision onSignIn(const rfb::SignInAttempt& attempt) override {
-        SignInRequest request{attempt.userName(), attempt.password(), address_};
-        std::exception_ptr stopped;
-        request.ask = [&](const SignInQuestions& questions) {
+        const auto visitor = attempt.method() == rfb::SignInMethod::UserName ? checkPassword(attempt) : checkToken(attempt);
+        // The text is the same for each cause. A stranger must not learn which names exist.
+        if (!visitor) return rfb::Decision::refuse("The server did not accept the sign-in.");
+        visitor_ = *visitor;
+        protection_ = attempt.security().name;
+        joinFiles(server_.files_, session_.files(), user(), true);
+        filePeer_ = filePeer();
+        session_.permit(featuresOf(visitor_.permission));
+        return rfb::Decision::accept();
+    }
+
+    /**
+     * Keeps an exception of the connection. The session must get it, and not
+     * the functions of the system that are between the two.
+     */
+    class Passage {
+    public:
+        /**
+         * Call a function of the session.
+         * @param function  The function.
+         */
+        template <typename Function>
+        auto call(Function function) {
             try {
-                return attempt.ask(questions);
+                return function();
             } catch (...) {
-                stopped = std::current_exception();
+                stopped_ = std::current_exception();
                 throw;
             }
-        };
-        const auto visitor = server_.gate_.signIn(request);
+        }
+
+        /** Throw the exception again, if there was one. */
+        void finish() {
+            if (stopped_) std::rethrow_exception(stopped_);
+        }
+
+    private:
+        std::exception_ptr stopped_;
+    };
+
+    /**
+     * Examine a user name and a password.
+     * @param attempt  The data from the client.
+     * @return The user, or nothing to refuse.
+     */
+    std::optional<Visitor> checkPassword(const rfb::SignInAttempt& attempt) {
+        SignInRequest request{attempt.userName(), attempt.password(), address_};
+        Passage passage;
+        request.ask = [&](const SignInQuestions& questions) { return passage.call([&] { return attempt.ask(questions); }); };
+        auto visitor = server_.gate_.signIn(request);
         request.ask = nullptr;
-        // The session must get the exception, and not the functions of the system between the two.
-        if (stopped) std::rethrow_exception(stopped);
         if (visitor && server_.settings_.passSignIn && permits(visitor->permission, Permission::Keyboard)) {
             signIn_ = std::move(request);
         }
         wipe(request.password);
-        // The text is the same for each cause. A stranger must not learn which names exist.
-        if (!visitor) return rfb::Decision::refuse("The server did not accept the user name and the password.");
-        visitor_ = *visitor;
-        protection_ = attempt.security().name;
-        joinFiles(server_.files_, session_.files(), visitor_.account.name, true);
-        filePeer_ = filePeer();
-        session_.permit(featuresOf(visitor_.permission));
-        return rfb::Decision::accept();
+        passage.finish();
+        return visitor;
+    }
+
+    /**
+     * Examine a single sign-on.
+     * @param attempt  The data from the client.
+     * @return The user, or nothing to refuse.
+     */
+    std::optional<Visitor> checkToken(const rfb::SignInAttempt& attempt) {
+        const TokenType type = attempt.method() == rfb::SignInMethod::Kerberos ? TokenType::Kerberos : TokenType::OpenIdConnect;
+        Passage passage;
+        const auto exchange = [&](std::span<const std::uint8_t> answer) {
+            return passage.call([&] { return attempt.continueToken(answer); });
+        };
+        auto visitor = server_.gate_.signIn(address_, [&] {
+            return server_.singleSignOn_.check(type, attempt.token(), attempt.binding(), exchange);
+        });
+        passage.finish();
+        return visitor;
     }
 
     rfb::Decision onApprove() override {
@@ -215,7 +267,7 @@ private:
         connectTime_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
-        server_.addPresent({number_, visitor_.account.name, address_, session_.features(), filePeer_});
+        server_.addPresent({number_, user(), address_, session_.features(), filePeer_});
         server_.tellPerson(visitor_, "connected");
         server_.changed_.notify_all();
         passSignIn();
@@ -291,12 +343,15 @@ VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway
       log_(log),
       observer_(observer),
       gate_(settings, doorway, log),
+      singleSignOn_(settings),
       listener_({"", static_cast<std::uint16_t>(settings.port)}),
       desktop_(platform, settings, name, *this),
       recordWanted_(settings.record),
       recorder_(desktop_.screen(), settings.recordDirectory),
       sound_(platform, [this](const SoundSamples& samples) { sendSound(samples); }, [this](const std::string& text) { onProblem(text); }),
-      files_(platform.fileDesk(), *this) {}
+      files_(platform.fileDesk(), *this) {
+    for (const std::string& problem : singleSignOn_.problems()) onProblem(problem);
+}
 
 VncServer::~VncServer() { stop(); }
 
@@ -308,7 +363,7 @@ void VncServer::onClipboard(const std::string& text, SharedDesktop::User author)
 }
 
 void VncServer::tellPerson(const Visitor& visitor, const std::string& event) {
-    tellPerson(visitor.account.name + " (" + visitor.address + ") " + event + ".");
+    tellPerson(visitor.account.shownName() + " (" + visitor.address + ") " + event + ".");
 }
 
 void VncServer::tellPerson(const std::string& text) {

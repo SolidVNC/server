@@ -24,6 +24,11 @@ access rules.
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
 | `record` | `off` | Record each session to a file. The connected users see that. Refer to [Recording](server.md#recording). |
 | `record-directory` | empty | The directory for the recordings. If it is empty, this is `recordings` beside the file with the settings, and `/var/lib/solidvnc` for the service on Linux. |
+| `password` | `on` | Permit a user name with a password. Off permits only single sign-on. |
+| `kerberos` | `off` | Permit single sign-on with an account of a Windows domain or a Kerberos realm. Refer to [Single sign-on](access.md#single-sign-on). |
+| `openid-issuer` | empty | The https address of the account service for OpenID Connect. Empty is off. |
+| `openid-client` | empty | The client ID of SolidVNC at the account service. |
+| `openid-secret` | empty | The client secret, if the account service gives one. All clients can read it. |
 
 `require-256` accepts only connections with 256-bit keys. `require` accepts each
 encrypted connection. `optional` also accepts connections without encryption.

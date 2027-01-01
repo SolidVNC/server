@@ -71,11 +71,22 @@ std::vector<AccessEntry> parseAccess(std::string_view text);
  */
 std::string formatAccess(const std::vector<AccessEntry>& entries);
 
-/** A user that signed in with an account of the computer. */
+/** A user that signed in. */
 struct Account {
     std::string name;
     std::vector<std::string> groups;
     bool administrator = false;  ///< The user can change the full computer.
+
+    /**
+     * The account is not one of this computer. Possibly all persons in the
+     * world can have such an account, thus it needs its own entry in the settings.
+     */
+    bool outside = false;
+
+    std::string label{};  ///< A name for persons to read, or an empty text. Never use it for a decision.
+
+    /** Get the name to show to persons. */
+    const std::string& shownName() const { return label.empty() ? name : label; }
 };
 
 /** The permissions of the users. */
@@ -93,7 +104,8 @@ public:
 
     /**
      * Find the permissions of a user. An entry for the user is the most
-     * important, then all entries for the groups together, then "*".
+     * important, then all entries for the groups together, then "*". The entry
+     * "*" is only for the accounts of the computer.
      * @param account  The user.
      * @return The permissions. None refuses the connection.
      */

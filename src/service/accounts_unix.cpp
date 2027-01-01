@@ -189,6 +189,13 @@ std::optional<Account> signIn(const SignInRequest& request) {
     return lookUp([&](auto... arguments) { return getpwnam_r(name->c_str(), arguments...); });
 }
 
+std::optional<Account> ticketAccount(const std::string& name, void*) {
+    // The realm can have persons that have no account on this computer.
+    Account account{name, {}};
+    account.outside = true;
+    return account;
+}
+
 Account currentAccount() {
     return lookUp([](auto... arguments) { return getpwuid_r(geteuid(), arguments...); }).value_or(Account{});
 }

@@ -22,6 +22,7 @@
 #include "solidvnc/base/files.h"
 #include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
+#include "solidvnc/sso/kerberos.h"
 
 using namespace solidvnc;
 
@@ -67,7 +68,15 @@ public:
     bool onSecurity(const SecurityInfo&) override { return true; }
     bool onIdentity(const ServerIdentity&) override { return true; }
 
-    std::optional<Credentials> onCredentials(const CredentialRequest&) override {
+    std::optional<Credentials> onCredentials(const CredentialRequest& request) override {
+        if (const char* host = std::getenv("PROBE_KERBEROS")) {
+            Credentials credentials;
+            if (std::ranges::any_of(request.tokens, [](const TokenMethod& method) { return method.type == TokenType::Kerberos; })) {
+                credentials.token = sso::makeKerberosTokens(host, request.binding);
+            }
+            if (!credentials.token) return std::nullopt;
+            return credentials;
+        }
         const char* user = std::getenv("PROBE_USER");
         const char* password = std::getenv("PROBE_PASSWORD");
         if (!user || !password) return std::nullopt;

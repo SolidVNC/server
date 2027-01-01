@@ -39,4 +39,12 @@ std::optional<Account> signIn(const SignInRequest& request);
 /** Get the user that operates this program. */
 Account currentAccount();
 
+/**
+ * Get the account for a correct ticket of Kerberos.
+ * @param name   The name in the ticket.
+ * @param token  The access token on Windows, or null on other systems.
+ * @return The user, or nothing for the guest account of Windows.
+ */
+std::optional<Account> ticketAccount(const std::string& name, void* token);
+
 }  // namespace solidvnc::server

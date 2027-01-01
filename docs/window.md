@@ -55,6 +55,11 @@ users.
 
 ![The settings, with the permissions of a user](images/server-settings.png)
 
+The page **Sign-in** selects how a user can sign in. [Single sign-on](access.md#single-sign-on)
+tells how to set up Kerberos and OpenID Connect.
+
+![The settings, with the sign-in methods](images/server-sign-in.png)
+
 [Server settings](settings.md) explains each setting.
 
 ## Chat

@@ -16,6 +16,7 @@
 #include "session_recorder.h"
 #include "settings.h"
 #include "shared_desktop.h"
+#include "single_sign_on.h"
 #include "sound_feed.h"
 #include "solidvnc/base/tcp_listener.h"
 #include "solidvnc/files/file_exchange.h"
@@ -233,6 +234,7 @@ private:
     ActivityLog& log_;
     ServerObserver* const observer_;
     Gatekeeper gate_;
+    SingleSignOn singleSignOn_;
     TcpListener listener_;
     SharedDesktop desktop_;
     std::mutex mutex_;  ///< Protects the values up to lastNumber_.
