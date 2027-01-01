@@ -184,7 +184,7 @@ IppPrinter::~IppPrinter() {
     thread_.join();
 }
 
-std::string IppPrinter::address() const { return "ipp://127.0.0.1:" + std::to_string(listener_.port()) + kPath; }
+std::string IppPrinter::address() const { return "ipp://127.0.0.1:" + std::to_string(listener_.port()) + kPath + "/" + id_; }
 
 void IppPrinter::setPrinter(const Printer& printer, int owner) {
     const std::scoped_lock lock(mutex_);

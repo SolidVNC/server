@@ -53,7 +53,7 @@ public:
     IppPrinter(const IppPrinter&) = delete;
     IppPrinter& operator=(const IppPrinter&) = delete;
 
-    /** Get the address for the print system. */
+    /** Get the address for the print system. Each printer has its own address. Call this in the thread of setPrinter(). */
     std::string address() const;
 
     /**
@@ -152,7 +152,7 @@ private:
     TcpListener listener_;
     std::mutex mutex_;  ///< Protects the values below.
     Printer printer_;
-    std::string id_ = randomId();  ///< A UUID of version 4. Windows refuses a printer with a UUID that it knows.
+    std::string id_ = randomId();  ///< A UUID of version 4. Windows refuses a printer that it knows.
     int owner_ = 0;
     std::map<int, Job> jobs_;
     int lastJob_ = 0;

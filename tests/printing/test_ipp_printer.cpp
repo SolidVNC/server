@@ -32,6 +32,13 @@ public:
 
 }  // namespace
 
+TEST_CASE("each printer has its own address, because Windows refuses a printer that it knows") {
+    Fixture f;
+    const std::string before = f.printer.address();
+    f.printer.setPrinter({.name = "Second"}, 2);
+    CHECK(f.printer.address() != before);
+}
+
 TEST_CASE("the virtual printer receives a document with its settings") {
     Fixture f;
     const std::string pdf(300'000, 'p');
