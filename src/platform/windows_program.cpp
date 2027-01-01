@@ -3,7 +3,8 @@
 
 namespace solidvnc::server {
 
-ProgramResult runSystemProgram(const std::string& path, const std::string& arguments, std::chrono::milliseconds timeout) {
+ProgramResult runSystemProgram(const std::string& path, const std::string& arguments, std::chrono::milliseconds timeout,
+                               const std::atomic<bool>* cancel) {
     constexpr DWORD kPipeSize = 65536;
     SECURITY_ATTRIBUTES inherited{sizeof inherited, nullptr, TRUE};
     HANDLE ends[2] = {};
@@ -28,7 +29,13 @@ ProgramResult runSystemProgram(const std::string& path, const std::string& argum
     input.reset();
 
     ProgramResult result;
-    if (WaitForSingleObject(owner.get(), static_cast<DWORD>(timeout.count())) == WAIT_OBJECT_0) {
+    constexpr DWORD kStep = 50;
+    const auto limit = static_cast<DWORD>(timeout.count());
+    DWORD wait = WAIT_TIMEOUT;
+    for (DWORD used = 0; wait == WAIT_TIMEOUT && used < limit && !(cancel && *cancel); used += kStep) {
+        wait = WaitForSingleObject(owner.get(), kStep);
+    }
+    if (wait == WAIT_OBJECT_0) {
         DWORD code = 0;
         if (GetExitCodeProcess(owner.get(), &code)) result.code = code;
     } else {

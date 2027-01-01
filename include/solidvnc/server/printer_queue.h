@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 
 namespace solidvnc::server {
+
+/** The end of the name of each virtual printer. */
+inline constexpr const char* kPrinterSuffix = " (SolidVNC)";
 
 /** The entry for the virtual printer in the print system. The functions can wait for some seconds. */
 class PrinterQueue {
@@ -13,7 +17,7 @@ public:
 
     /**
      * Add the printer, thus all programs of the computer can use it.
-     * @param description  The name for persons.
+     * @param description  The name for persons. It must end with kPrinterSuffix.
      * @param address      The address of the IPP printer.
      * @throws NotAvailable  The print system refused the printer.
      */
@@ -21,6 +25,15 @@ public:
 
     /** Remove the printer and its waiting jobs. The function does nothing if there is no printer. */
     virtual void remove() = 0;
+
+    /** Stop add() in a different thread, and refuse the next calls of it. */
+    void cancel() { cancelled_ = true; }
+
+    /** Tell if there was a call of cancel(). */
+    const std::atomic<bool>& cancelled() const { return cancelled_; }
+
+private:
+    std::atomic<bool> cancelled_{false};
 };
 
 /**

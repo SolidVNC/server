@@ -24,7 +24,7 @@ public:
         std::ranges::replace_if(text, [](char c) { return static_cast<unsigned char>(c) < ' '; }, ' ');
         // "everywhere" makes the settings from the answers of the printer. This needs some seconds.
         const auto code = runProgram({kProgram, "-p", name_, "-E", "-v", address, "-m", "everywhere", "-D", text, "-o",
-                                      "printer-is-shared=false", "-o", "printer-error-policy=abort-job"}, 40s, true);
+                                      "printer-is-shared=false", "-o", "printer-error-policy=abort-job"}, 40s, true, &cancelled());
         if (code != 0) throw NotAvailable("CUPS did not accept the printer. The server needs the rights of an administrator of printers.");
     }
 

@@ -13,7 +13,8 @@ extern char** environ;
 
 namespace solidvnc::server {
 
-std::optional<int> runProgram(std::vector<std::string> command, std::chrono::milliseconds timeout, bool silent) {
+std::optional<int> runProgram(std::vector<std::string> command, std::chrono::milliseconds timeout, bool silent,
+                              const std::atomic<bool>* cancel) {
     std::vector<char*> arguments;
     for (std::string& argument : command) arguments.push_back(argument.data());
     arguments.push_back(nullptr);
@@ -36,7 +37,7 @@ std::optional<int> runProgram(std::vector<std::string> command, std::chrono::mil
     const auto end = std::chrono::steady_clock::now() + timeout;
     int status = 0;
     while (waitpid(child, &status, WNOHANG) == 0) {
-        if (std::chrono::steady_clock::now() >= end) {
+        if (std::chrono::steady_clock::now() >= end || (cancel && *cancel)) {
             kill(child, SIGTERM);
             waitpid(child, &status, 0);
             return std::nullopt;

@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -66,9 +67,11 @@ struct ProgramResult {
  * @param path       The path in the system directory, for example "netsh.exe".
  * @param arguments  The arguments, as one text.
  * @param timeout    The maximum time. Then the function stops the program.
+ * @param cancel     Stops the program when it becomes true, or null.
  * @throws std::runtime_error  The program cannot start.
  */
-ProgramResult runSystemProgram(const std::string& path, const std::string& arguments, std::chrono::milliseconds timeout);
+ProgramResult runSystemProgram(const std::string& path, const std::string& arguments, std::chrono::milliseconds timeout,
+                               const std::atomic<bool>* cancel = nullptr);
 
 /** Make the capture method that uses DirectX. It needs Windows 8 or later. */
 std::unique_ptr<ScreenCapture> makeDxgiCapture();

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // The print system of Windows 10 and later. It has a driver for all IPP printers.
-#include "solidvnc/server/printer_queue.h"
 #include "windows.h"
+
+#include <winspool.h>
+
+#include <string_view>
+#include <vector>
+
+#include "solidvnc/server/printer_queue.h"
 
 namespace solidvnc::server {
 namespace {
@@ -20,41 +26,44 @@ std::string expressionOf(const std::string& text) {
     return "([Text.Encoding]::UTF8.GetString([byte[]](" + numbers + ")))";
 }
 
-/** An entry of the print system. The comment shows the account of the server that made it. */
+/**
+ * Tell if the server made a printer. Windows replaces the comment of an IPP printer, thus only the name shows it.
+ * @param name  The name of the printer in the code page of the system, or null.
+ */
+bool isOurs(const char* name) { return name && std::string_view(name).ends_with(kPrinterSuffix); }
+
+/** The print system of Windows. */
 class WindowsQueue final : public PrinterQueue {
 public:
     void add(const std::string& description, const std::string& address) override {
         // Windows accepts only the type "http" in this address.
         const std::string url = "http" + address.substr(address.find(':'));
-        run("Add-Printer -Name " + expressionOf(description) + " -IppURL '" + url + "' -Comment " + kComment +
-                " -ErrorAction Stop",
-            60s);
+        const std::string command = "$ProgressPreference = 'SilentlyContinue'; Add-Printer -Name " + expressionOf(description) +
+                                    " -IppURL '" + url + "' -ErrorAction Stop";
+        const ProgramResult result = runSystemProgram("WindowsPowerShell\\v1.0\\powershell.exe",
+                                                      "-NoProfile -NonInteractive -Command \"" + command + "\"", 60s, &cancelled());
+        if (result.code == 0U) return;
+        const std::string cause = result.code ? result.output.substr(0, result.output.find("\r\n")) : "The command did not end.";
+        throw NotAvailable("Windows did not accept the printer. " + cause);
     }
 
     void remove() override {
-        try {
-            run("Get-Printer | Where-Object Comment -eq " + std::string(kComment) + " | Remove-Printer", 30s);
-        } catch (const std::exception&) {
-            // The next add() tells the problem.
+        // This must be fast, because the service does it at its end. Thus do not start PowerShell.
+        DWORD size = 0;
+        DWORD count = 0;
+        EnumPrintersA(PRINTER_ENUM_LOCAL, nullptr, 2, nullptr, 0, &size, &count);
+        std::vector<BYTE> data(size);
+        if (!EnumPrintersA(PRINTER_ENUM_LOCAL, nullptr, 2, data.data(), size, &size, &count)) return;
+        const auto* printers = reinterpret_cast<const PRINTER_INFO_2A*>(data.data());
+        for (DWORD i = 0; i < count; ++i) {
+            if (!isOurs(printers[i].pPrinterName)) continue;
+            PRINTER_DEFAULTSA access{nullptr, nullptr, PRINTER_ALL_ACCESS};
+            HANDLE printer = nullptr;
+            if (!OpenPrinterA(printers[i].pPrinterName, &printer, &access)) continue;
+            SetPrinterA(printer, 0, nullptr, PRINTER_CONTROL_PURGE);
+            DeletePrinter(printer);
+            ClosePrinter(printer);
         }
-    }
-
-private:
-    static constexpr const char* kComment = "('SolidVNC printer of ' + $env:USERNAME)";
-
-    /**
-     * Do a command of PowerShell.
-     * @param command  The command, without double quotation marks.
-     * @param timeout  The maximum time.
-     * @throws NotAvailable  The command did not work.
-     */
-    static void run(const std::string& command, std::chrono::milliseconds timeout) {
-        const ProgramResult result = runSystemProgram("WindowsPowerShell\\v1.0\\powershell.exe",
-                                                      "-NoProfile -NonInteractive -Command \"$ProgressPreference = 'SilentlyContinue'; " + command + "\"", timeout);
-        if (result.code == 0U) return;
-        std::string cause = result.output.substr(0, result.output.find("\r\n"));
-        if (!result.code) cause = "The command did not end.";
-        throw NotAvailable("Windows did not accept the printer. " + cause);
     }
 };
 
