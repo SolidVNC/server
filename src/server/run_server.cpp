@@ -7,6 +7,7 @@
 #include <unistd.h>
 #endif
 
+#include "service/managed_settings.h"
 #include "solidvnc/base/files.h"
 
 namespace solidvnc::server {
@@ -26,6 +27,10 @@ std::string computerName() {
 ServerSettings loadSettings(const std::string& directory) {
     const auto text = readFile(joinPath(directory, "server.conf"));
     return text ? parseSettings(*text) : ServerSettings{};
+}
+
+ServerSettings loadManagedSettings(const std::string& directory) {
+    return withPolicy(loadSettings(directory), policy::systemPolicy(policy::Program::Server));
 }
 
 void showIdentity(const tls::Credentials& credentials, int port) {

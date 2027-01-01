@@ -201,6 +201,8 @@ jobs:
         run: sudo -E build/test_service
       - name: Connect to a real desktop
         run: sudo -E tests/rigs/server.sh build
+      - name: Lock the settings with a policy
+        run: sudo -E tests/rigs/policy.sh build
 
   # The newest GNOME and KDE, with their permission prompts.
   wayland:
@@ -439,6 +441,9 @@ jobs:
             echo "== $target"
             tests/rigs/connect.sh "programs/sharetrial-$target"
           done
+      - name: Lock the settings with a Group Policy
+        shell: pwsh
+        run: tests/windows/policy.ps1 -Programs programs/sharetrial-${{ matrix.native }}
       - name: Install the service
         shell: pwsh
         run: tests/windows/service.ps1 -Programs programs/sharetrial-${{ matrix.native }} -Pictures pictures

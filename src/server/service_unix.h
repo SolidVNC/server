@@ -30,6 +30,14 @@ void makeRootDirectory(const std::string& path);
 void makePublicDirectory(const std::string& path);
 
 /**
+ * Make a directory of root with files that only root can read. Other users can go
+ * through it, for example to the directory with the policies.
+ * @param path  The directory.
+ * @throws std::runtime_error  The directory belongs to a different user.
+ */
+void makePassableDirectory(const std::string& path);
+
+/**
  * Start a program, and wait for its end.
  * @param command  The name of the program, and its arguments.
  * @return False if the program did not give the exit code 0.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include "window/settings_sheet.h"
 
+#include <algorithm>
 #include <array>
 
 #include "gui/text.h"
@@ -25,7 +26,13 @@ constexpr std::array<std::pair<int, Permission>, 11> kPermissions{{{IDC_MAY_VIEW
 
 }  // namespace
 
+bool SettingValues::locked(const std::string& name) const {
+    const std::vector<std::string> names = old_.all("locked");
+    return std::ranges::find(names, name) != names.end();
+}
+
 void SettingValues::set(const std::string& name, const std::string& value) {
+    if (locked(name)) return;
     for (auto& [key, text] : values_.values) {
         if (key == name) text = value;
     }
@@ -52,6 +59,9 @@ BOOL SettingsPage::OnInitDialog() {
             const CString text(choice.text);
             SendDlgItemMessage(binding.control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(static_cast<LPCTSTR>(text)));
         }
+    }
+    for (const Binding& binding : bindings_) {
+        if (values_.locked(binding.setting)) GetDlgItem(binding.control)->EnableWindow(FALSE);
     }
     return CPropertyPage::OnInitDialog();
 }
@@ -89,6 +99,9 @@ END_MESSAGE_MAP()
 BOOL UsersPage::OnInitDialog() {
     SettingsPage::OnInitDialog();
     list_.SubclassDlgItem(IDC_USER_LIST, this);
+    if (values_.locked("permissions")) {
+        for (const int control : {IDC_USER_NAME, IDC_USER_ADD}) GetDlgItem(control)->EnableWindow(FALSE);
+    }
     fill(entries_.empty() ? -1 : 0);
     return TRUE;
 }
@@ -117,11 +130,12 @@ void UsersPage::fill(int selection) {
 
 void UsersPage::OnSelect() {
     const AccessEntry* entry = selected();
+    const bool mayChange = entry != nullptr && !values_.locked("permissions");
     for (const auto& [control, permission] : kPermissions) {
-        GetDlgItem(control)->EnableWindow(entry != nullptr);
+        GetDlgItem(control)->EnableWindow(mayChange);
         CheckDlgButton(control, entry && permits(entry->permission, permission) ? BST_CHECKED : BST_UNCHECKED);
     }
-    GetDlgItem(IDC_USER_REMOVE)->EnableWindow(entry != nullptr);
+    GetDlgItem(IDC_USER_REMOVE)->EnableWindow(mayChange);
 }
 
 void UsersPage::OnAdd() {
@@ -198,7 +212,8 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                           {IDC_OWN_DESKTOP, "own-desktop"},
                           {IDC_DESKTOP_SIZE, "desktop-size"}});
     SettingsPage gateway(IDD_GATEWAY_PAGE, values, {{IDC_GATEWAY, "gateway"}, {IDC_GATEWAY_KEY, "gateway-key"}});
-    CPropertySheet sheet(_T("SolidVNC Server settings"), parent);
+    CPropertySheet sheet(values.managed() ? _T("SolidVNC Server settings (some are locked)")
+                                          : _T("SolidVNC Server settings"), parent);
     // There is no help, thus Windows must not show its button.
     constexpr DWORD kNoContextHelp = 0x02000000;
     sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW | kNoContextHelp;

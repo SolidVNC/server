@@ -88,7 +88,7 @@ int runHelper(const std::string&, bool) {
 void installService() {
     needRoot();
     makeRootDirectory(kDirectory);
-    const ServerSettings settings = loadSettings(kDirectory);
+    const ServerSettings settings = loadManagedSettings(kDirectory);
     const tls::Credentials credentials = loadCredentials(kDirectory, computerName());
     if (!std::filesystem::exists(kSignInFile)) writeFile(kSignInFile, files::kMacSignIn);
     stopAll();

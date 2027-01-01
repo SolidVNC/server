@@ -161,8 +161,9 @@ private:
     ServerObserver* const observer_;
     Gatekeeper gate_;
     SingleSignOn singleSignOn_;
-    const std::shared_future<const video::VideoCodec*> video_;  ///< The video functions of this computer.
     TcpListener listener_;
+    /** The video functions of this computer. They come after the listener, which must not wait for them. */
+    const std::shared_future<const video::VideoCodec*> video_;
     rfb::ServerScreen noScreen_{{1, 1}, {}};  ///< The picture of a session before its sign-in.
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;

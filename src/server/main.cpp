@@ -15,6 +15,7 @@
 #include "control/control_client.h"
 #include "server_host.h"
 #include "service.h"
+#include "service/managed_settings.h"
 #include "solidvnc/base/files.h"
 
 using namespace solidvnc;
@@ -25,13 +26,14 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, Desktop, State, Change, Disconnect, StartRecording, StopRecording, NewCode, RemoveCode };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, Desktop, State, Change, Disconnect, StartRecording, StopRecording, NewCode, RemoveCode, PolicyFiles };
 
 /** The values from the command line. */
 struct Options {
     Command command = Command::ShareDesktop;
     std::vector<std::pair<std::string, std::string>> settings;
     std::string connection;  ///< For the helper and the own desktop.
+    std::string directory;   ///< For the policy files.
     bool system = false;     ///< For the helper.
 };
 
@@ -68,6 +70,9 @@ Options readOptions(int count, char** arguments) {
         } else if (argument.starts_with("--desktop=")) {
             options.command = Command::Desktop;
             options.connection = argument.substr(equals + 1);
+        } else if (argument.starts_with("--policy-files=")) {
+            options.command = Command::PolicyFiles;
+            options.directory = argument.substr(equals + 1);
         } else if (argument.starts_with("--") && equals != argument.npos) {
             options.settings.emplace_back(argument.substr(2, equals - 2), argument.substr(equals + 1));
         } else {
@@ -91,7 +96,8 @@ void showHelp() {
               "  --start-recording    Record the session to a file, until the last user disconnects\n"
               "  --stop-recording     End the recording\n"
               "  --one-time-code      Get a code from the gateway, for one connection\n"
-              "  --remove-code        Remove this code\n");
+              "  --remove-code        Remove this code\n"
+              "  --policy-files=DIR   Write the files for the Group Policy editor of Windows\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
@@ -117,6 +123,19 @@ ControlMessage askServer(const ControlMessage& request) {
     if (!client) client = ControlClient::connect(ServerMode::User);
     if (!client) throw std::runtime_error("There is no SolidVNC server in operation.");
     return client->ask(request);
+}
+
+/**
+ * Write the files for the Group Policy editor of Windows.
+ * @param directory  The directory. It can be "C:\\Windows\\PolicyDefinitions".
+ */
+void writePolicyFiles(const std::string& directory) {
+    const policy::Template files = makePolicyTemplate();
+    const std::string language = joinPath(directory, "en-US");
+    makeDirectory(directory);
+    makeDirectory(language);
+    writeFile(joinPath(directory, "SolidVNCServer.admx"), files.admx);
+    writeFile(joinPath(language, "SolidVNCServer.adml"), files.adml);
 }
 
 /** Write the state of the server on this computer to the terminal. */
@@ -169,6 +188,7 @@ int perform(const Options& options) {
         case Command::StopRecording: askServer({"record", {{"on", "off"}}}); break;
         case Command::NewCode: showNewCode(); break;
         case Command::RemoveCode: askServer({"one-time-code", {{"on", "off"}}}); break;
+        case Command::PolicyFiles: writePolicyFiles(options.directory); break;
         case Command::ShareDesktop: shareDesktop(options); break;
     }
     return 0;

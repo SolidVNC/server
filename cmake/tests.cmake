@@ -19,6 +19,7 @@ add_executable(test_service
   tests/service/test_keyboard_input.cpp
   tests/service/test_monitor_layout.cpp
   tests/service/test_local_addresses.cpp
+  tests/service/test_managed_settings.cpp
   tests/service/test_router.cpp
   tests/service/test_screen_reader.cpp
   tests/service/test_session_effects.cpp

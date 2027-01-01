@@ -81,9 +81,15 @@ END
 # The first start makes the directory. The service must read the settings after that.
 install -m 755 "$build/solidvnc-server" /usr/local/sbin/solidvnc-server
 /usr/local/sbin/solidvnc-server --install
-[ "$(stat -c '%U %a' /etc/solidvnc)" = 'root 700' ] || fail 'Other users can read the secret key.'
-printf 'port = %s\npermissions = %s:normal\nnotify = off\n' $port "$PROBE_USER" >/etc/solidvnc/server.conf
+printf 'port = 5901\npermissions = %s:normal\nnotify = off\n' "$PROBE_USER" >/etc/solidvnc/server.conf
+# The policy of the organization replaces the port.
+install -d -m 755 /etc/solidvnc/policy
+echo "port = $port" >/etc/solidvnc/policy/server.conf
 /usr/local/sbin/solidvnc-server --install
+for file in server.conf server.key; do
+  if runuser -u "$PROBE_USER" -- cat "/etc/solidvnc/$file" >/dev/null 2>&1; then fail "Other users can read $file."; fi
+done
+runuser -u "$PROBE_USER" -- cat /etc/solidvnc/policy/server.conf || fail 'The users cannot read the policy.'
 
 systemctl restart lightdm || fail 'The logon screen does not start.'
 wait_helper lightdm
@@ -117,4 +123,5 @@ recording=$(find /var/lib/solidvnc -name '*.svr')
 journalctl --no-pager -o cat -u solidvnc-server
 /usr/local/sbin/solidvnc-server --uninstall
 if systemctl is-active solidvnc-server; then fail 'The service still operates.'; fi
+rm -r /etc/solidvnc/policy
 echo 'PASSED'
