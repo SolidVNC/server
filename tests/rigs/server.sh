@@ -22,6 +22,7 @@ programs=()
 trap 'kill "${programs[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
 chmod 755 "$work"
 install -m 755 "$build/solidvnc-server" "$work/server"
+install -m 644 "$(dirname "$0")/thread-sanitizer.txt" "$work/thread-sanitizer.txt"
 install -d -m 700 -o "$user" "$work/settings"
 
 # Stop with a message and the log of the server.
@@ -39,7 +40,8 @@ xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 # Start a program as the user, without the environment of the caller.
 #   $@  The command.
 as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env -i PATH="$PATH" \
-  DISPLAY="$DISPLAY" PULSE_SERVER="${PULSE_SERVER:-}" HOME="$work/settings" XDG_RUNTIME_DIR="$work/settings" "$@"; }
+  DISPLAY="$DISPLAY" PULSE_SERVER="${PULSE_SERVER:-}" HOME="$work/settings" XDG_RUNTIME_DIR="$work/settings" \
+  TSAN_OPTIONS="suppressions=$work/thread-sanitizer.txt" "$@"; }
 
 # The sound goes to a device without hardware.
 export PULSE_SERVER=unix:$work/settings/sound
