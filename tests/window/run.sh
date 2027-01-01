@@ -4,7 +4,7 @@
 # Operate the settings window on Linux, with a server in user mode.
 #   $1  The directory with solidvnc-server and solidvnc-server-window.
 #   $2  The directory for the screenshots.
-# PROBE_PASSWORD gives the password of the current user, for the chat.
+# PROBE_PASSWORD gives the password of the current user, for the chat and the files.
 set -euo pipefail
 programs=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -90,10 +90,10 @@ click "$settings" 107 43
 click "$settings" 84 289
 xdotool type "$(id -un)"
 click "$settings" 236 288
-click "$settings" 223 157
+click "$settings" 223 137
 import -window root "$pictures/settings.png"
 click "$settings" 275 343
-wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat"
+wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound"
 
 echo "Chat with a connected user"
 wait_for "The server did not start again." has_state "condition = ready"
@@ -113,6 +113,22 @@ import -window root "$pictures/chat.png"
 touch "$bar/click"
 wait_for "The icon did not open the window." is_open
 wait "$client"
+
+echo "Send a file to a connected user"
+mkdir "$bar/home"
+head -c 3000000 /dev/urandom >"$bar/report.bin"
+HOME="$bar/home" PROBE_USER=$(id -un) "$programs/sendkeys" 127.0.0.1::5993 files=1 >"$bar/files.txt" & client=$!
+wait_for "The user did not connect." has_state 'file-guest = .*'
+sleep 1
+click 'SolidVNC Server' 585 43
+xdotool key f
+wait_for "The dialog for files did not open." xdotool search --onlyvisible --name '^Open$'
+sleep 1
+xdotool type "$bar/report.bin"
+import -window root "$pictures/files.png"
+xdotool key Return
+wait "$client"
+cmp "$bar/report.bin" "$bar/home/Downloads/report.bin" || fail "The user did not get the file."
 
 echo "Stop the server"
 kill "${jobs[1]}"

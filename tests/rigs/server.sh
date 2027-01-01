@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, look at the picture and hear the sound. The script needs
-# Xvfb, xterm, xclip, xrandr, python3, pulseaudio and paplay.
+# computer, type a text, look at the picture, hear the sound and send files. The
+# script needs Xvfb, xterm, xclip, xrandr, python3, pulseaudio and paplay.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -75,6 +75,15 @@ with wave.open(sys.argv[1], 'wb') as file:
 (as_user paplay "$work/settings/tone.wav") & programs+=($!)
 "$build/sendkeys" 127.0.0.1::$port wait=2000 sound | tee "$work/sound"
 grep -Eq 'sound: [12]\.[0-9] seconds, 4[34][0-9] Hz' "$work/sound" || fail "The client did not hear the tone. $(cat "$work/pulse")"
+
+# Send a folder.
+mkdir -p "$work/folder/inner"
+head -c 5000000 /dev/urandom >"$work/folder/large"
+echo small >"$work/folder/inner/small"
+"$build/sendkeys" 127.0.0.1::$port send="$work/folder" files=2 | tee "$work/files"
+[ "$(grep -c ': done' "$work/files")" = 2 ] || fail 'The server did not get the files.'
+diff -r "$work/folder" "$work/settings/Downloads/folder" || fail 'The files are different.'
+[ "$(stat -c %U "$work/settings/Downloads/folder/large")" = "$user" ] || fail 'A wrong user owns the files.'
 
 # The text must stay on the clipboard after the user left.
 "$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"

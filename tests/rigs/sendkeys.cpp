@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
-// It can also move the pointer, show the shape of the pointer as text, chat, and
-// measure the sound.
+// It can also move the pointer, show the shape of the pointer as text, chat, send
+// and receive files, and measure the sound.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "solidvnc/base/tcp_stream.h"
+#include "solidvnc/files/file_exchange.h"
+#include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
 
 using namespace solidvnc;
@@ -25,8 +27,42 @@ using namespace solidvnc;
 namespace {
 
 /** Signs in, and waits for the first picture. */
-class Listener final : public SessionListener {
+class Listener final : public FileExchangeEvents<SessionListener>, private FileExchangeListener {
 public:
+    /**
+     * Connect the session with the disk.
+     * @param session  The session, before its start.
+     */
+    void useFiles(rfb::ClientSession& session) { joinFiles(files_, *session.files(), "server", true); }
+    using FileExchangeEvents::leaveFiles;
+
+    /**
+     * Send a file or a folder.
+     * @param path  The path.
+     */
+    void sendFiles(const std::string& path) {
+        for (FileToSend& file : filesToSend(path)) files_.send(filePeer(), std::move(file));
+    }
+
+    /**
+     * Wait until some transfers ended, and write them.
+     * @param count  The number of transfers.
+     */
+    void showFiles(std::size_t count) {
+        const auto ended = [](const FileTransfer& transfer) { return transfer.step == TransferStep::Done || transfer.step == TransferStep::Stopped; };
+        std::vector<FileTransfer> transfers;
+        std::unique_lock lock(mutex_);
+        changed_.wait_for(lock, std::chrono::seconds(20), [&] {
+            transfers = files_.transfers();
+            return transfers.size() >= count && std::ranges::all_of(transfers, ended);
+        });
+        for (const FileTransfer& transfer : transfers) {
+            std::printf("file %s %s: %s\n", transfer.outgoing ? "sent" : "received", transfer.name.c_str(),
+                        transfer.step == TransferStep::Done ? "done" : "not complete");
+        }
+        std::fflush(stdout);
+    }
+
     bool onSecurity(const SecurityInfo&) override { return true; }
     bool onIdentity(const ServerIdentity&) override { return true; }
 
@@ -100,6 +136,11 @@ public:
     }
 
 private:
+    void onTransfersChanged() override {
+        const std::scoped_lock lock(mutex_);
+        changed_.notify_all();
+    }
+
     /**
      * Set a value, and tell the thread that waits.
      * @param value  The value.
@@ -119,6 +160,7 @@ private:
     bool ready_ = false;
     bool ended_ = false;
     std::optional<CursorImage> cursor_;
+    FileExchange files_{std::make_unique<LocalFiles>(downloadsDirectory()), *this};
 };
 
 /**
@@ -135,12 +177,15 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
  * Do one argument of the command line.
  * @param session   The session.
  * @param listener  The listener of the session.
- * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "move=X,Y", "pointer" to show its shape, "sound" to show its frequency, or hexadecimal key
- *                  symbols with "+" between them.
+ * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "send=PATH" to send a file, "files=COUNT" to wait
+ *                  for the end of the transfers, "move=X,Y", "pointer" to show its shape, "sound" to show its frequency,
+ *                  or hexadecimal key symbols with "+" between them.
  */
 void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
     if (step == "pointer") return listener.showPointer();
     if (step == "sound") return listener.showSound();
+    if (step.starts_with("send=")) return listener.sendFiles(std::string(step.substr(5)));
+    if (step.starts_with("files=")) return listener.showFiles(std::stoul(std::string(step.substr(6))));
     if (step.starts_with("move=")) {
         const auto comma = step.find(',');
         if (comma == step.npos) throw std::invalid_argument("A position has two numbers.");
@@ -184,8 +229,9 @@ int main(int count, char** arguments) {
     try {
         Listener listener;
         rfb::ClientOptions options;
-        options.features = Feature::Chat | Feature::Sound;
+        options.features = Feature::Chat | Feature::Sound | Feature::FilesToServer | Feature::FilesToClient;
         rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, options);
+        listener.useFiles(session);
         SessionResult result;
         std::thread thread([&] { result = session.run(); });
         const bool ready = listener.waitReady();
@@ -194,6 +240,7 @@ int main(int count, char** arguments) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         session.stop();
         thread.join();
+        listener.leaveFiles();
         if (ready) return 0;
         std::fprintf(stderr, "sendkeys: %s\n", result.message.c_str());
     } catch (const std::exception& error) {

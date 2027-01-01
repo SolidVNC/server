@@ -63,6 +63,9 @@ public:
         bool opens;
     };
 
+    /** @param directory  The directory for files. If it is empty, there are no real files. */
+    explicit FakePlatform(std::string directory = {}) : downloads(std::move(directory)) {}
+
     std::vector<std::string> describe() override { return {}; }
     std::vector<std::unique_ptr<InputSender>> senders() override {
         std::vector<std::unique_ptr<InputSender>> result;
@@ -119,7 +122,7 @@ public:
     StepList steps;
     std::atomic<bool> locked{false};
     std::atomic<bool> playing{false};  ///< There is a sound device, which plays a tone.
-    std::string downloads;  ///< The directory for files. If it is empty, there are no real files.
+    const std::string downloads;
     StepList messages;
     std::vector<Screen> screens;
     std::vector<Rect> monitors;
