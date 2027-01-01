@@ -53,10 +53,10 @@ jobs:
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
           # The files of the server for all systems.
-          server='cmake/(platform|tests|notices)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
-          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
-          select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
-          select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
+          server='cmake/(platform|tests|notices)|src/(printing|service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
+          select_system linux "$server|"'src/platform/(linux|cups_queue|file_desk|pulse_sound|run_program|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
+          select_system windows "$server|"'src/platform/(windows|com_pointer|dxgi|file_desk|monitor_layout|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
+          select_system macos "$server|"'src/platform/(macos|cups_queue|file_desk|monitor_layout|run_program|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(gateway_door|local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale|gateway)'
           select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|macos/|archives)|tests/(window|packaging)/'
 
