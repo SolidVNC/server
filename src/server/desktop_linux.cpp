@@ -120,10 +120,11 @@ private:
  * Start a program. It gets no files of this process, except the one for the display number.
  * @param command    The program and its arguments.
  * @param variables  Its variables.
+ * @param messages   The file for its messages. If it is empty, they go to the log of the service.
  * @return The number of the process.
  * @throws NotAvailable  The program does not exist.
  */
-pid_t startProgram(std::vector<std::string> command, const Environment& variables) {
+pid_t startProgram(std::vector<std::string> command, const Environment& variables, const std::string& messages = {}) {
     std::vector<std::string> texts = environmentTexts(variables);
     posix_spawnattr_t attributes;
     posix_spawnattr_init(&attributes);
@@ -133,11 +134,31 @@ pid_t startProgram(std::vector<std::string> command, const Environment& variable
     sigaddset(&signals, SIGPIPE);
     posix_spawnattr_setsigdefault(&attributes, &signals);
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF);
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    if (!messages.empty()) {
+        posix_spawn_file_actions_addopen(&files, STDOUT_FILENO, messages.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+        posix_spawn_file_actions_adddup2(&files, STDOUT_FILENO, STDERR_FILENO);
+    }
     pid_t process = 0;
-    const int result = posix_spawnp(&process, command[0].c_str(), nullptr, &attributes, pointers(command).data(), pointers(texts).data());
+    const int result = posix_spawnp(&process, command[0].c_str(), &files, &attributes, pointers(command).data(), pointers(texts).data());
+    posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attributes);
     if (result != 0) throw NotAvailable("This computer does not have the program " + command[0] + ".");
     return process;
+}
+
+/**
+ * Select the file for the messages of the programs of the user.
+ * @param variables  The variables of the user.
+ */
+std::string messageFile(const Environment& variables) {
+    const std::string path = variables.at("HOME") + "/.xsession-errors";
+    const int file = open(path.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    // A desktop must also start if the user has no home directory, or if the disk is full.
+    if (file < 0) return "/dev/null";
+    close(file);
+    return path;
 }
 
 /** An X server without a monitor. Only programs that can read the secret of the user can use it. */
@@ -297,7 +318,8 @@ void operateDesktop(SocketStream& connection, Environment variables, const std::
     for (const char* name : {"DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "DBUS_SESSION_BUS_ADDRESS", "LANG"}) {
         if (const auto found = variables.find(name); found != variables.end()) text += found->first + "=" + found->second + "\n";
     }
-    const pid_t session = startProgram(programs, variables);
+    // Other programs for a logon screen also use this file. The messages are private, thus they are not for the service.
+    const pid_t session = startProgram(programs, variables, messageFile(variables));
     answer(connection, DesktopAnswer::Ready, text);
     const std::atomic<bool>& stop = stopOnSignal();
     while (!stop) {

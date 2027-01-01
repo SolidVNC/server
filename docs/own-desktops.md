@@ -47,6 +47,12 @@ If the setting is empty, the server uses the first of these items:
    `.xsession` of the user.
 2. The first desktop in `/usr/share/xsessions`.
 
+Xfce 4.18 and KDE Plasma 5.27 were tested on Ubuntu 24.04. GNOME is not tested.
+KDE Plasma also needs its parts for X11, for example the package `kwin-x11`.
+
+The messages of the programs go to the file `.xsession-errors` in the home
+directory of the user.
+
 The desktop ends when this command ends. The setting `desktop-size` gives the
 size of a new desktop. It does not change a desktop that is open.
 
