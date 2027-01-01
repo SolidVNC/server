@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Give two users own desktops at the same time, go back to a desktop after a
-# new connection, and log off. The script needs xvfb, xterm, x11-xserver-utils
-# and an Xsession program of the distribution.
+# new connection, print, and log off. The script needs xvfb, xterm,
+# x11-xserver-utils, cups, cups-filters, poppler-utils, python3 and an Xsession
+# program of the distribution.
 #
 # Usage: own_desktops.sh BUILD_DIRECTORY PICTURE_DIRECTORY
 #
@@ -134,6 +135,26 @@ can_open() {
   runuser -u "$1" -- env "${variables[@]}" xset q >/dev/null 2>&1
 }
 
+# Get the name of the printer for the own desktop of a user.
+#   $1  The user.
+queue_of() { echo "SolidVNC-desktop-$(id -u "$1")"; }
+
+# Tell if a user can see a printer.
+#   $1  The user.
+#   $2  The printer.
+sees_printer() { runuser -u "$1" -- lpstat -e | grep -qx "$2"; }
+
+# Examine the document that a client got.
+#   $1  The user of the client.
+examine_document() {
+  local document
+  cat "$work/client-$1.log"
+  [ "$(grep -c '^print ' "$work/client-$1.log")" = 1 ] || fail "The client of $1 did not get one document."
+  grep -q "^print For $1: pdf, 1 copies" "$work/client-$1.log" || fail "The client of $1 got a wrong document."
+  document=$(sed -n 's/^print .*, \(\/.*\)$/\1/p' "$work/client-$1.log")
+  [ "$(pdftotext "$document" - | grep -c 'Page [123]$')" = 3 ] || fail 'The document is not complete.'
+}
+
 # Prepare the desktop of a user. The window is at the pointer, thus it gets the
 # keys without a window manager. The desktop ends at the end of the text that
 # the user types.
@@ -178,6 +199,24 @@ if has_systemd; then
   done
 fi
 if can_open "$second" "$first"; then fail 'A user can open the desktop of a different user.'; fi
+
+echo '== Each user prints on the own printer'
+if ! lpstat -r | grep -q 'is running'; then cupsd; fi
+wait_for 'CUPS does not operate.' lpstat -e -r
+python3 "$(dirname "$0")/pages.py" "$work/document.pdf"
+chmod 644 "$work/document.pdf"
+clients=()
+for user in "$first" "$second"; do
+  mkdir "$work/home-$user"
+  HOME=$work/home-$user PROBE_USER=$user "$build/sendkeys" "$host" printer=pdf files=1 wait=1000 >"$work/client-$user.log" 2>&1 & clients+=($!)
+done
+for user in "$first" "$second"; do wait_for "There is no printer for $user." sees_printer "$user" "$(queue_of "$user")"; done
+if sees_printer "$second" "$(queue_of "$first")"; then fail 'A user can see the printer of a different user.'; fi
+if runuser -u "$second" -- lp -d "$(queue_of "$first")" "$work/document.pdf"; then fail 'A user can print on the printer of a different user.'; fi
+for user in "$first" "$second"; do runuser -u "$user" -- lp -d "$(queue_of "$user")" -t "For $user" "$work/document.pdf"; done
+wait "${clients[@]}" || fail 'A client did not connect.'
+for user in "$first" "$second"; do examine_document "$user"; done
+wait_for 'A printer stays after its user left.' bash -c '! lpstat -e | grep SolidVNC-desktop'
 
 echo '== The desktop continues after the connection'
 before=$(screen_of "$first")

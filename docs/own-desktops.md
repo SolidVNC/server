@@ -76,12 +76,13 @@ size of a new desktop. It does not change a desktop that is open.
   `skip-approval`. The setting `when-logged-on` asks no question.
 - The messages of the chat go to the other connections of the same user.
 - Each desktop has its own recording. The name of the file has the name of the user.
+- Each desktop has its own [printer](printing.md). The print system shows it only
+  to the user of the desktop.
 
 ## Limits of this version
 
 - Windows and macOS cannot give own desktops. If the setting is on, the server
   reports this and does not share the monitor.
-- There is no printing.
 - There is no hardware acceleration for 3D programs.
 - There is no sound, if the session of the user does not start PulseAudio or
   PipeWire.

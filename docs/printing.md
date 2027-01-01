@@ -13,6 +13,9 @@ The printer is there only while a user with a printer is connected. If more
 than one user has a printer, the newest user gets the documents. The other
 users do not see them.
 
+With [own desktops](own-desktops.md), each user has a different printer, and the
+documents go only to this user.
+
 The user must have the permission `print`. Refer to
 [Access to the server](access.md). The connection must have encryption.
 
@@ -50,7 +53,10 @@ The client makes the copies, and not the server.
 
 - The virtual printer uses an address (127.0.0.1) and a port that only programs
   of this computer can reach. It refuses requests from web pages.
-- All users of this computer can print on it, as on other printers.
+- All users of this computer can print on it, as on other printers. If each user
+  has an own desktop, CUPS shows each printer only to its user. CUPS does not ask
+  for a password, thus a program of a different user can use a wrong name and
+  send a document to the printer. It cannot read the documents.
 - The print system does not share the printer with the network.
 - Only the account of the server can read the documents on the disk. CUPS can
   keep its own copy for some time. Refer to `PreserveJobFiles` in its
