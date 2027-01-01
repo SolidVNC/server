@@ -211,9 +211,12 @@ foreach ($format in 'pdf', 'images') {
         Start-Sleep -Milliseconds 200
     }
     Confirm-That ($null -eq $printer) 'The printer stays after the user left.'
-    Get-PrinterPort | Where-Object Name -Like 'WSD*' | ForEach-Object {
-        Write-Host "The port $($_.Name) stays."
+    foreach ($i in 1..25) {
+        $ports = @(Get-PrinterPort | Where-Object Name -Like 'WSD*')
+        if ($ports.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
     }
+    Confirm-That ($ports.Count -eq 0) "The port $($ports.Name) stays after the user left."
 }
 Confirm-That (($text -join "`n") -match 'not empty') 'The page images are empty.'
 
