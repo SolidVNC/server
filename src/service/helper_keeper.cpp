@@ -50,7 +50,7 @@ void HelperKeeper::run() {
                 desktop = next;
                 started = now;
                 StartedHelper helper = seat_.startHelper();
-                platform_.attach(std::move(helper.stream));
+                platform_.attach(std::move(helper.stream), helper.owner);
                 process = std::move(helper.process);
                 lastProblem.clear();
                 failures = 0;

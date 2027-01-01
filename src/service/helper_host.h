@@ -9,9 +9,11 @@
 #include <thread>
 #include <vector>
 
+#include "file_messages.h"
 #include "helper_channel.h"
 #include "input_control.h"
 #include "solidvnc/server/platform.h"
+#include "sound_feed.h"
 #include "work_queue.h"
 
 namespace solidvnc::server {
@@ -113,7 +115,12 @@ private:
     std::optional<std::chrono::milliseconds> grab_;
     bool ended_ = false;
 
+    // Only the thread in receive() uses the desk.
+    FileResultSender fileResults_;
+    std::unique_ptr<FileDesk> files_;
+
     std::vector<std::thread> questions_;
+    SoundFeed sound_;
     std::thread screenThread_;
     std::thread receiveThread_;
 };

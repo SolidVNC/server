@@ -12,8 +12,10 @@
 #include <string>
 #include <vector>
 
+#include "solidvnc/files/file_desk.h"
 #include "solidvnc/server/image.h"
 #include "solidvnc/server/pointer_shape.h"
+#include "solidvnc/server/sound_capture.h"
 
 namespace solidvnc::server {
 
@@ -203,6 +205,14 @@ public:
 
     /** Watch the shape of the mouse pointer. The result is null if the desktop does not tell the shape. */
     virtual std::unique_ptr<PointerWatch> pointerWatch() { return nullptr; }
+
+    /** Start to record the sound of the computer. The exceptions are the same as in ScreenCapture::open(). */
+    virtual std::unique_ptr<SoundCapture> soundCapture() {
+        throw NotAvailable("The server cannot record the sound of this system.");
+    }
+
+    /** Get the access to the files of the person at the computer. Received files go to the directory for downloads. */
+    virtual std::unique_ptr<FileDesk> fileDesk();
 
     /**
      * Ask the person at the computer a question. Any thread can call this function.

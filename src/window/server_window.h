@@ -41,6 +41,8 @@ protected:
     afx_msg void OnStartUser();
     afx_msg void OnDisconnect();
     afx_msg void OnChat() { chat_.open(); }
+    afx_msg void OnSendFiles();
+    afx_msg void OnDropFiles(HDROP drop);
     afx_msg void OnSettings();
     afx_msg void OnAbout();
     afx_msg void OnExit();
@@ -65,6 +67,12 @@ private:
 
     /** Show the connected users. */
     void showGuests();
+
+    /**
+     * Send files and folders to all users who can get them.
+     * @param paths  The full paths.
+     */
+    void sendFiles(const std::vector<std::string>& paths);
 
     /** Show the certificate and the encryption. */
     void showSecurity();
@@ -121,6 +129,7 @@ private:
 
     std::optional<ServerMode> mode_;  ///< Empty if no server operates.
     ControlMessage state_;
+    ControlMessage transfers_;  ///< The file transfers that did not end.
     bool asked_ = false;     ///< The window asked how to start the server.
     bool expanded_ = false;  ///< The window shows the other addresses.
     bool hidden_ = false;    ///< The window is only an icon in the notification area.

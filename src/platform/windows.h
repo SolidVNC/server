@@ -43,4 +43,7 @@ std::string wideToSystem(const std::wstring& text);
 /** Make the capture method that uses DirectX. It needs Windows 8 or later. */
 std::unique_ptr<ScreenCapture> makeDxgiCapture();
 
+/** Start to record the sound of the computer. It needs Windows Vista or later. */
+std::unique_ptr<SoundCapture> makeWindowsSound();
+
 }  // namespace solidvnc::server

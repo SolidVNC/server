@@ -126,7 +126,8 @@ ControlMessage ServerHost::state() {
     addRouter(values);
     for (const GuestInfo& guest : guests) {
         values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
-        if (guest.chat) values.emplace_back("chat-guest", std::to_string(guest.number));
+        if (has(guest.features, Feature::Chat)) values.emplace_back("chat-guest", std::to_string(guest.number));
+        if (has(guest.features, Feature::FilesToClient)) values.emplace_back("file-guest", std::to_string(guest.number));
     }
     return message;
 }
@@ -180,6 +181,32 @@ void ServerHost::chat(const std::string& text) {
     const std::scoped_lock lock(mutex_);
     if (!server_) throw std::runtime_error("The server does not operate now.");
     server_->chat(text);
+}
+
+void ServerHost::sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) {
+    std::vector<FileToSend> list;
+    for (const auto& [path, name] : files) list.push_back({path, name});
+    const std::scoped_lock lock(mutex_);
+    if (!server_) throw std::runtime_error("The server does not operate now.");
+    server_->sendFiles(guest, list);
+}
+
+void ServerHost::onTransfers(const std::vector<FileTransfer>& transfers) {
+    if (!control_) return;
+    ControlMessage message{"transfers", {}};
+    for (const bool outgoing : {false, true}) {
+        std::uint64_t count = 0, size = 0, position = 0;
+        for (const FileTransfer& transfer : transfers) {
+            if (transfer.outgoing != outgoing) continue;
+            ++count;
+            size += transfer.size;
+            position += transfer.position;
+        }
+        if (count == 0) continue;
+        message.values.emplace_back(outgoing ? "sending" : "receiving",
+                                    std::to_string(count) + " " + std::to_string(position) + " " + std::to_string(size));
+    }
+    control_->showTransfers(message);
 }
 
 bool ServerHost::onChat(const std::string& text, const std::string& sender) { return control_ && control_->chat(text, sender); }

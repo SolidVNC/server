@@ -11,6 +11,11 @@ std::uint32_t Frame::u32() {
     return std::uint32_t{bytes[0]} << 24 | std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
 }
 
+std::uint64_t Frame::u64() {
+    const std::uint64_t high = u32();
+    return high << 32 | u32();
+}
+
 std::string Frame::text(std::size_t length) {
     const auto bytes = take(length);
     return {bytes.begin(), bytes.end()};

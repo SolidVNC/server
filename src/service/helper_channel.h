@@ -29,6 +29,14 @@ enum class Message : std::uint8_t {
     SetClipboard = 6,  ///< The new text of the clipboard.
     Request = 7,       ///< Work with an answer: number (u32), action (u8), parameters.
 
+    // Files. Each message starts with the number of the file (u32). FileDesk explains the work.
+    FileReceive = 8,   ///< FileInfo, source length (u32), source, name.
+    FileWrite = 9,     ///< The bytes.
+    FileFinish = 10,
+    FileOpen = 11,     ///< The path.
+    FileRead = 12,     ///< Position (u64), count (u32).
+    FileClose = 13,    ///< Keep the part (u8).
+
     // From the helper to the service.
     Rows = 64,         ///< Changed rows: width, height, first row (u32), and the pixels.
     Grabbed = 65,      ///< The end of a Grab: result (u8), cause.
@@ -37,6 +45,14 @@ enum class Message : std::uint8_t {
     Problem = 68,      ///< Some work without an answer failed: cause.
     Pointer = 69,      ///< The new shape of the pointer: width, height (u32), hotspot x, y (s32), pixels.
     Monitors = 70,     ///< The areas of the monitors: x, y, width, height (s32) for each. It follows the rows.
+    Sound = 71,        ///< Sound with 48,000 samples in each second: left, right (s16, little-endian).
+
+    // The results for files. Each message starts with the number of the file (u32).
+    FileWritten = 72,  ///< Position (u64).
+    FileSaved = 73,    ///< The path.
+    FileOpened = 74,   ///< FileInfo, name.
+    FileData = 75,     ///< The bytes. There are none at the end of the file.
+    FileFailed = 76,   ///< FileStop (u8).
 };
 
 /** The work of a request. */
@@ -52,6 +68,8 @@ enum class Action : std::uint8_t {
     Unlock = 9,       ///< The password that the helper types on the lock screen.
     OpenPointer = 10, ///< Send Message::Pointer for each new shape.
     ClosePointer = 11,
+    OpenSound = 12,   ///< Send Message::Sound while a program plays sound.
+    CloseSound = 13,
 };
 
 /** The result of a request or a grab. */
@@ -78,6 +96,7 @@ public:
     // Each function throws ProtocolError if the message is too short.
     std::uint8_t u8() { return take(1)[0]; }
     std::uint32_t u32();
+    std::uint64_t u64();
     std::int32_t s32() { return static_cast<std::int32_t>(u32()); }
 
     /**

@@ -926,6 +926,8 @@ public:
         return result;
     }
 
+    std::unique_ptr<SoundCapture> soundCapture() override { return makeWindowsSound(); }
+
     std::vector<std::unique_ptr<InputSender>> senders() override {
         std::vector<std::unique_ptr<InputSender>> result;
         result.push_back(std::make_unique<SendInputSender>());

@@ -7,8 +7,9 @@
 #   SOLIDVNC_PLATFORM_LIBRARIES  The libraries.
 
 if(WIN32)
-  set(SOLIDVNC_PLATFORM_SOURCES src/platform/windows.cpp src/platform/dxgi.cpp)
-  set(SOLIDVNC_PLATFORM_LIBRARIES user32 gdi32 advapi32)
+  set(SOLIDVNC_PLATFORM_SOURCES src/platform/windows.cpp src/platform/dxgi.cpp
+    src/platform/windows_sound.cpp)
+  set(SOLIDVNC_PLATFORM_LIBRARIES user32 gdi32 advapi32 ole32)
   return()
 endif()
 
@@ -35,8 +36,8 @@ find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 set(SOLIDVNC_PLATFORM_SOURCES src/platform/linux.cpp src/platform/x11.cpp src/platform/wayland.cpp
   src/platform/wayland_clipboard.cpp
-  src/platform/desktop_session.cpp src/platform/pipewire.cpp)
-set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND)
+  src/platform/desktop_session.cpp src/platform/pipewire.cpp src/platform/pulse_sound.cpp)
+set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND ${CMAKE_DL_LIBS})
 
 set(SOLIDVNC_PROTOCOLS ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${SOLIDVNC_PROTOCOLS})

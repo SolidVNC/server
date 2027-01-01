@@ -160,6 +160,15 @@ $pointer | Out-Host
 Confirm-That (($pointer -join '') -match '#|o\.') 'The client did not get the shape of the pointer.'
 Confirm-That (Wait-HelperOwner $env:USERNAME) 'The helper on the desktop has the wrong account.'
 
+$bytes = [byte[]]::new(3000000)
+[Random]::new().NextBytes($bytes)
+$file = Join-Path $env:TEMP 'solidvnc-test.bin'
+[IO.File]::WriteAllBytes($file, $bytes)
+& "$programs\sendkeys.exe" "127.0.0.1::$port" "send=$file" files=1 | Out-Host
+$received = Join-Path $env:USERPROFILE 'Downloads\solidvnc-test.bin'
+Confirm-That (Test-Path $received) 'The user does not have the file.'
+Confirm-That ((Get-FileHash $received).Hash -eq (Get-FileHash $file).Hash) 'The file is different.'
+
 rundll32.exe user32.dll,LockWorkStation
 Confirm-That (Wait-HelperOwner SYSTEM) 'The helper on the lock screen has the wrong account.'
 Start-Sleep 3

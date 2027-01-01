@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, and look at the picture. The script needs Xvfb, xterm,
-# xclip and xrandr.
+# computer, type a text, look at the picture, hear the sound and send files. The
+# script needs Xvfb, xterm, xclip, xrandr, python3, pulseaudio and paplay.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -36,8 +36,17 @@ Xvfb "$DISPLAY" -screen 0 800x600x24 -ac -noreset >/dev/null 2>&1 & programs+=($
 for _ in {1..50}; do [ -S /tmp/.X11-unix/X95 ] && break; sleep 0.1; done
 xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 
-setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups \
-  env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
+# Start a program as the user, without the environment of the caller.
+#   $@  The command.
+as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env -i PATH="$PATH" \
+  DISPLAY="$DISPLAY" PULSE_SERVER="${PULSE_SERVER:-}" HOME="$work/settings" XDG_RUNTIME_DIR="$work/settings" "$@"; }
+
+# The sound goes to a device without hardware.
+export PULSE_SERVER=unix:$work/settings/sound
+as_user pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --load=module-null-sink \
+  --load="module-native-protocol-unix socket=$work/settings/sound auth-anonymous=1" >"$work/pulse" 2>&1 & programs+=($!)
+
+as_user env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
   >"$work/log" 2>&1 & programs+=($!)
 server=$!
 for _ in {1..50}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
@@ -56,6 +65,26 @@ tail -c +16 "$work/picture.ppm" | od -An -v -tx1 -w3 | sort -u | grep -q 'ff ff 
 "$build/sendkeys" 127.0.0.1::$port move=700,500 wait=500 pointer | tee "$work/desktop"
 grep -q '#' "$work/terminal" && grep -q '#' "$work/desktop" || fail 'The client did not get the shape of the pointer.'
 if cmp -s "$work/terminal" "$work/desktop"; then fail 'The shape of the pointer did not change.'; fi
+
+# Play a tone of 440 Hz. With ThreadSanitizer, the sound starts only after approximately two seconds.
+python3 -c "
+import math, sys, wave
+with wave.open(sys.argv[1], 'wb') as file:
+    file.setparams((1, 2, 44100, 0, 'NONE', ''))
+    file.writeframes(b''.join(int(9000 * math.sin(i * 440 * 2 * math.pi / 44100)).to_bytes(2, 'little', signed=True) for i in range(8 * 44100)))
+" "$work/settings/tone.wav"
+(as_user paplay "$work/settings/tone.wav") & programs+=($!)
+"$build/sendkeys" 127.0.0.1::$port wait=5000 sound | tee "$work/sound"
+grep -Eq 'sound: [2-5]\.[0-9] seconds, 4[34][0-9] Hz' "$work/sound" || fail "The client did not hear the tone. $(cat "$work/pulse")"
+
+# Send a folder.
+mkdir -p "$work/folder/inner"
+head -c 5000000 /dev/urandom >"$work/folder/large"
+echo small >"$work/folder/inner/small"
+"$build/sendkeys" 127.0.0.1::$port send="$work/folder" files=2 | tee "$work/files"
+[ "$(grep -c ': done' "$work/files")" = 2 ] || fail 'The server did not get the files.'
+diff -r "$work/folder" "$work/settings/Downloads/folder" || fail 'The files are different.'
+[ "$(stat -c %U "$work/settings/Downloads/folder/large")" = "$user" ] || fail 'A wrong user owns the files.'
 
 # The text must stay on the clipboard after the user left.
 "$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"

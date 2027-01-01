@@ -26,10 +26,10 @@ computers cannot connect.
 - In service mode, the client must make sure that the server has the rights of
   the system: `root`, or the account `SYSTEM`. If not, the client must
   disconnect.
-- Only the person at the computer can chat. In service mode, this is the user of
+- Only the person at the computer can chat and send files. In service mode, this is the user of
   the desktop that the monitor shows. An administrator with a different desktop
-  cannot read or send chat messages. On Windows XP, nobody can chat in service
-  mode, because the system does not tell who the client is.
+  cannot do this, and does not get the names of the files. On Windows XP, nobody
+  can chat or send files in service mode, because the system does not tell who the client is.
 - In each mode, only one server can use the address. A second server must stop.
 
 ## Message format
@@ -58,10 +58,11 @@ For example:
 | --- | --- | --- | --- |
 | `state` | None | See | `state` |
 | `settings` | None | See | `settings` |
-| `watch` | None | See | `state` now and after each change, `event` and `chat` |
+| `watch` | None | See | `state` now and after each change, `event`, `chat` and `transfers` |
 | `change` | The settings with new values | Change | `done` |
 | `disconnect` | `guest`: the number of a user, or 0 for all | Change | `done` |
 | `chat` | `text`: one line of the message. It can occur more than one time. | The person at the computer | `done` |
+| `send-files` | `guest`: the number of a user, or 0 for all. Then `path` and `name` for each file. | The person at the computer | `done`. The server sends the files later. |
 | `stop` | None | Change | `done`. Then the server stops. |
 
 The server answers the requests in their sequence. If it cannot do a request,
@@ -92,8 +93,10 @@ those of [the settings](settings.md).
 | `router-problem` | The cause why there is no open port of the router |
 | `guest` | A connected user: the number, the address and the user name, with spaces between them |
 | `chat-guest` | The number of a connected user who can chat |
+| `file-guest` | The number of a connected user who can get files |
 
-The names `address`, `tailscale-address`, `guest` and `chat-guest` can occur zero or more
+The names `address`, `tailscale-address`, `guest`, `chat-guest`
+and `file-guest` can occur zero or more
 times. The two names for the router occur only if the setting `router-port` is
 `on`. A user name can contain
 spaces.
@@ -109,3 +112,15 @@ A connected user sent a chat message. The value `sender` is the name of the
 user. Each value `text` is one line. The server sends the message only to the
 programs of the person at the computer that sent `watch`. It does not keep the
 message. The maximum length of a text is 16 KiB.
+
+## The message `transfers`
+
+The file transfers changed. The server sends this message only to the programs
+of the person at the computer that sent `watch`.
+
+| Name | Value |
+| --- | --- |
+| `receiving` | The number of files that come, the number of bytes on the disk, and the number of all bytes, with spaces between them |
+| `sending` | The same values for the files that go to connected users |
+
+If a value is not there, there are no transfers in that direction.

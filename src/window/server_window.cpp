@@ -2,8 +2,11 @@
 #include "window/server_window.h"
 
 #include <algorithm>
+#include <array>
+#include <sstream>
 
 #include "gui/text.h"
+#include "solidvnc/files/local_files.h"
 #include "window/resource.h"
 #include "window/settings_sheet.h"
 
@@ -52,6 +55,20 @@ std::vector<std::string> signatureLines(const std::string& signature) {
     return lines;
 }
 
+/**
+ * Describe the file transfers in one direction.
+ * @param verb   The first word.
+ * @param value  The number of files, the position and the size, with spaces between them.
+ */
+std::string transferText(const char* verb, const std::string& value) {
+    std::istringstream numbers(value);
+    double count = 0, position = 0, size = 0;
+    numbers >> count >> position >> size;
+    const int percent = size > 0 ? static_cast<int>(100 * position / size) : 0;
+    return std::string(verb) + " " + std::to_string(static_cast<int>(count)) + (count == 1 ? " file, " : " files, ") +
+           std::to_string(percent) + "%";
+}
+
 }  // namespace
 
 BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
@@ -64,6 +81,8 @@ BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
     ON_BN_CLICKED(IDC_CHAT, OnChat)
     ON_COMMAND(ID_SERVER_OPEN, OnOpen)
     ON_COMMAND(ID_SERVER_CHAT, OnChat)
+    ON_COMMAND(ID_SERVER_SEND_FILES, OnSendFiles)
+    ON_WM_DROPFILES()
     ON_COMMAND(ID_SERVER_SETTINGS, OnSettings)
     ON_COMMAND(ID_SERVER_DISCONNECT, OnDisconnect)
     ON_COMMAND(ID_SERVER_SERVICE, OnStartService)
@@ -208,6 +227,10 @@ void ServerWindow::showConnectivity(bool working) {
 void ServerWindow::showGuests() {
     // Each value is the number, the address and the user name, with spaces between them.
     std::vector<std::string> guests;
+    std::vector<std::string> lines;
+    for (const auto& [verb, name] : {std::pair{"Receiving", "receiving"}, std::pair{"Sending", "sending"}}) {
+        if (const std::string value = transfers_.value(name); !value.empty()) lines.push_back(transferText(verb, value));
+    }
     for (const std::string& guest : state_.all("guest")) {
         const std::size_t address = guest.find(' ') + 1;
         const std::size_t user = guest.find(' ', address) + 1;
@@ -217,7 +240,9 @@ void ServerWindow::showGuests() {
     if (guests.size() == 1) title = _T("One user is connected");
     if (guests.size() > 1) title.Format(_T("%d users are connected"), static_cast<int>(guests.size()));
     SetDlgItemText(IDC_GUESTS, title);
-    SetDlgItemText(IDC_GUEST_LIST, joined(guests));
+    lines.insert(lines.end(), guests.begin(), guests.end());
+    SetDlgItemText(IDC_GUEST_LIST, joined(lines));
+    DragAcceptFiles(!state_.all("file-guest").empty());
     setVisible({IDC_DISCONNECT}, !guests.empty());
     const std::size_t readers = state_.all("chat-guest").size();
     setVisible({IDC_CHAT}, readers > 0);
@@ -251,6 +276,12 @@ LRESULT ServerWindow::OnLink(WPARAM, LPARAM) {
             chat_.receive(sender, chatText(event->message));
             continue;
         }
+        if (event->message.type == "transfers") {
+            transfers_ = event->message;
+            showGuests();
+            continue;
+        }
+        if (!event->mode) transfers_ = {};
         mode_ = event->mode;
         state_ = event->message;
         showState();
@@ -325,6 +356,60 @@ void ServerWindow::OnStartUser() {
 
 void ServerWindow::OnDisconnect() { changeServer(Task::Disconnect, {"disconnect", {{"guest", "0"}}}, {"--disconnect"}); }
 
+void ServerWindow::OnSendFiles() {
+    constexpr int kMaxPaths = 32 * 1024;  ///< In characters, for all of the paths.
+    CFileDialog dialog(TRUE, nullptr, nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_ALLOWMULTISELECT | OFN_EXPLORER,
+                       _T("All files (*.*)|*.*||"), this);
+    std::vector<TCHAR> buffer(kMaxPaths);
+    dialog.m_ofn.lpstrFile = buffer.data();
+    dialog.m_ofn.nMaxFile = kMaxPaths;
+    if (dialog.DoModal() != IDOK) return;
+    std::vector<std::string> paths;
+    for (POSITION position = dialog.GetStartPosition(); position != nullptr;) {
+        paths.push_back(gui::fromCString(dialog.GetNextPathName(position)));
+    }
+    sendFiles(paths);
+}
+
+void ServerWindow::OnDropFiles(HDROP drop) {
+    std::vector<std::string> paths;
+    const UINT count = ::DragQueryFile(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT i = 0; i < count; ++i) {
+        CString path;
+        const UINT length = ::DragQueryFile(drop, i, nullptr, 0);
+        ::DragQueryFile(drop, i, path.GetBuffer(static_cast<int>(length) + 1), length + 1);
+        path.ReleaseBuffer();
+        paths.push_back(gui::fromCString(path));
+    }
+    ::DragFinish(drop);
+    sendFiles(paths);
+}
+
+void ServerWindow::sendFiles(const std::vector<std::string>& paths) {
+    constexpr std::size_t kMaxFiles = 50;  ///< In one message, which has a maximum length.
+    if (!mode_) return;
+    try {
+        ControlMessage request;
+        const auto send = [&] {
+            if (!request.values.empty()) askServer(*mode_, request);
+            request = {"send-files", {{"guest", "0"}}};
+        };
+        send();
+        std::size_t files = 0;
+        for (const std::string& path : paths) {
+            for (const FileToSend& file : filesToSend(path)) {
+                request.values.emplace_back("path", file.path);
+                request.values.emplace_back("name", file.name);
+                if (++files % kMaxFiles == 0) send();
+            }
+        }
+        if (files % kMaxFiles != 0) send();
+        if (files == 0) AfxMessageBox(_T("There are no files to send."));
+    } catch (const std::exception& error) {
+        AfxMessageBox(toCString(error.what()));
+    }
+}
+
 void ServerWindow::OnSettings() {
     if (!mode_) return;
     ControlMessage change;
@@ -358,6 +443,7 @@ void ServerWindow::showMenu(CPoint position) {
     };
     enable(ID_SERVER_SETTINGS, mode_.has_value());
     enable(ID_SERVER_CHAT, mode_.has_value());
+    enable(ID_SERVER_SEND_FILES, !state_.all("file-guest").empty());
     enable(ID_SERVER_DISCONNECT, !state_.all("guest").empty());
     enable(ID_SERVER_SERVICE, mode_ != ServerMode::Service);
     if (!hidden_) items.DeleteMenu(ID_SERVER_OPEN, MF_BYCOMMAND);

@@ -21,6 +21,7 @@ BEGIN
     MENUITEM "&Open SolidVNC Server", ID_SERVER_OPEN
     MENUITEM "&Settings...", ID_SERVER_SETTINGS
     MENUITEM "C&hat...", ID_SERVER_CHAT
+    MENUITEM "Send &files...", ID_SERVER_SEND_FILES
     MENUITEM "&Disconnect all users", ID_SERVER_DISCONNECT
     MENUITEM SEPARATOR
     MENUITEM "Start with the &computer...", ID_SERVER_SERVICE
@@ -103,14 +104,17 @@ BEGIN
   LTEXT "&Name (@ for a group, * for all):", -1, 7, 138, 110, 10
   EDITTEXT IDC_USER_NAME, 7, 150, 110, 13, ES_AUTOHSCROLL
   PUSHBUTTON "&Add", IDC_USER_ADD, 122, 149, 50, 14
-  GROUPBOX "This user can", -1, 126, 8, 117, 104
-  AUTOCHECKBOX "&See the screen", IDC_MAY_VIEW, 134, 22, 104, 10
-  AUTOCHECKBOX "Use the &keyboard", IDC_MAY_TYPE, 134, 36, 104, 10
-  AUTOCHECKBOX "Use the &mouse", IDC_MAY_POINT, 134, 50, 104, 10
-  AUTOCHECKBOX "&Copy and paste", IDC_MAY_COPY, 134, 64, 104, 10
-  AUTOCHECKBOX "C&hat", IDC_MAY_CHAT, 134, 78, 104, 10
-  AUTOCHECKBOX "Connect without a &question", IDC_MAY_SKIP, 134, 92, 104, 10
-  LTEXT "", IDC_USERS_EMPTY, 126, 117, 117, 28
+  GROUPBOX "This user can", -1, 126, 8, 117, 120
+  AUTOCHECKBOX "&See the screen", IDC_MAY_VIEW, 134, 20, 104, 10
+  AUTOCHECKBOX "Use the &keyboard", IDC_MAY_TYPE, 134, 31, 104, 10
+  AUTOCHECKBOX "Use the &mouse", IDC_MAY_POINT, 134, 42, 104, 10
+  AUTOCHECKBOX "&Copy and paste", IDC_MAY_COPY, 134, 53, 104, 10
+  AUTOCHECKBOX "C&hat", IDC_MAY_CHAT, 134, 64, 104, 10
+  AUTOCHECKBOX "Send &files to this computer", IDC_MAY_SEND_FILES, 134, 75, 104, 10
+  AUTOCHECKBOX "&Get files from this computer", IDC_MAY_GET_FILES, 134, 86, 104, 10
+  AUTOCHECKBOX "Hear the s&ound", IDC_MAY_HEAR, 134, 97, 104, 10
+  AUTOCHECKBOX "Connect without a &question", IDC_MAY_SKIP, 134, 108, 104, 10
+  LTEXT "", IDC_USERS_EMPTY, 7, 164, 236, 10
 END
 
 IDD_PRIVACY_PAGE DIALOGEX 0, 0, 250, 176

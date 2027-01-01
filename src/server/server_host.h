@@ -86,9 +86,11 @@ private:
     void disconnect(int guest) override;
     void stop() override;
     void chat(const std::string& text) override;
+    void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
     bool onChat(const std::string& text, const std::string& sender) override;
+    void onTransfers(const std::vector<FileTransfer>& transfers) override;
 
     /**
      * Keep the problem that stops the server, and tell the windows.

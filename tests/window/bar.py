@@ -48,6 +48,8 @@ class Bar:
         try:
             if self.item:
                 values = self.call("org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (ITEM,)))[0]
+                if not values["IconPixmap"]:
+                    return True  # The program did not draw the icon yet.
                 self.write(max(values["IconPixmap"]), values["ToolTip"][2])
                 click = os.path.join(self.directory, "click")
                 if os.path.exists(click):

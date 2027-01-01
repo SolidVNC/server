@@ -7,8 +7,11 @@
 
 #include "service/vnc_server.h"
 #include "solidvnc/base/tcp_stream.h"
+#include "solidvnc/files/file_exchange.h"
+#include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
 #include "support/fake_platform.h"
+#include "support/temporary_directory.h"
 
 using namespace solidvnc::server;
 using solidvnc::EndReason;
@@ -40,19 +43,68 @@ const solidvnc::tls::Credentials& credentials() {
     return value;
 }
 
+/** The files of a client. */
+class ClientFiles : private solidvnc::FileExchangeListener {
+public:
+    /** Get the directory for the files that the client receives. */
+    const TemporaryDirectory& directory() const { return directory_; }
+
+    solidvnc::FileExchange& exchange() { return exchange_; }
+
+    /**
+     * Wait for the end of some transfers.
+     * @param count  The number of transfers.
+     * @return The steps of all transfers, with the oldest one first. The list is empty if they did not end.
+     */
+    std::vector<solidvnc::TransferStep> waitEnded(std::size_t count) {
+        std::unique_lock lock(mutex_);
+        const bool ended = changed_.wait_for(lock, std::chrono::seconds(20), [&] {
+            return transfers_.size() == count && std::ranges::all_of(transfers_, [](const solidvnc::FileTransfer& transfer) {
+                return transfer.step == solidvnc::TransferStep::Done || transfer.step == solidvnc::TransferStep::Stopped;
+            });
+        });
+        std::vector<solidvnc::TransferStep> steps;
+        if (ended) std::ranges::transform(transfers_, std::back_inserter(steps), &solidvnc::FileTransfer::step);
+        return steps;
+    }
+
+private:
+    void onTransfersChanged() override {
+        auto transfers = exchange_.transfers();
+        const std::scoped_lock lock(mutex_);
+        transfers_ = std::move(transfers);
+        changed_.notify_all();
+    }
+
+    TemporaryDirectory directory_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<solidvnc::FileTransfer> transfers_;
+    solidvnc::FileExchange exchange_{std::make_unique<solidvnc::LocalFiles>(directory_.path()), *this};
+};
+
 /** A client that signs in and waits for the picture. */
-class Client : public solidvnc::SessionListener {
+class Client : public solidvnc::FileExchangeEvents<solidvnc::SessionListener> {
 public:
     /**
      * Connect to a server on this computer.
      * @param port      The port.
      * @param password  The password.
+     * @param files     Receives and sends the files, or null. It must exist longer than the client.
      */
-    explicit Client(int port, std::string password = "good")
+    explicit Client(int port, std::string password = "good", ClientFiles* files = nullptr)
         : password_(std::move(password)),
-          session_(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(port)}), *this, withChat()),
-          result_(std::async(std::launch::async, [this] { return session_.run(); })) {}
-    ~Client() override { session_.stop(); }
+          session_(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(port)}), *this, withFeatures()) {
+        if (files != nullptr) joinFiles(files->exchange(), *session_.files(), "server", true);
+        result_ = std::async(std::launch::async, [this] { return session_.run(); });
+    }
+    ~Client() override {
+        session_.stop();
+        if (result_.valid()) result_.wait();
+        leaveFiles();
+    }
+
+    using FileExchangeEvents::filePeer;
 
     std::optional<solidvnc::Credentials> onCredentials(const solidvnc::CredentialRequest&) override {
         return solidvnc::Credentials{"alice", password_};
@@ -110,9 +162,17 @@ public:
         });
     }
 
-    void onFeaturesChanged() override { features.add(solidvnc::has(session_.features(), solidvnc::Feature::Chat) ? "chat" : "none"); }
+    void onFeaturesChanged() override {
+        FileExchangeEvents::onFeaturesChanged();
+        features.add(solidvnc::has(session_.features(), solidvnc::Feature::Chat) ? "chat" : "none");
+    }
     void onChat(const std::string& text, const std::string& sender) override { chats.add(sender + ": " + text); }
 
+    void onSound(const solidvnc::SoundFormat& format, std::span<const std::int16_t>) override {
+        sounds.add(std::to_string(format.rate) + "," + std::to_string(format.channels));
+    }
+
+    StepList sounds;    ///< The format of each sound that came.
     StepList features;  ///< The functions after each change.
     StepList chats;     ///< The messages that came.
 
@@ -128,10 +188,10 @@ public:
     SessionResult result() { return result_.get(); }
 
 private:
-    /** Get the options of a client that can chat. */
-    static solidvnc::rfb::ClientOptions withChat() {
+    /** Get the options of a client that can use all functions. */
+    static solidvnc::rfb::ClientOptions withFeatures() {
         solidvnc::rfb::ClientOptions options;
-        options.features = solidvnc::Feature::Chat;
+        options.features = solidvnc::Feature::Chat | solidvnc::Feature::Sound | solidvnc::Feature::FilesToServer | solidvnc::Feature::FilesToClient;
         return options;
     }
 
@@ -150,9 +210,13 @@ private:
 /** A server on a free port. */
 class Fixture {
 public:
-    /** @param settings  The settings. */
-    explicit Fixture(ServerSettings settings = {})
-        : server_(onFreePort(settings), platform, doorway, credentials(), log_, "fake", &observer) {
+    /**
+     * Start the server.
+     * @param settings   The settings.
+     * @param downloads  The directory for files, or empty.
+     */
+    explicit Fixture(ServerSettings settings = {}, const std::string& downloads = {})
+        : platform(downloads), server_(onFreePort(settings), platform, doorway, credentials(), log_, "fake", &observer) {
         platform.screens = {{"gdi", true}};
         thread_ = std::thread([this] { server_.run(); });
     }
@@ -174,6 +238,7 @@ public:
             if (open) chats.add(sender + ": " + chat);
             return open;
         }
+        void onTransfers(const std::vector<solidvnc::FileTransfer>&) override {}
         StepList notices;
         StepList chats;
         std::atomic<bool> open{true};  ///< A window shows the messages.
@@ -187,7 +252,7 @@ public:
      */
     bool waitChat(std::ptrdiff_t count) {
         for (int i = 0; i < 500; ++i) {
-            if (std::ranges::count(server_.guests(), true, &GuestInfo::chat) == count) return true;
+            if (std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
@@ -296,6 +361,47 @@ TEST_CASE("the users and the person at the computer chat") {
     CHECK_THROWS_AS(f.server().chat(std::string(solidvnc::kMaxChat + 1, 'x')), NotAvailable);
 }
 
+TEST_CASE("the server records the sound only while a user hears it") {
+    Fixture f;
+    f.platform.playing = true;
+    {
+        Client client(f.port());
+        REQUIRE(client.sounds.waitFor(3));
+        CHECK(client.sounds.list()[0] == "48000,2");
+        client.session().stop();
+        client.result();
+    }
+    REQUIRE(f.platform.steps.waitFor(2));
+    CHECK(f.platform.steps.list() == Steps{"+sound", "-sound"});
+}
+
+TEST_CASE("the users and the person at the computer send files") {
+    const std::string text(3'000'000, 'x');  // More than one block.
+    TemporaryDirectory computer;
+    Fixture f({}, computer.path());
+    ClientFiles files;
+    const std::string source = files.directory().write("to server.txt", text);
+    Client client(f.port(), "good", &files);
+    REQUIRE(f.waitChat(1));
+
+    files.exchange().send(client.filePeer(), {source, "folder/to server.txt"});
+    CHECK(files.waitEnded(1) == std::vector{solidvnc::TransferStep::Done});
+    CHECK(computer.read("folder/to server.txt") == text);
+    REQUIRE(f.observer.notices.waitFor(2));
+    CHECK(f.observer.notices.list().back() == "One new file is in the directory for downloads.");
+
+    f.server().sendFiles(0, {{computer.write("to client.txt", "hello"), "to client.txt"}});
+    CHECK(files.waitEnded(2).back() == solidvnc::TransferStep::Done);
+    CHECK(files.directory().read("to client.txt") == "hello");
+
+    f.server().sendFiles(0, {{computer.path() + "/missing", "missing"}});
+    REQUIRE(f.observer.notices.waitFor(3));
+    CHECK(f.observer.notices.list().back() == "The server did not send the file missing.");
+    f.stop();
+    CHECK(contains(f.text, " file-received address=\"127.0.0.1\" user=\"alice\""));
+    CHECK(contains(f.text, " file-sent address=\"127.0.0.1\" user=\"alice\""));
+}
+
 TEST_CASE("the server tells a user that nobody can read a message") {
     Fixture f;
     f.observer.open = false;
@@ -306,15 +412,19 @@ TEST_CASE("the server tells a user that nobody can read a message") {
     CHECK(contains(client.chats.list()[0], "SolidVNC Server: Nobody can read this message now."));
 }
 
-TEST_CASE("a user without the permission cannot chat") {
+TEST_CASE("a user without the permissions cannot chat and hears no sound") {
     ServerSettings settings;
     settings.permissions = "alice:view";
     Fixture f(settings);
+    f.platform.playing = true;
     Client client(f.port());
     REQUIRE(client.seesDesktop());
     CHECK_FALSE(client.session().sendChat("hello"));
-    CHECK_FALSE(f.server().guests()[0].chat);
+    CHECK(f.server().guests()[0].features == solidvnc::Feature::None);
     CHECK_THROWS_AS(f.server().chat("hello"), NotAvailable);
+    CHECK_THROWS_AS(f.server().sendFiles(0, {{"/file", "file"}}), NotAvailable);
+    CHECK(client.session().files()->offer({"file", 1, 0}) == 0);
+    CHECK(f.platform.steps.list().empty());
 }
 
 TEST_CASE("the window sees the users and can disconnect one") {

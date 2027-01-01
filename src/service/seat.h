@@ -23,6 +23,7 @@ public:
 struct StartedHelper {
     std::unique_ptr<HelperProcess> process;
     std::unique_ptr<Stream> stream;
+    std::string owner;  ///< The account of the helper. It is empty if this is not a person, for example on the logon screen.
 };
 
 /** What the helper must do so that a user can use the computer after the sign-in. */

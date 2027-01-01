@@ -50,6 +50,8 @@ public:
      */
     void send(ControlMessage message) {
         const std::scoped_lock lock(mutex_);
+        // Only the newest list of the transfers is necessary.
+        if (message.type == "transfers") std::erase_if(messages_, [](const ControlMessage& old) { return old.type == "transfers"; });
         // The other side does not read. It can connect again.
         if (messages_.size() >= kMaxWaiting) ended_ = true;
         else messages_.push_back(std::move(message));
@@ -65,11 +67,11 @@ public:
     }
 
     /**
-     * Send a chat message, if this is a window of the person at the computer.
+     * Send a private message, if this is a window of the person at the computer.
      * @param message  The message.
      * @return False if it is not.
      */
-    bool chat(const ControlMessage& message) {
+    bool sendPrivate(const ControlMessage& message) {
         if (ended_ || !watches_ || !target_.atComputer(login_)) return false;
         send(message);
         return true;
@@ -104,6 +106,32 @@ private:
     }
 
     /**
+     * Get the number of a user.
+     * @param request  The request.
+     */
+    static int guestNumber(const ControlMessage& request) {
+        const std::string guest = request.value("guest");
+        int number = 0;
+        const auto [end, error] = std::from_chars(guest.data(), guest.data() + guest.size(), number);
+        if (error != std::errc{} || end != guest.data() + guest.size()) throw std::runtime_error("The number is not correct.");
+        return number;
+    }
+
+    /**
+     * Get the files of the request "send-files".
+     * @param request  The request.
+     * @return The path and the name of each file.
+     */
+    static std::vector<std::pair<std::string, std::string>> filesOf(const ControlMessage& request) {
+        const std::vector<std::string> paths = request.all("path");
+        const std::vector<std::string> names = request.all("name");
+        if (paths.size() != names.size()) throw std::runtime_error("Each file must have a path and a name.");
+        std::vector<std::pair<std::string, std::string>> files;
+        for (std::size_t i = 0; i < paths.size(); ++i) files.emplace_back(paths[i], names[i]);
+        return files;
+    }
+
+    /**
      * Answer one request.
      * @param request  The request.
      */
@@ -114,21 +142,18 @@ private:
         }
         if (request.type == "state") return send(target_.state());
         if (request.type == "settings") return send(target_.settings());
-        if (request.type == "chat") {
-            // An administrator can change the server, but must not write for a different person.
-            if (!target_.atComputer(login_)) throw std::runtime_error("Only the person at the computer can chat.");
-            target_.chat(chatText(request));
+        if (request.type == "chat" || request.type == "send-files") {
+            // An administrator can change the server, but must not write for a different person or use the files.
+            if (!target_.atComputer(login_)) throw std::runtime_error("Only the person at the computer can do this.");
+            if (request.type == "chat") target_.chat(chatText(request));
+            else target_.sendFiles(guestNumber(request), filesOf(request));
             return send({"done", {}});
         }
         if (!administrator_) throw std::runtime_error("Only an administrator can change the server.");
         if (request.type == "change") {
             target_.change(request);
         } else if (request.type == "disconnect") {
-            const std::string guest = request.value("guest");
-            int number = 0;
-            const auto [end, error] = std::from_chars(guest.data(), guest.data() + guest.size(), number);
-            if (error != std::errc{} || end != guest.data() + guest.size()) throw std::runtime_error("The number is not correct.");
-            target_.disconnect(number);
+            target_.disconnect(guestNumber(request));
         } else if (request.type == "stop") {
             target_.stop();
         } else {
@@ -221,8 +246,12 @@ void ControlServer::tell(const std::string& text) {
 bool ControlServer::chat(const std::string& text, const std::string& sender) {
     const ControlMessage message = makeChat(text, sender);
     bool sent = false;
-    forEach([&](Connection& connection) { sent = connection.chat(message) || sent; });
+    forEach([&](Connection& connection) { sent = connection.sendPrivate(message) || sent; });
     return sent;
+}
+
+void ControlServer::showTransfers(const ControlMessage& transfers) {
+    forEach([&](Connection& connection) { connection.sendPrivate(transfers); });
 }
 
 }  // namespace solidvnc::server
