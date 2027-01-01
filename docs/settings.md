@@ -26,6 +26,10 @@ An organization can lock the settings of many computers. Refer to
 | `video` | `on` | Send the video on the screen as H.264, if this computer and the client have the functions. Refer to [Video](video.md). |
 | `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
+| `radius-server` | empty | The address of a RADIUS server that examines each user after the password. Empty is off. Refer to [RADIUS](access.md#radius). |
+| `radius-secret` | empty | The common secret of this computer and the RADIUS server. Only an administrator can see it. |
+| `radius-seconds` | `60` | The time for the answer of the RADIUS server, from 5 to 300 seconds. Then the server refuses the user. |
+| `radius-ask` | `off` | Ask the user for a code, and send it to the RADIUS server. Off sends the password. |
 | `gateway` | empty | The address of a SolidVNC gateway. Clients can then connect with a code. Empty is off. Refer to [Connect with a code](gateway.md). |
 | `gateway-key` | empty | The access key of the gateway, if it has one. Only an administrator can see it. |
 | `gateway-signature` | empty | The signature of the gateway that an administrator accepted. |

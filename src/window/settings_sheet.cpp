@@ -212,6 +212,11 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                           {IDC_OWN_DESKTOP, "own-desktop"},
                           {IDC_DESKTOP_SIZE, "desktop-size"}});
     SettingsPage gateway(IDD_GATEWAY_PAGE, values, {{IDC_GATEWAY, "gateway"}, {IDC_GATEWAY_KEY, "gateway-key"}});
+    SettingsPage secondFactor(IDD_SECOND_FACTOR_PAGE, values,
+                              {{IDC_RADIUS_SERVER, "radius-server"},
+                               {IDC_RADIUS_SECRET, "radius-secret"},
+                               {IDC_RADIUS_SECONDS, "radius-seconds"},
+                               {IDC_RADIUS_ASK, "radius-ask"}});
     CPropertySheet sheet(values.managed() ? _T("SolidVNC Server settings (some are locked)")
                                           : _T("SolidVNC Server settings"), parent);
     // There is no help, thus Windows must not show its button.
@@ -220,7 +225,7 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
     for (CPropertyPage* page : {static_cast<CPropertyPage*>(&connections), static_cast<CPropertyPage*>(&users),
                                 static_cast<CPropertyPage*>(&signIn),
                                 static_cast<CPropertyPage*>(&privacy), static_cast<CPropertyPage*>(&desktop),
-                                static_cast<CPropertyPage*>(&gateway)}) {
+                                static_cast<CPropertyPage*>(&gateway), static_cast<CPropertyPage*>(&secondFactor)}) {
         page->m_psp.dwFlags &= ~static_cast<DWORD>(PSP_HASHELP);
         sheet.AddPage(page);
     }

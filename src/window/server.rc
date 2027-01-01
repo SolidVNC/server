@@ -189,6 +189,24 @@ BEGIN
   LTEXT "After a change of the address, the window shows the signature of the gateway. The server uses the gateway only after you accept it.", -1, 7, 114, 236, 28
 END
 
+IDD_SECOND_FACTOR_PAGE DIALOGEX 0, 0, 270, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "RADIUS"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  LTEXT "After the password, the server can ask a RADIUS server of your organization about each user. This server can then ask the user for a code, or send a question to a telephone.", -1, 7, 8, 236, 28
+  LTEXT "&Address:", -1, 7, 44, 70, 10
+  EDITTEXT IDC_RADIUS_SERVER, 80, 42, 163, 13, ES_AUTOHSCROLL
+  LTEXT "If the field is empty, the password is sufficient.", -1, 80, 58, 163, 10
+  LTEXT "Common &secret:", -1, 7, 78, 70, 10
+  EDITTEXT IDC_RADIUS_SECRET, 80, 76, 163, 13, ES_AUTOHSCROLL
+  LTEXT "&Time to answer:", -1, 7, 96, 70, 10
+  EDITTEXT IDC_RADIUS_SECONDS, 80, 94, 32, 13, ES_AUTOHSCROLL | ES_NUMBER
+  LTEXT "seconds", -1, 117, 96, 60, 10
+  AUTOCHECKBOX "Ask for a &code, and do not send the password", IDC_RADIUS_ASK, 7, 116, 236, 10
+  LTEXT "Single sign-on does not use this server, because the account service can ask for a code itself.", -1, 7, 136, 236, 20
+END
+
 IDD_CHAT DIALOGEX 0, 0, 240, 176
 STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN
 CAPTION "SolidVNC Server chat"

@@ -85,7 +85,7 @@ jobs:
             lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
             miniupnpd-nftables nftables iproute2 xxd slapd ldap-utils nslcd libnss-ldapd libpam-ldapd \
             libpam-oath oathtool krb5-kdc krb5-admin-server krb5-user \
-            cups cups-filters poppler-utils x11-xserver-utils
+            freeradius cups cups-filters poppler-utils x11-xserver-utils
           sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
@@ -101,6 +101,8 @@ jobs:
         run: sudo -E tests/rigs/directory.sh build
       - name: Sign in with Kerberos
         run: sudo -E tests/rigs/single_sign_on.sh build
+      - name: Sign in with a RADIUS server
+        run: sudo -E tests/rigs/radius.sh build
       - name: Print at a client
         run: sudo -E tests/rigs/printing.sh build
       - name: Give two users own desktops

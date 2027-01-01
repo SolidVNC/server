@@ -7,6 +7,7 @@
 
 #include "access_list.h"
 #include "address_rules.h"
+#include "radius.h"
 #include "solidvnc/p2p/gateway.h"
 #include "text.h"
 
@@ -53,6 +54,24 @@ SettingError wrongValue(const SettingInfo& info, const std::string& expected) {
     return SettingError(std::string("The setting \"") + info.name + "\" must be " + expected + ".");
 }
 
+/**
+ * Read the address of a different computer.
+ * @param setting  The name of the setting, for the error.
+ * @param text     The value.
+ * @param port     The standard port.
+ * @throws SettingError  The text is not correct.
+ */
+Endpoint parseAddress(const std::string& setting, const std::string& text, std::uint16_t port) {
+    try {
+        Endpoint address = parseEndpoint(text, port);
+        if (!address.host.empty()) return address;
+    } catch (const std::invalid_argument&) {
+        // The message below is better for a setting.
+    }
+    throw SettingError("The setting \"" + setting + "\" must be an address, for example " + setting.substr(0, setting.find('-')) +
+                       ".example.com.");
+}
+
 }  // namespace
 
 const std::vector<SettingInfo>& settingTable() {
@@ -88,6 +107,10 @@ const std::vector<SettingInfo>& settingTable() {
         {"openid-issuer", &S::openIdIssuer, "The https address of the account service for OpenID Connect. Empty is off."},
         {"openid-client", &S::openIdClient, "The client ID of SolidVNC at the account service."},
         {"openid-secret", &S::openIdSecret, "The client secret, if the account service gives one. All clients can read it."},
+        {"radius-server", &S::radiusServer, "The address of a RADIUS server that examines each user after the password. Empty is off."},
+        {"radius-secret", &S::radiusSecret, "The common secret of this computer and the RADIUS server.", 0, 0, true},
+        {"radius-seconds", &S::radiusSeconds, "The time for the answer of the RADIUS server. Then the server refuses.", 5, 300},
+        {"radius-ask", &S::radiusAsk, "Ask the user for a code, and send it to the RADIUS server. Off sends the password."},
         {"gateway", &S::gateway, "The address of a SolidVNC gateway. Clients can then connect with a code. Empty is off."},
         {"gateway-key", &S::gatewayKey, "The access key of the gateway, if it needs one.", 0, 0, true},
         {"gateway-signature", &S::gatewaySignature, "The signature of the gateway that you accepted."},
@@ -158,6 +181,7 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
         throw SettingError("The setting \"openid-issuer\" must start with https://.");
     }
     static_cast<void>(parseDesktopSize(changed.desktopSize));
+    if (!changed.radiusServer.empty()) static_cast<void>(parseRadiusServer(changed.radiusServer));
     if (!changed.gateway.empty()) static_cast<void>(parseGateway(changed.gateway));
     settings = std::move(changed);
 }
@@ -188,14 +212,10 @@ std::string getSetting(const ServerSettings& settings, std::string_view name) {
 }
 
 Endpoint parseGateway(const std::string& text) {
-    try {
-        Endpoint address = parseEndpoint(text, p2p::kGatewayPort);
-        if (!address.host.empty()) return address;
-    } catch (const std::invalid_argument&) {
-        // The message below is better for this setting.
-    }
-    throw SettingError("The setting \"gateway\" must be an address, for example gateway.example.com.");
+    return parseAddress("gateway", text, p2p::kGatewayPort);
 }
+
+Endpoint parseRadiusServer(const std::string& text) { return parseAddress("radius-server", text, radius::kPort); }
 
 DesktopSize parseDesktopSize(std::string_view text) {
     constexpr int kMinimum = 320;
