@@ -263,7 +263,14 @@ public:
     StreamCapture(std::string name, std::shared_ptr<DesktopSession> session, std::shared_ptr<PointerStore> pointer)
         : JoinedCapture(std::move(name)), session_(std::move(session)), pointer_(std::move(pointer)) {}
 
+    ~StreamCapture() override {
+        clear();
+        session_->rest();
+    }
+
     void open() override {
+        hasPicture_ = false;
+        openTime_ = Clock::now();
         clear();
         sources_.clear();
         sizes_.clear();
@@ -286,7 +293,10 @@ public:
     bool grab(Image& image, std::chrono::milliseconds timeout) override {
         arrange();
         try {
-            return JoinedCapture::grab(image, timeout);
+            const bool changed = JoinedCapture::grab(image, timeout);
+            hasPicture_ = hasPicture_ || changed;
+            if (!hasPicture_ && Clock::now() > openTime_ + silence_ && session_->opensWithoutQuestion()) startAgain();
+            return changed;
         } catch (const std::exception&) {
             // The next open() asks the desktop for the monitors that it has then.
             session_->close();
@@ -298,6 +308,18 @@ public:
     std::string detail() const override { return session_->permission(); }
 
 private:
+    using Clock = std::chrono::steady_clock;
+
+    /**
+     * Get new streams, because PipeWire sometimes does not deliver the pictures of an old one. Wait longer before the
+     * next time, because a desktop can also have no picture.
+     */
+    void startAgain() {
+        session_->close();
+        open();
+        silence_ *= 2;
+    }
+
     /**
      * Calculate the positions again, if a size changed.
      * @return True if all sizes are known.
@@ -316,6 +338,9 @@ private:
     std::shared_ptr<PointerStore> pointer_;
     std::vector<const StreamSource*> sources_;  ///< The base class owns them.
     std::vector<Point> sizes_;
+    bool hasPicture_ = false;  ///< There was a picture since open().
+    Clock::time_point openTime_;
+    Clock::duration silence_ = std::chrono::seconds(1);  ///< The time without a first picture, before new streams.
 };
 
 }  // namespace
