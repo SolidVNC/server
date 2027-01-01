@@ -22,6 +22,9 @@ computer can print on the printer of the user. You select what each user can
 do. The server can also record a session, and the connected users then see
 that.
 
+With a SolidVNC gateway, a user can connect from a different network with only a
+code and the usual sign-in.
+
 On Linux, the server can also give each user an own desktop. Each user signs
 in, works alone, and finds the open programs again at the next connection.
 
@@ -47,6 +50,7 @@ changes after each improvement, and it is not a finished release.
 - [What each system permits](docs/screen-sharing.md)
 - [Who can connect](docs/access.md)
 - [How to connect from the internet](docs/router.md)
+- [How to connect with a code](docs/gateway.md)
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
 - [How to give each user an own desktop](docs/own-desktops.md)

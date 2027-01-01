@@ -23,8 +23,11 @@ public:
     /** Get the state, as a message with the type "state". */
     virtual ControlMessage state() = 0;
 
-    /** Get the settings, as a message with the type "settings". */
-    virtual ControlMessage settings() = 0;
+    /**
+     * Get the settings, as a message with the type "settings".
+     * @param administrator  False to hide the secret values.
+     */
+    virtual ControlMessage settings(bool administrator) = 0;
 
     /**
      * Change some settings.
@@ -60,6 +63,13 @@ public:
      * @throws std::exception  Nobody is connected.
      */
     virtual void record(bool on) = 0;
+
+    /**
+     * Ask the gateway for a new one-time code, or remove the current one.
+     * @param on  True for a new code. The state gives it later.
+     * @throws std::exception  There is no connection to a gateway.
+     */
+    virtual void useOneTimeCode(bool on) = 0;
 
     /**
      * Tell if a user is the person at the computer. Only this person can chat and send files.

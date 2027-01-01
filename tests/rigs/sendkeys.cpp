@@ -22,6 +22,7 @@
 #include "solidvnc/files/file_exchange.h"
 #include "solidvnc/base/files.h"
 #include "solidvnc/files/local_files.h"
+#include "solidvnc/p2p/gateway.h"
 #include "solidvnc/print/page_images.h"
 #include "solidvnc/rfb/client_session.h"
 #include "solidvnc/sso/kerberos.h"
@@ -262,6 +263,20 @@ void perform(rfb::ClientSession& session, Listener& listener, std::string_view s
     press(session, keys);
 }
 
+/**
+ * Connect to the server. The variable PROBE_GATEWAY gives the address of a gateway.
+ * @param server  The address of the server, or its code at the gateway.
+ */
+std::unique_ptr<Stream> connect(const std::string& server) {
+    const char* gateway = std::getenv("PROBE_GATEWAY");
+    if (!gateway) return TcpStream::connect(parseEndpoint(server));
+    p2p::GatewayOptions options;
+    options.gateway = parseEndpoint(gateway, p2p::kGatewayPort);
+    if (const char* key = std::getenv("PROBE_GATEWAY_KEY")) options.accessKey = key;
+    options.trust = [](const ServerIdentity&) { return true; };  // This is only a test.
+    return p2p::GatewayClient(std::move(options)).connect(server);
+}
+
 }  // namespace
 
 /**
@@ -279,7 +294,7 @@ int main(int count, char** arguments) {
         Listener listener;
         rfb::ClientOptions options;
         options.features = Feature::Chat | Feature::Sound | Feature::FilesToServer | Feature::FilesToClient | Feature::Printing;
-        rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, options);
+        rfb::ClientSession session(connect(arguments[1]), listener, options);
         listener.useFiles(session);
         SessionResult result;
         std::thread thread([&] { result = session.run(); });

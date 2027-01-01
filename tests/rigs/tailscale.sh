@@ -20,20 +20,7 @@ control=11.0.0.1
 # The networks of the test have no web proxy.
 export NO_PROXY=${NO_PROXY:+$NO_PROXY,}$control no_proxy=${no_proxy:+$no_proxy,}$control
 
-add_networks internet router home router2 office
-in_network internet ip link add net type bridge
-in_network internet ip address add $control/24 dev net
-in_network internet ip link set net up
-connect router wan 11.0.0.5/24 internet port1 0.0.0.0/32
-connect router2 wan 11.0.0.6/24 internet port2 0.0.0.0/32
-in_network internet ip link set port1 master net
-in_network internet ip link set port2 master net
-connect router lan 192.168.77.1/24 home eth0 192.168.77.2/24
-connect router2 lan 192.168.78.1/24 office eth0 192.168.78.2/24
-in_network home ip route add default via 192.168.77.1
-in_network office ip route add default via 192.168.78.1
-make_router router
-make_router router2
+make_two_homes $control
 start_screen 97
 
 # The relay of Tailscale needs a certificate.

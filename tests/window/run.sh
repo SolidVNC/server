@@ -4,6 +4,7 @@
 # Operate the settings window on Linux, with a server in user mode.
 #   $1  The directory with solidvnc-server and solidvnc-server-window.
 #   $2  The directory for the screenshots.
+# The program solidvnc-gateway must be in the path.
 # PROBE_PASSWORD gives the password of the current user, for the chat and the files.
 set -euo pipefail
 programs=$(cd "$1" && pwd)
@@ -152,6 +153,33 @@ import -window root "$pictures/recording.png"
 wait "$client"
 has_recording() { tail -qc 8 "$SOLIDVNC_CONFIG_DIR"/recordings/* | grep -q SVNCEND; }
 wait_for "The recording did not end with the session." has_recording
+
+echo "Use a gateway"
+echo 'a secret key' >"$bar/access-key"
+mkdir "$bar/gateway"
+solidvnc-gateway -data "$bar/gateway" -listen 127.0.0.1:5994 -access-key-file "$bar/access-key" >"$bar/gateway.log" 2>&1 & jobs+=($!)
+click 'SolidVNC Server' 585 43
+xdotool key s
+wait_for "The settings did not open." xdotool search --onlyvisible --name "^$settings\$"
+sleep 1
+click "$settings" 302 43
+click "$settings" 183 131
+xdotool type '127.0.0.1::5994'
+xdotool key Tab
+xdotool type 'a secret key'
+import -window root "$pictures/gateway-settings.png"
+click "$settings" 275 343
+wait_for "The server did not find the gateway." has_state 'new-gateway-signature = .*'
+sleep 1
+import -window root "$pictures/gateway-question.png"
+if has_state 'code = .*'; then fail "The server used a gateway that nobody accepted."; fi
+xdotool key y
+wait_for "The server has no code." has_state 'code = .*'
+click 'SolidVNC Server' 585 43
+xdotool key t
+wait_for "The server has no code for one connection." has_state 'one-time-code = .*'
+sleep 1
+import -window root "$pictures/gateway.png"
 
 echo "Stop the server"
 kill "${jobs[1]}"

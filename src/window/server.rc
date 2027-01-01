@@ -22,6 +22,8 @@ BEGIN
     MENUITEM "&Settings...", ID_SERVER_SETTINGS
     MENUITEM "C&hat...", ID_SERVER_CHAT
     MENUITEM "Send &files...", ID_SERVER_SEND_FILES
+    MENUITEM "Get a one-&time code", ID_SERVER_CODE
+    MENUITEM "Accept the &gateway...", ID_SERVER_GATEWAY
     MENUITEM "&Record the session", ID_SERVER_RECORD
     MENUITEM "&Disconnect all users", ID_SERVER_DISCONNECT
     MENUITEM SEPARATOR
@@ -169,6 +171,21 @@ BEGIN
   AUTOCHECKBOX "&Give each user an own desktop", IDC_OWN_DESKTOP, 15, 94, 220, 10
   LTEXT "Si&ze of a new desktop:", -1, 15, 112, 84, 10
   EDITTEXT IDC_DESKTOP_SIZE, 102, 110, 60, 13, ES_AUTOHSCROLL
+END
+
+IDD_GATEWAY_PAGE DIALOGEX 0, 0, 250, 176
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION | WS_DISABLED
+CAPTION "Gateway"
+FONT 8, "MS Shell Dlg"
+BEGIN
+  LTEXT "With a gateway, a client can connect with a code, also through the routers of two networks. The encryption and the sign-in stay the same.", -1, 7, 8, 236, 28
+  LTEXT "&Address:", -1, 7, 44, 70, 10
+  EDITTEXT IDC_GATEWAY, 80, 42, 163, 13, ES_AUTOHSCROLL
+  LTEXT "If the field is empty, the server uses no gateway.", -1, 80, 58, 163, 10
+  LTEXT "Access &key:", -1, 7, 78, 70, 10
+  EDITTEXT IDC_GATEWAY_KEY, 80, 76, 163, 13, ES_AUTOHSCROLL
+  LTEXT "Only some gateways have a key.", -1, 80, 92, 163, 10
+  LTEXT "After a change of the address, the window shows the signature of the gateway. The server uses the gateway only after you accept it.", -1, 7, 114, 236, 28
 END
 
 IDD_CHAT DIALOGEX 0, 0, 240, 176

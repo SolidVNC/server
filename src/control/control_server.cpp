@@ -141,7 +141,7 @@ private:
             return stateChanged();
         }
         if (request.type == "state") return send(target_.state());
-        if (request.type == "settings") return send(target_.settings());
+        if (request.type == "settings") return send(target_.settings(administrator_));
         if (request.type == "chat" || request.type == "send-files") {
             // An administrator can change the server, but must not write for a different person or use the files.
             if (!target_.atComputer(login_)) throw std::runtime_error("Only the person at the computer can do this.");
@@ -156,6 +156,8 @@ private:
             target_.disconnect(guestNumber(request));
         } else if (request.type == "record") {
             target_.record(request.value("on") == "on");
+        } else if (request.type == "one-time-code") {
+            target_.useOneTimeCode(request.value("on") == "on");
         } else if (request.type == "stop") {
             target_.stop();
         } else {

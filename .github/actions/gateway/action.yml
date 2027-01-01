@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+name: Install the gateway
+description: Builds solidvnc-gateway from a fixed version, and adds it to the path.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      id: cache
+      with:
+        path: ~/gateway
+        key: gateway-b30987fd513559d283476bc00fd62ce194b034af
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GOTOOLCHAIN: auto
+      run: |
+        source=$(mktemp -d)
+        git -C "$source" init -q
+        git -C "$source" fetch -q --depth 1 https://github.com/SolidVNC/gateway b30987fd513559d283476bc00fd62ce194b034af
+        git -C "$source" checkout -q FETCH_HEAD
+        mkdir -p ~/gateway
+        cd "$source" && go build -o ~/gateway/solidvnc-gateway ./cmd/solidvnc-gateway
+    - shell: bash
+      run: echo "$HOME/gateway" >>"$GITHUB_PATH"

@@ -19,7 +19,7 @@ public:
     ControlMessage state() override {
         return {"state", {{"condition", connected ? "connected" : "ready"}, {"address", "192.0.2.1"}, {"address", "192.0.2.2"}}};
     }
-    ControlMessage settings() override { return {"settings", {{"port", port()}}}; }
+    ControlMessage settings(bool) override { return {"settings", {{"port", port()}}}; }
     void change(const ControlMessage& change) override {
         if (change.value("port") == "0") throw std::runtime_error("The port is not correct.");
         const std::scoped_lock lock(mutex_);
@@ -28,6 +28,7 @@ public:
     void disconnect(int guest) override { disconnected = guest; }
     void stop() override { stopped = true; }
     void record(bool on) override { recorded = on; }
+    void useOneTimeCode(bool on) override { hasCode = on; }
     void chat(const std::string& text) override {
         const std::scoped_lock lock(mutex_);
         chat_ = text;
@@ -54,6 +55,7 @@ public:
     std::atomic<int> disconnected{-1};
     std::atomic<bool> stopped{false};
     std::atomic<bool> recorded{false};
+    std::atomic<bool> hasCode{false};
     std::atomic<bool> present{true};
 
 private:

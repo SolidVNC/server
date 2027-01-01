@@ -189,6 +189,15 @@ foreach ($format in 'pdf', 'images') {
             Format-List TimeCreated, Id, Message | Out-Host
     }
     Confirm-That ($null -ne $printer) 'The user does not add a printer.'
+    # Windows shows the printer a short time before the driver gives its settings. No program can print before that.
+    Add-Type -AssemblyName System.Drawing
+    foreach ($i in 1..150) {
+        $printerSettings = [System.Drawing.Printing.PrinterSettings]@{ PrinterName = $printer.Name }
+        if ($printerSettings.IsValid) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Host "Windows needed $(((Get-Date) - $start).TotalSeconds) seconds for the settings of the printer."
+    Confirm-That $printerSettings.IsValid 'The settings of the printer are not valid.'
     'The first line of the document' | Out-Printer -Name $printer.Name
     $client.WaitForExit()
     Get-PrintJob -PrinterName $printer.Name -ErrorAction SilentlyContinue | Format-List Id, DocumentName, JobStatus | Out-Host
