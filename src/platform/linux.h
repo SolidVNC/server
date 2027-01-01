@@ -10,6 +10,7 @@ namespace solidvnc::server {
 /** The functions that are the same for all Linux desktops. */
 class LinuxPlatform : public Platform {
 public:
+    std::unique_ptr<SoundCapture> soundCapture() override;
     void lock() override;
     void logOff() override;
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override;

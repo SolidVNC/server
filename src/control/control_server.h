@@ -47,7 +47,15 @@ public:
     virtual void chat(const std::string& text) = 0;
 
     /**
-     * Tell if a user is the person at the computer. Only this person can chat.
+     * Send files of the person at the computer. The function does not wait for the disk.
+     * @param guest  The number of a user, or 0 for all users who can get files.
+     * @param files  The path of each file, and its name for the other computer.
+     * @throws std::exception  Nobody can get them.
+     */
+    virtual void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) = 0;
+
+    /**
+     * Tell if a user is the person at the computer. Only this person can chat and send files.
      * @param login  The user, from LocalConnection.
      */
     virtual bool atComputer(std::uint32_t login) = 0;
@@ -93,6 +101,12 @@ public:
      * @return False if there is no such window.
      */
     bool chat(const std::string& text, const std::string& sender);
+
+    /**
+     * Show the file transfers in the windows of the person at the computer. The function does not wait.
+     * @param transfers  The message "transfers".
+     */
+    void showTransfers(const ControlMessage& transfers);
 
 private:
     class Connection;

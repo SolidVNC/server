@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, and look at the picture. The script needs Xvfb, xterm,
-# xclip and xrandr.
+# computer, type a text, look at the picture and hear the sound. The script needs
+# Xvfb, xterm, xclip, xrandr, python3, pulseaudio and paplay.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -36,8 +36,16 @@ Xvfb "$DISPLAY" -screen 0 800x600x24 -ac -noreset >/dev/null 2>&1 & programs+=($
 for _ in {1..50}; do [ -S /tmp/.X11-unix/X95 ] && break; sleep 0.1; done
 xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 
-setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups \
-  env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
+# Start a program as the user.
+#   $@  The command.
+as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env HOME="$work/settings" "$@"; }
+
+# The sound goes to a device without hardware.
+export PULSE_SERVER=unix:$work/settings/pulse
+as_user pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --load=module-null-sink \
+  --load="module-native-protocol-unix socket=$work/settings/pulse auth-anonymous=1" >"$work/pulse" 2>&1 & programs+=($!)
+
+as_user env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
   >"$work/log" 2>&1 & programs+=($!)
 server=$!
 for _ in {1..50}; do grep -qs ' started ' "$work/log" && break; sleep 0.1; done
@@ -56,6 +64,17 @@ tail -c +16 "$work/picture.ppm" | od -An -v -tx1 -w3 | sort -u | grep -q 'ff ff 
 "$build/sendkeys" 127.0.0.1::$port move=700,500 wait=500 pointer | tee "$work/desktop"
 grep -q '#' "$work/terminal" && grep -q '#' "$work/desktop" || fail 'The client did not get the shape of the pointer.'
 if cmp -s "$work/terminal" "$work/desktop"; then fail 'The shape of the pointer did not change.'; fi
+
+# Play a tone of 440 Hz.
+python3 -c "
+import math, sys, wave
+with wave.open(sys.argv[1], 'wb') as file:
+    file.setparams((1, 2, 44100, 0, 'NONE', ''))
+    file.writeframes(b''.join(int(9000 * math.sin(i * 440 * 2 * math.pi / 44100)).to_bytes(2, 'little', signed=True) for i in range(5 * 44100)))
+" "$work/settings/tone.wav"
+(as_user paplay "$work/settings/tone.wav") & programs+=($!)
+"$build/sendkeys" 127.0.0.1::$port wait=2000 sound | tee "$work/sound"
+grep -Eq 'sound: [12]\.[0-9] seconds, 4[34][0-9] Hz' "$work/sound" || fail "The client did not hear the tone. $(cat "$work/pulse")"
 
 # The text must stay on the clipboard after the user left.
 "$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"

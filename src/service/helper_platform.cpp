@@ -7,6 +7,7 @@
 #include <thread>
 #include <utility>
 
+#include "file_messages.h"
 #include "helper_channel.h"
 #include "solidvnc/base/error.h"
 
@@ -41,11 +42,11 @@ class HelperPlatform::Link {
 public:
     /**
      * Start to receive.
-     * @param stream   The connection.
-     * @param problem  Receives the problems of the helper.
+     * @param stream    The connection.
+     * @param platform  Gets the problems of the helper, and the results for files.
      */
-    Link(std::unique_ptr<Stream> stream, const Problem& problem)
-        : channel_(std::move(stream)), problem_(problem), thread_([this] { receive(); }) {}
+    Link(std::unique_ptr<Stream> stream, HelperPlatform& platform)
+        : channel_(std::move(stream)), platform_(platform), thread_([this] { receive(); }) {}
 
     ~Link() {
         close();
@@ -120,6 +121,9 @@ public:
         return std::exchange(clipboard_, std::nullopt);
     }
 
+    /** Get the sound. */
+    SoundBuffer& sound() { return sound_; }
+
     /** Get the new shape of the pointer, one time. */
     std::optional<PointerShape> takePointer() {
         const std::scoped_lock lock(mutex_);
@@ -155,9 +159,11 @@ private:
      */
     void use(Frame& frame) {
         if (frame.type() == Message::Problem) {
-            if (problem_) problem_(frame.text());
+            if (platform_.problem_) platform_.problem_(frame.text());
             return;
         }
+        if (frame.type() == Message::Sound) return sound_.add(readSound(frame));
+        if (isFileResult(frame.type())) return platform_.useFiles(frame);
         {
             const std::scoped_lock lock(mutex_);
             switch (frame.type()) {
@@ -185,6 +191,19 @@ private:
     static Answer readAnswer(Frame& frame) {
         const auto outcome = static_cast<Outcome>(frame.u8());
         return {outcome, frame.text()};
+    }
+
+    /**
+     * Read sound.
+     * @param frame  The message.
+     */
+    static SoundSamples readSound(Frame& frame) {
+        constexpr std::size_t kFrame = SoundCapture::kChannels * sizeof(std::int16_t);
+        if (frame.left() % kFrame != 0) throw ProtocolError("The sound of the helper is not correct.");
+        SoundSamples samples(frame.left() / sizeof(std::int16_t));
+        const auto data = frame.take(frame.left());
+        if (!data.empty()) std::memcpy(samples.data(), data.data(), data.size());
+        return samples;
     }
 
     /**
@@ -253,7 +272,7 @@ private:
     }
 
     Channel channel_;
-    const Problem problem_;
+    HelperPlatform& platform_;
     std::mutex mutex_;  ///< Protects all of the values below.
     std::condition_variable changed_;
     std::uint32_t lastRequest_ = 0;
@@ -263,6 +282,7 @@ private:
     std::optional<std::string> clipboard_;
     std::optional<PointerShape> pointer_;
     bool ended_ = false;
+    SoundBuffer sound_;  ///< It has its own mutex.
     std::thread thread_;  ///< The last member, because it uses all of the others.
 };
 
@@ -416,8 +436,10 @@ private:
 class HelperPlatform::RemotePointer : public PointerWatch {
 public:
     /** @param platform  The computer. */
-    explicit RemotePointer(HelperPlatform& platform) : platform_(platform) { select(true); }
-    ~RemotePointer() override { select(false); }
+    explicit RemotePointer(HelperPlatform& platform) : platform_(platform) {
+        platform_.select(platform_.usesPointer_, true, Action::OpenPointer);
+    }
+    ~RemotePointer() override { platform_.select(platform_.usesPointer_, false, Action::ClosePointer); }
 
 protected:
     std::optional<PointerShape> read() override {
@@ -426,26 +448,97 @@ protected:
     }
 
 private:
+    HelperPlatform& platform_;
+};
+
+/** Records the sound through the helper. */
+class HelperPlatform::RemoteSound : public SoundCapture {
+public:
+    /** @param platform  The computer. */
+    explicit RemoteSound(HelperPlatform& platform) : platform_(platform) {
+        platform_.select(platform_.usesSound_, true, Action::OpenSound);
+    }
+    ~RemoteSound() override { platform_.select(platform_.usesSound_, false, Action::CloseSound); }
+
+    SoundSamples read() override {
+        constexpr auto kWait = 100ms;
+        if (const auto link = platform_.linkIfAny()) return link->sound().take(kWait);
+        std::this_thread::sleep_for(kWait);
+        return {};
+    }
+
+private:
+    HelperPlatform& platform_;
+};
+
+/** Uses the files of the person through the helper. */
+class HelperPlatform::RemoteFiles : public FileDesk {
+public:
+    /** @param platform  The computer. */
+    explicit RemoteFiles(HelperPlatform& platform) : platform_(platform) {}
+    ~RemoteFiles() override {
+        const std::scoped_lock lock(platform_.filesMutex_);
+        platform_.files_ = nullptr;
+    }
+
+    void start(FileDeskListener& listener) override {
+        const std::scoped_lock lock(platform_.filesMutex_);
+        platform_.files_ = &listener;
+        platform_.tellOwner();
+    }
+
+    void receive(DeskNumber number, const FileInfo& info, const std::string& source) override {
+        send([&](FileDeskSender desk) { desk.receive(number, info, source); });
+    }
+    void write(DeskNumber number, FileBlock data) override {
+        send([&](FileDeskSender desk) { desk.write(number, data); });
+    }
+    void finish(DeskNumber number) override {
+        send([&](FileDeskSender desk) { desk.finish(number); });
+    }
+    void open(DeskNumber number, const std::string& path) override {
+        send([&](FileDeskSender desk) { desk.open(number, path); });
+    }
+    void read(DeskNumber number, std::uint64_t position, std::size_t count) override {
+        send([&](FileDeskSender desk) { desk.read(number, position, count); });
+    }
+    void close(DeskNumber number, bool keepPart) override {
+        send([&](FileDeskSender desk) { desk.close(number, keepPart); });
+    }
+
+private:
     /**
-     * Start or stop the work of this helper and of the next helpers.
-     * @param active  True to start.
+     * Send work to the helper. Without a person, nobody owns the files, and the work has no effect.
+     * @param action  Sends the work.
      */
-    void select(bool active) {
-        const std::scoped_lock lock(platform_.mutex_);
-        platform_.usesPointer_ = active;
-        if (platform_.link_) platform_.link_->order(0, active ? Action::OpenPointer : Action::ClosePointer);
+    template <typename Work>
+    void send(Work action) {
+        std::shared_ptr<Link> link;
+        {
+            const std::scoped_lock lock(platform_.mutex_);
+            if (!platform_.owner_.empty()) link = platform_.link_;
+        }
+        if (link) action(FileDeskSender(link->channel()));
     }
 
     HelperPlatform& platform_;
 };
+
+std::unique_ptr<FileDesk> HelperPlatform::fileDesk() { return std::make_unique<RemoteFiles>(*this); }
+
+void HelperPlatform::select(bool& use, bool active, Action action) {
+    const std::scoped_lock lock(mutex_);
+    use = active;
+    if (link_) link_->order(0, action);
+}
 
 HelperPlatform::HelperPlatform(bool directX, Problem problem, std::function<void()> secureAttention)
     : directX_(directX), problem_(std::move(problem)), secureAttention_(std::move(secureAttention)) {}
 
 HelperPlatform::~HelperPlatform() { attach(nullptr); }
 
-void HelperPlatform::attach(std::unique_ptr<Stream> stream) {
-    auto next = stream ? std::make_shared<Link>(std::move(stream), problem_) : nullptr;
+void HelperPlatform::attach(std::unique_ptr<Stream> stream, const std::string& owner) {
+    auto next = stream ? std::make_shared<Link>(std::move(stream), *this) : nullptr;
     std::shared_ptr<Link> old;
     {
         const std::scoped_lock lock(mutex_);
@@ -454,11 +547,30 @@ void HelperPlatform::attach(std::unique_ptr<Stream> stream) {
             for (const auto kind : effects_) next->order(0, Action::StartEffect, ByteWriter().u8(static_cast<std::uint8_t>(kind)));
             if (usesClipboard_) next->order(0, Action::OpenClipboard);
             if (usesPointer_) next->order(0, Action::OpenPointer);
+            if (usesSound_) next->order(0, Action::OpenSound);
         }
         old = std::exchange(link_, std::move(next));
+        owner_ = owner;
     }
     // Other threads can wait for an answer from the old helper.
     if (old) old->close();
+    const std::scoped_lock lock(filesMutex_);
+    tellOwner();
+}
+
+void HelperPlatform::tellOwner() {
+    if (!files_) return;
+    std::string owner;
+    {
+        const std::scoped_lock lock(mutex_);
+        owner = owner_;
+    }
+    files_->onDeskChanged(owner);
+}
+
+void HelperPlatform::useFiles(Frame& frame) {
+    const std::scoped_lock lock(filesMutex_);
+    if (files_) useFileResult(frame, *files_);
 }
 
 std::shared_ptr<HelperPlatform::Link> HelperPlatform::link() {
@@ -496,6 +608,8 @@ std::vector<EffectEntry> HelperPlatform::effects() {
 std::unique_ptr<Clipboard> HelperPlatform::clipboard() { return std::make_unique<RemoteClipboard>(*this); }
 
 std::unique_ptr<PointerWatch> HelperPlatform::pointerWatch() { return std::make_unique<RemotePointer>(*this); }
+
+std::unique_ptr<SoundCapture> HelperPlatform::soundCapture() { return std::make_unique<RemoteSound>(*this); }
 
 bool HelperPlatform::ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) {
     ByteWriter contents;

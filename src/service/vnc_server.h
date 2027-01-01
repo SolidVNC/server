@@ -6,6 +6,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -14,7 +15,9 @@
 #include "gatekeeper.h"
 #include "settings.h"
 #include "shared_desktop.h"
+#include "sound_feed.h"
 #include "solidvnc/base/tcp_listener.h"
+#include "solidvnc/files/file_exchange.h"
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
@@ -24,7 +27,8 @@ struct GuestInfo {
     int number;  ///< The number of the connection.
     std::string user;
     std::string address;
-    bool chat = false;  ///< The user can send and get chat messages.
+    Feature features = Feature::None;  ///< The functions between two SolidVNC computers that the user has.
+    PeerNumber filePeer = 0;           ///< The number of the connection at the file exchange.
 };
 
 /** Receives the events that a window shows. All threads of the server can call the functions. */
@@ -48,6 +52,12 @@ public:
      * @return False if the person at the computer cannot see it.
      */
     virtual bool onChat(const std::string& text, const std::string& sender) = 0;
+
+    /**
+     * The file transfers changed.
+     * @param transfers  The transfers that did not end.
+     */
+    virtual void onTransfers(const std::vector<FileTransfer>& transfers) = 0;
 };
 
 /**
@@ -55,7 +65,7 @@ public:
  *
  * All sessions share one desktop. Each session has its own thread.
  */
-class VncServer : private SharedDesktop::Listener {
+class VncServer : private SharedDesktop::Listener, private FileExchangeListener {
 public:
     static constexpr std::size_t kMaxConnections = 32;  ///< The limit protects the memory of the computer.
 
@@ -103,11 +113,20 @@ public:
      */
     void chat(const std::string& text);
 
+    /**
+     * Send files of the person at the computer. The function does not wait for the disk.
+     * @param guest  The number of the connection, or 0 for all users who can get files.
+     * @param files  The files.
+     * @throws NotAvailable  There is no such user.
+     */
+    void sendFiles(int guest, const std::vector<FileToSend>& files);
+
 private:
     class Guest;
 
     void onProblem(const std::string& problem) override;
     void onClipboard(const std::string& text, SharedDesktop::User author) override;
+    void onTransfersChanged() override;
 
     /** Accept connections until stop(). */
     void acceptGuests();
@@ -129,6 +148,18 @@ private:
     void tellPerson(const Visitor& visitor, const std::string& event);
 
     /**
+     * Show a message to the person at the computer, if the settings say so.
+     * @param text  The message.
+     */
+    void tellPerson(const std::string& text);
+
+    /**
+     * Write the end of a file transfer to the log.
+     * @param transfer  The transfer.
+     */
+    void onTransferEnded(const FileTransfer& transfer);
+
+    /**
      * Send the chat message of a user to the other users and to the person at the computer.
      * @param author  The user.
      * @param text    The UTF-8 text.
@@ -147,12 +178,21 @@ private:
      */
     void removePresent(int number);
 
+    /** Tell about a change of present_, and record the sound if a user hears it. */
+    void presentChanged();
+
     /**
-     * Remember if a user can chat.
-     * @param number  The number of the connection.
-     * @param chat    True if the user can chat.
+     * Send sound to all users who hear it.
+     * @param samples  The samples.
      */
-    void setChat(int number, bool chat);
+    void sendSound(const SoundSamples& samples);
+
+    /**
+     * Remember which functions a user has.
+     * @param number    The number of the connection.
+     * @param features  The functions.
+     */
+    void setFeatures(int number, Feature features);
 
     const ServerSettings settings_;
     Platform& platform_;
@@ -170,6 +210,12 @@ private:
     int lastNumber_ = 0;  ///< The number of the newest connection.
     std::mutex presentMutex_;
     std::vector<GuestInfo> present_;  ///< The connected users.
+    std::set<TransferNumber> endedTransfers_;  ///< The transfers in the log. Only the thread of files_ uses it.
+    int receivedFiles_ = 0;                    ///< The files after the last message. Only the thread of files_ uses it.
+
+    // The threads of these members use the others.
+    SoundFeed sound_;
+    FileExchange files_;
 };
 
 }  // namespace solidvnc::server

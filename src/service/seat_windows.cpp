@@ -223,6 +223,7 @@ void WindowsSeat::pressSecureAttention() {
 StartedHelper WindowsSeat::startHelper() {
     Handle token = needsSystem_ ? nullptr : userToken();
     const bool system = !token;
+    const auto owner = system ? std::nullopt : accountOf(token.get());
     if (system) {
         token = copyOwnToken();
         DWORD number = session();
@@ -256,7 +257,7 @@ StartedHelper WindowsSeat::startHelper() {
     }
     CloseHandle(process.hThread);
     return {std::make_unique<Process>(*this, Handle(process.hProcess)),
-            std::make_unique<PipeStream>(std::move(pipe.service))};
+            std::make_unique<PipeStream>(std::move(pipe.service)), owner ? owner->name : std::string()};
 }
 
 int runWindowsHelper(const std::string& pipe, bool system) {

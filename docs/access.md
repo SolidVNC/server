@@ -64,8 +64,11 @@ a user name, or `@` and the name of a group, or `*` for all users. Then comes
 | `mouse` | Use the mouse |
 | `clipboard` | Copy and paste |
 | `chat` | Send and read chat messages |
+| `send-files` | Send files to this computer |
+| `get-files` | Get the files that the person at this computer sends |
+| `sound` | Hear the sound of this computer |
 | `skip-approval` | Connect without a question to the person at the computer |
-| `normal` | The first five items |
+| `normal` | All items before this line, but not `skip-approval` |
 | `admin` | All items |
 | `none` | Refuse the user |
 

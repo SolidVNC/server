@@ -31,6 +31,10 @@ public:
         const std::scoped_lock lock(mutex_);
         chat_ = text;
     }
+    void sendFiles(int guest, const std::vector<std::pair<std::string, std::string>>& files) override {
+        const std::scoped_lock lock(mutex_);
+        for (const auto& [path, name] : files) chat_ += std::to_string(guest) + path + "=" + name + ";";
+    }
     bool atComputer(std::uint32_t) override { return present; }
 
     /** Get the last chat message of the person. */
@@ -136,7 +140,18 @@ TEST_CASE("only the person at the computer can chat") {
 
     f.target.present = false;
     CHECK_FALSE(f.server.chat("secret", "alice"));
-    CHECK_THROWS_WITH(Fixture::connect().ask(makeChat("no")), "Only the person at the computer can chat.");
+    CHECK_THROWS_WITH(Fixture::connect().ask(makeChat("no")), "Only the person at the computer can do this.");
+}
+
+TEST_CASE("only the person at the computer can send files") {
+    Fixture f;
+    const ControlMessage request{"send-files", {{"guest", "2"}, {"path", "/a/b"}, {"name", "b"}, {"path", "/c"}, {"name", "d/c"}}};
+    auto window = Fixture::connect();
+    CHECK(window.ask(request).type == "done");
+    CHECK(f.target.chatted() == "2/a/b=b;2/c=d/c;");
+    CHECK_THROWS_WITH(window.ask({"send-files", {{"guest", "0"}, {"path", "/a"}}}), "Each file must have a path and a name.");
+    f.target.present = false;
+    CHECK_THROWS_WITH(window.ask(request), "Only the person at the computer can do this.");
 }
 
 TEST_CASE("a window that does not read cannot stop the server") {

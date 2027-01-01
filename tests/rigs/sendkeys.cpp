@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // A test client that presses keys, for example Ctrl+Alt+Delete and a password.
-// It can also move the pointer, show the shape of the pointer as text, and chat.
+// It can also move the pointer, show the shape of the pointer as text, chat, and
+// measure the sound.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -47,6 +48,22 @@ public:
     void onChat(const std::string& text, const std::string& sender) override {
         std::printf("chat %s: %s\n", sender.c_str(), text.c_str());
         std::fflush(stdout);
+    }
+
+    void onSound(const SoundFormat& format, std::span<const std::int16_t> samples) override {
+        const std::scoped_lock lock(mutex_);
+        for (std::size_t i = 0; i < samples.size(); i += static_cast<std::size_t>(format.channels)) {
+            // Count the changes from below zero to above it. Small values are noise.
+            if (samples[i] > kNoise && below_) ++waves_;
+            if (std::abs(samples[i]) > kNoise) below_ = samples[i] < 0;
+            soundTime_ += 1.0 / format.rate;
+        }
+    }
+
+    /** Write the length and the frequency of the sound that came. */
+    void showSound() {
+        const std::scoped_lock lock(mutex_);
+        std::printf("sound: %.1f seconds, %.0f Hz\n", soundTime_, soundTime_ > 0 ? waves_ / soundTime_ : 0);
     }
 
     /** Write the shape of the pointer, with one character for each pixel. */
@@ -95,6 +112,10 @@ private:
 
     std::mutex mutex_;
     std::condition_variable changed_;
+    static constexpr int kNoise = 1000;
+    double soundTime_ = 0;  ///< In seconds.
+    int waves_ = 0;
+    bool below_ = false;
     bool ready_ = false;
     bool ended_ = false;
     std::optional<CursorImage> cursor_;
@@ -114,11 +135,12 @@ void press(rfb::ClientSession& session, const std::vector<std::uint32_t>& keys) 
  * Do one argument of the command line.
  * @param session   The session.
  * @param listener  The listener of the session.
- * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "move=X,Y", "pointer" to show its shape, or hexadecimal key
+ * @param step      "wait=MILLISECONDS", "text=TEXT", "chat=TEXT", "move=X,Y", "pointer" to show its shape, "sound" to show its frequency, or hexadecimal key
  *                  symbols with "+" between them.
  */
 void perform(rfb::ClientSession& session, Listener& listener, std::string_view step) {
     if (step == "pointer") return listener.showPointer();
+    if (step == "sound") return listener.showSound();
     if (step.starts_with("move=")) {
         const auto comma = step.find(',');
         if (comma == step.npos) throw std::invalid_argument("A position has two numbers.");
@@ -162,7 +184,7 @@ int main(int count, char** arguments) {
     try {
         Listener listener;
         rfb::ClientOptions options;
-        options.features = Feature::Chat;
+        options.features = Feature::Chat | Feature::Sound;
         rfb::ClientSession session(TcpStream::connect(parseEndpoint(arguments[1])), listener, options);
         SessionResult result;
         std::thread thread([&] { result = session.run(); });

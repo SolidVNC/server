@@ -18,6 +18,13 @@ HelperHost::HelperHost(Platform& platform, std::unique_ptr<Stream> stream)
       queue_(
           platform, [this](const std::string& problem) { channel_.send(Message::Problem, ByteWriter().text(problem)); },
           [this] { lookAtDesktop(); }),
+      fileResults_(channel_),
+      sound_(
+          platform,
+          [this](const SoundSamples& samples) {
+              channel_.send(Message::Sound, {}, {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * 2});
+          },
+          [this](const std::string& problem) { channel_.send(Message::Problem, ByteWriter().text(problem)); }),
       screenThread_([this] { readScreen(); }),
       receiveThread_([this] { receive(); }) {}
 
@@ -63,6 +70,14 @@ void HelperHost::use(Frame frame) {
             }
         }
         changed_.notify_all();
+        return;
+    }
+    if (isFileWork(frame.type())) {
+        if (!files_) {
+            files_ = platform_.fileDesk();
+            files_->start(fileResults_);
+        }
+        useFileMessage(frame, *files_);
         return;
     }
     // A function object must be able to make copies, thus use a shared pointer.
@@ -132,6 +147,8 @@ bool HelperHost::perform(Action action, Frame& frame) {
             pointer_.reset();
             selectPace();
             break;
+        case Action::OpenSound: sound_.select(true); break;
+        case Action::CloseSound: sound_.select(false); break;
         case Action::StartEffect: {
             const auto kind = static_cast<EffectEntry::Kind>(frame.u8());
             if (!effects_.contains(kind)) effects_[kind] = startEffect(platform_, kind);

@@ -21,7 +21,7 @@ The channel is one connection in two directions. Each message has these parts:
 2. The length of the contents, as 4 bytes. The maximum is 4 MiB.
 3. The contents.
 
-Numbers are big-endian. `u8` has 1 byte, and `u32` and `s32` have 4 bytes. Texts
+Numbers are big-endian. `u8` has 1 byte, `u32` and `s32` have 4 bytes, and `u64` has 8 bytes. Texts
 are UTF-8. The last text of a message goes up to the end of the contents.
 
 ### From the service to the helper
@@ -35,6 +35,12 @@ are UTF-8. The last text of a message goes up to the end of the contents.
 | 5 | Button | button `u8`, down `u8` |
 | 6 | Set clipboard | text |
 | 7 | Request | number `u32`, action `u8`, parameters |
+| 8 | Receive a file | file `u32`, size `u64`, time `u64`, source length `u32`, source, name |
+| 9 | Write | file `u32`, bytes |
+| 10 | Finish | file `u32` |
+| 11 | Open a file | file `u32`, path |
+| 12 | Read | file `u32`, position `u64`, number of bytes `u32` |
+| 13 | Close | file `u32`, keep the part `u8` |
 
 The buttons are 1 (left), 2 (middle), 4 (right), 8 (wheel up) and 16 (wheel down).
 
@@ -49,6 +55,12 @@ The buttons are 1 (left), 2 (middle), 4 (right), 8 (wheel up) and 16 (wheel down
 | 68 | Problem | cause |
 | 69 | Pointer | width `u32`, height `u32`, hotspot x `s32`, hotspot y `s32`, pixels |
 | 70 | Monitors | x, y, width and height as `s32` for each monitor |
+| 71 | Sound | samples |
+| 72 | Written | file `u32`, position `u64` |
+| 73 | Saved | file `u32`, path |
+| 74 | Opened | file `u32`, size `u64`, time `u64`, name |
+| 75 | Data | file `u32`, bytes |
+| 76 | Failed | file `u32`, cause `u8` |
 
 A pixel has the bytes blue, green, red and one byte without a function. In the
 shape of the pointer, the last byte is 255 for a visible pixel and 0 for a
@@ -87,6 +99,8 @@ Reply. Then it sends Problem if the work failed.
 | 9 | Unlock the computer | password |
 | 10 | Start to send the shape of the pointer | None |
 | 11 | Stop to send the shape of the pointer | None |
+| 12 | Start to send the sound | None |
+| 13 | Stop to send the sound | None |
 
 The effects are 0 (black screen), 1 (block the local input), 2 (no desktop
 picture) and 3 (no visual effects).
@@ -95,6 +109,42 @@ For Unlock, the helper types the password and Enter only if the lock screen is
 active. If not, the reply has the result 1.
 
 The helper can send the reply to Ask much later than the other replies.
+
+## Sound
+
+The sound has 48,000 samples in each second, for the left and then for the right
+channel. A sample is a signed 16-bit number, and its low byte is first. The
+helper sends nothing while no program plays sound.
+
+## Files
+
+The service selects the number of a file, and uses it only one time. The helper
+reads and writes the files with the rights of the user of the desktop. On the
+logon screen and on the secure desktop of Windows, the service sends no messages
+for files.
+
+**To receive a file:**
+
+1. The service sends Receive a file.
+2. The helper sends Written with the length of the part that it has from an
+   earlier connection, or 0. The source is the name of the user, and a part from
+   a different source does not count.
+3. The service sends Write for each block. The helper sends Written after the
+   block is on the disk.
+4. The service sends Finish. The helper compares the size, gives the file its
+   name and sends Saved.
+
+**To send a file:**
+
+1. The service sends Open a file. The helper sends Opened.
+2. The service sends Read for each block. The helper sends Data. A Data message
+   without bytes tells the end of the file.
+3. The service sends Close.
+
+The causes of Failed are those of
+[the channel between two SolidVNC computers](https://github.com/SolidVNC/core/blob/main/docs/peer-channel.md#files).
+If a new helper comes for the same user, the service starts the file again with
+a new number and continues from the last position.
 
 ## The end
 

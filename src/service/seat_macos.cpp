@@ -130,7 +130,7 @@ StartedHelper MacSeat::startHelper() {
         if (getpeereid(client, &user, &group) != 0 || user != expected) continue;
         auto process = std::make_unique<MacProcess>(client);
         if (!process->running()) continue;  // An old connection that already ended.
-        return {std::move(process), std::move(stream)};
+        return {std::move(process), std::move(stream), expected == 0 ? std::string() : std::to_string(expected)};
     }
     throw NotAvailable("The desktop has no helper.");
 }

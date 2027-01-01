@@ -14,20 +14,28 @@
 using namespace solidvnc::server;
 using namespace std::chrono_literals;
 using Steps = std::vector<std::string>;
+using solidvnc::DeskNumber;
+using solidvnc::FileBlock;
+using solidvnc::FileInfo;
+using solidvnc::FileStop;
 
 namespace {
 
 /** A helper on a computer for tests. */
 class Helper {
 public:
-    /** @param service  The service that uses the helper. */
-    explicit Helper(HelperPlatform& service) {
+    /**
+     * Start the helper.
+     * @param service  The service that uses the helper.
+     * @param owner    The person whose files the helper can use.
+     */
+    explicit Helper(HelperPlatform& service, const std::string& owner = {}) {
         platform.screens = {{"gdi", true}};
         StreamPair pair = makeStreamPair();
         thread_ = std::thread([this, stream = std::move(pair.helper)]() mutable {
             HelperHost(platform, std::move(stream)).run();
         });
-        service.attach(std::move(pair.service));
+        service.attach(std::move(pair.service), owner);
     }
     ~Helper() { join(); }
 
@@ -62,6 +70,35 @@ TEST_CASE("the service gets the picture through the helper") {
     CHECK(image.height() == FakePlatform::kHeight);
     CHECK(image.at({FakePlatform::kWidth - 1, FakePlatform::kHeight - 1}) == FakePlatform::kColor);
     service.attach(nullptr);
+}
+
+TEST_CASE("the service gets the sound through each new helper") {
+    StepList problems;
+    HelperPlatform service(true, [&](const std::string& text) { problems.add(text); });
+    Helper first(service);
+    const auto sound = service.soundCapture();
+    // The first computer has no sound device.
+    REQUIRE(problems.waitFor(1));
+    CHECK(sound->read().empty());
+
+    Helper second(service);
+    second.platform.playing = true;
+    SoundSamples samples;
+    for (int i = 0; i < 100 && samples.empty(); ++i) samples = sound->read();
+    REQUIRE(samples.size() >= SoundCapture::kBlock);
+    CHECK(samples[0] == 8000);
+    CHECK(samples[100] == -8000);
+    service.attach(nullptr);
+}
+
+TEST_CASE("a slow reader gets only the newest sound") {
+    SoundBuffer buffer;
+    for (int i = 0; i < 100; ++i) buffer.add(SoundSamples(SoundCapture::kBlock, static_cast<std::int16_t>(i)));
+    const SoundSamples samples = buffer.take(0ms);
+    CHECK(samples.size() <= SoundCapture::kBlock * 10);
+    REQUIRE(!samples.empty());
+    CHECK(samples.back() == 99);
+    CHECK(buffer.take(0ms).empty());
 }
 
 TEST_CASE("the service gets the areas of the monitors") {
@@ -271,7 +308,7 @@ public:
         starts.add(name);
         if (name == "bad") throw std::runtime_error("The system refused.");
         StreamPair pair = makeStreamPair();
-        return {std::make_unique<Process>(*this, std::move(pair.helper)), std::move(pair.service)};
+        return {std::make_unique<Process>(*this, std::move(pair.helper)), std::move(pair.service), name};
     }
     bool someoneLoggedOn() override { return !desktop().empty(); }
     bool hasMonitor(std::uint32_t) override { return true; }
@@ -294,6 +331,67 @@ private:
 };
 
 }  // namespace
+
+namespace {
+
+/** Writes the results for files to a list. */
+class FileResults : public solidvnc::FileDeskListener {
+public:
+    void onDeskChanged(const std::string& owner) override { list.add("owner " + owner); }
+    void onWritten(DeskNumber number, std::uint64_t position) override { add("written", number, std::to_string(position)); }
+    void onSaved(DeskNumber number, const std::string& path) override { add("saved", number, path); }
+    void onOpened(DeskNumber number, const FileInfo& info) override {
+        add("opened", number, info.name + " " + std::to_string(info.size) + " " + std::to_string(info.modified));
+    }
+    void onRead(DeskNumber number, FileBlock data) override { add("read", number, std::string(data->begin(), data->end())); }
+    void onFailed(DeskNumber number, FileStop reason) override { add("failed", number, std::to_string(static_cast<int>(reason))); }
+
+    StepList list;
+
+private:
+    /**
+     * Add a result.
+     * @param name    The name of the function.
+     * @param number  The file.
+     * @param text    The other values.
+     */
+    void add(const std::string& name, DeskNumber number, const std::string& text) {
+        list.add(name + " " + std::to_string(number) + " " + text);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the helper does the work for files and sends the results") {
+    constexpr std::uint64_t kLarge = 0x123456789A;  // More than 32 bits.
+    const auto block = [](const std::string& text) {
+        return std::make_shared<const std::vector<std::uint8_t>>(text.begin(), text.end());
+    };
+    HelperPlatform service(true);
+    Helper helper(service);
+    FileResults results;
+    const auto desk = service.fileDesk();
+    desk->start(results);
+    // Nobody is logged on, thus the work has no effect.
+    desk->open(1, "/secret");
+
+    Helper next(service, "alice");
+    desk->receive(2, {"folder/a.txt", kLarge, -5}, "bob");
+    desk->write(2, block("data"));
+    desk->finish(2);
+    desk->open(3, "/home/b");
+    desk->read(3, kLarge, 100);
+    desk->close(3, true);
+    REQUIRE(next.platform.steps.waitFor(6));
+    CHECK(helper.platform.steps.list().empty());
+    CHECK(next.platform.steps.list() == Steps{"receive 2 folder/a.txt 78187493530 -5 bob", "write 2 data", "finish 2 ", "open 3 /home/b",
+                                              "read 3 78187493530 100", "close 3 1"});
+    REQUIRE(results.list.waitFor(7));
+    CHECK(results.list.list() == Steps{"owner ", "owner alice", "written 2 78187493530", "saved 2 folder/a.txt",
+                                       "opened 3 /home/b 78187493530 -5", "read 3 data", "failed 3 2"});
+    service.attach(nullptr);
+    CHECK(results.list.list().back() == "owner ");
+}
 
 TEST_CASE("the keeper starts a helper on each new desktop, and after a failure") {
     StepList problems;

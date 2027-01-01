@@ -117,6 +117,36 @@ permission `chat`. Refer to [Access to the server](access.md).
 - The server does not keep the messages, and does not write them to the
   activity log.
 
+## Files
+
+A connected user with the permission `send-files` can send files and folders to
+the computer. The person at the computer can send files to all connected users
+who have the permission `get-files`. Refer to [The settings window](window.md#files).
+
+- The server puts the files in the directory for downloads of the person at the
+  computer. It does not replace a file that is there.
+- No side can look at the directories of the other side.
+- While nobody is logged on at the computer, the files wait.
+- On Windows, the files also wait while the computer is locked, and during an
+  administrator question.
+- If a different person logs on, the transfers stop.
+- After a lost connection, the viewer can offer the same file again. The
+  transfer then continues from its last position.
+- The activity log has the name of each file and the name of the user.
+
+## Sound
+
+A connected user with the permission `sound` hears the sound of the computer.
+The server records it only while a viewer plays it.
+
+| System | Method |
+| --- | --- |
+| Windows Vista and later | WASAPI |
+| macOS 13 and later | ScreenCaptureKit, with the permission Screen & System Audio Recording |
+| Linux | PulseAudio, or PipeWire with its PulseAudio functions. The library `libpulse-simple` is necessary. |
+
+Other systems send no sound. The computer also plays the sound.
+
 ## The logon screen
 
 The user signs in to the server with the name and the password of the

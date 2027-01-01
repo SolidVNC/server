@@ -212,6 +212,7 @@ LogonStep LinuxSeat::logOn(const SignInRequest&, const Account& account) {
 StartedHelper LinuxSeat::startHelper() {
     const auto session = activeSession();
     if (!session) throw NotAvailable("There is no desktop.");
+    const bool person = someoneLoggedOn();
     const User user = findUser(session->user);
     Environment variables = desktopEnvironment(*session);
     variables["XDG_SESSION_ID"] = session->id;
@@ -246,7 +247,7 @@ StartedHelper LinuxSeat::startHelper() {
     }
     close(sockets[1]);
     if (child < 0) throw std::runtime_error("The system cannot start the helper.");
-    return {std::make_unique<LinuxProcess>(child), std::move(stream)};
+    return {std::make_unique<LinuxProcess>(child), std::move(stream), person ? user.name : std::string()};
 }
 
 }  // namespace solidvnc::server

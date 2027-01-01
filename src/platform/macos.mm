@@ -78,6 +78,64 @@ API_AVAILABLE(macos(12.3))
 }
 @end
 
+/** Receives the sound of ScreenCaptureKit, in a thread of the system. */
+API_AVAILABLE(macos(13.0))
+@interface SolidSoundOutput : NSObject <SCStreamOutput, SCStreamDelegate>
+/** Get the next sound, or throw an exception if the recording ended. */
+- (solidvnc::server::SoundSamples)take;
+@end
+
+@implementation SolidSoundOutput {
+    solidvnc::server::SoundBuffer _buffer;
+    std::mutex _mutex;
+    NSError* _error;
+}
+
+- (void)stream:(SCStream*)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
+    using Capture = solidvnc::server::SoundCapture;
+    if (type != SCStreamOutputTypeAudio) return;
+    // Each channel has its own list of 32-bit floating-point samples.
+    struct {
+        AudioBufferList list;
+        AudioBuffer second;
+    } storage{};
+    CMBlockBufferRef block = nullptr;
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, nullptr, &storage.list, sizeof storage, nullptr, nullptr,
+                                                                0, &block) != noErr) {
+        return;
+    }
+    const AudioBuffer* const buffers = storage.list.mBuffers;
+    const std::size_t count = static_cast<std::size_t>(CMSampleBufferGetNumSamples(sample));
+    if (storage.list.mNumberBuffers == Capture::kChannels && buffers[1].mDataByteSize >= count * sizeof(float)) {
+        solidvnc::server::SoundSamples samples(count * Capture::kChannels);
+        bool silent = true;
+        for (std::size_t channel = 0; channel < Capture::kChannels; ++channel) {
+            const auto* const source = static_cast<const float*>(buffers[channel].mData);
+            for (std::size_t i = 0; i < count; ++i) {
+                const float value = std::clamp(source[i], -1.0F, 1.0F) * 32767;
+                samples[i * Capture::kChannels + channel] = static_cast<std::int16_t>(value);
+                silent = silent && value == 0;
+            }
+        }
+        if (!silent) _buffer.add(samples);
+    }
+    CFRelease(block);
+}
+
+- (void)stream:(SCStream*)stream didStopWithError:(NSError*)error {
+    const std::lock_guard lock(_mutex);
+    _error = error;
+}
+
+- (solidvnc::server::SoundSamples)take {
+    {
+        const std::lock_guard lock(_mutex);
+        if (_error) throw std::runtime_error(_error.localizedDescription.UTF8String);
+    }
+    return _buffer.take(milliseconds(100));
+}
+@end
+
 namespace solidvnc::server {
 /** The view of the test window, which gives its events to the window. */
 class MacWindow;
@@ -155,28 +213,41 @@ void waitFor(void (^work)(void (^done)(NSError*))) {
     if (problem) throw NotPermitted(problem.localizedDescription.UTF8String);
 }
 
-/** Reads one monitor with ScreenCaptureKit. */
-class API_AVAILABLE(macos(12.3)) DisplayStream : public MonitorSource {
+/** Get the monitors that ScreenCaptureKit can read. */
+API_AVAILABLE(macos(12.3)) SCShareableContent* shareableContent() {
+    requireScreenRecording();
+    __block SCShareableContent* content = nil;
+    waitFor(^(void (^done)(NSError*)) {
+        [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent* found, NSError* error) {
+            content = found;
+            done(error);
+        }];
+    });
+    return content;
+}
+
+/** A stream of ScreenCaptureKit that operates until the end of the object. */
+class API_AVAILABLE(macos(12.3)) RunningStream {
 public:
-    /** @param display  The monitor. */
-    explicit DisplayStream(SCDisplay* display) : output_([SolidStreamOutput new]) {
+    /**
+     * Start the stream.
+     * @param display        The monitor.
+     * @param configuration  The properties.
+     * @param output         Gets the data.
+     * @param type           The type of the data.
+     */
+    RunningStream(SCDisplay* display, SCStreamConfiguration* configuration, id<SCStreamOutput, SCStreamDelegate> output,
+                  SCStreamOutputType type) {
         SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
-        // One pixel for each point keeps the positions the same as for the input.
-        configuration.width = static_cast<std::size_t>(display.width);
-        configuration.height = static_cast<std::size_t>(display.height);
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        configuration.minimumFrameInterval = CMTimeMake(1, 60);
-        configuration.showsCursor = NO;
-        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output_];
+        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output];
         NSError* error = nil;
-        [stream addStreamOutput:output_ type:SCStreamOutputTypeScreen
+        [stream addStreamOutput:output type:type
              sampleHandlerQueue:dispatch_queue_create("solidvnc.capture", DISPATCH_QUEUE_SERIAL) error:&error];
         waitFor(^(void (^done)(NSError*)) { [stream startCaptureWithCompletionHandler:done]; });
         stream_ = stream;
     }
 
-    ~DisplayStream() override {
+    ~RunningStream() {
         SCStream* stream = stream_;
         try {
             waitFor(^(void (^done)(NSError*)) { [stream stopCaptureWithCompletionHandler:done]; });
@@ -184,12 +255,58 @@ public:
             // The stream stopped before, for example because the monitor is gone.
         }
     }
+    RunningStream(const RunningStream&) = delete;
+    RunningStream& operator=(const RunningStream&) = delete;
+
+private:
+    SCStream* stream_ = nil;
+};
+
+/** Records the sound with ScreenCaptureKit. */
+class API_AVAILABLE(macos(13.0)) KitSound : public SoundCapture {
+public:
+    KitSound() : output_([SolidSoundOutput new]) {
+        SCDisplay* const display = shareableContent().displays.firstObject;
+        if (!display) throw NotAvailable("There is no monitor, thus macOS gives no sound.");
+        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
+        configuration.capturesAudio = YES;
+        configuration.excludesCurrentProcessAudio = YES;
+        configuration.sampleRate = kRate;
+        configuration.channelCount = kChannels;
+        // The stream must also have a picture. Make it small and slow.
+        configuration.width = 2;
+        configuration.height = 2;
+        configuration.minimumFrameInterval = CMTimeMake(1, 1);
+        stream_ = std::make_unique<RunningStream>(display, configuration, output_, SCStreamOutputTypeAudio);
+    }
+
+    SoundSamples read() override { return [output_ take]; }
+
+private:
+    SolidSoundOutput* output_;
+    std::unique_ptr<RunningStream> stream_;
+};
+
+/** Reads one monitor with ScreenCaptureKit. */
+class API_AVAILABLE(macos(12.3)) DisplayStream : public MonitorSource {
+public:
+    /** @param display  The monitor. */
+    explicit DisplayStream(SCDisplay* display) : output_([SolidStreamOutput new]) {
+        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
+        // One pixel for each point keeps the positions the same as for the input.
+        configuration.width = static_cast<std::size_t>(display.width);
+        configuration.height = static_cast<std::size_t>(display.height);
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+        configuration.minimumFrameInterval = CMTimeMake(1, 60);
+        configuration.showsCursor = NO;
+        stream_ = std::make_unique<RunningStream>(display, configuration, output_, SCStreamOutputTypeScreen);
+    }
 
     bool grab(Image& image, milliseconds timeout) override { return [output_ take:image timeout:timeout]; }
 
 private:
     SolidStreamOutput* output_;
-    SCStream* stream_ = nil;
+    std::unique_ptr<RunningStream> stream_;
 };
 
 /** Reads the screen with ScreenCaptureKit, from macOS 12.3. */
@@ -213,14 +330,7 @@ public:
 private:
     /** Start the streams of all monitors. */
     API_AVAILABLE(macos(12.3)) void start() {
-        requireScreenRecording();
-        __block SCShareableContent* content = nil;
-        waitFor(^(void (^done)(NSError*)) {
-            [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent* found, NSError* error) {
-                content = found;
-                done(error);
-            }];
-        });
+        SCShareableContent* const content = shareableContent();
         displays_ = activeDisplays();
         bool found = false;
         for (SCDisplay* display in content.displays) {
@@ -780,6 +890,11 @@ public:
     std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<PasteboardClipboard>(); }
 
     std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<SystemPointer>(); }
+
+    std::unique_ptr<SoundCapture> soundCapture() override {
+        if (@available(macOS 13.0, *)) return std::make_unique<KitSound>();
+        throw NotAvailable("The server needs macOS 13 to record the sound.");
+    }
 
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
         // The system shows this window, thus any thread can use the function.

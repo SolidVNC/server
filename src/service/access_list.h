@@ -18,9 +18,12 @@ enum class Permission : std::uint32_t {
     Clipboard = 1U << 3,
     SkipApproval = 1U << 4,  ///< The local user does not have to accept the connection.
     Chat = 1U << 5,
+    SendFiles = 1U << 6,     ///< The user can send files to this computer.
+    GetFiles = 1U << 7,      ///< This computer can offer files to the user.
+    Sound = 1U << 8,         ///< The user hears the sound of this computer.
 
     ViewOnly = View,
-    Normal = View | Keyboard | Mouse | Clipboard | Chat,
+    Normal = View | Keyboard | Mouse | Clipboard | Chat | SendFiles | GetFiles | Sound,
     Administrator = Normal | SkipApproval,
 };
 

@@ -32,7 +32,8 @@ if(NOT SOLIDVNC_SERVER)
 endif()
 
 include(cmake/platform.cmake)
-add_library(solidvnc_platform STATIC src/image.cpp src/pointer_shape.cpp src/joined_capture.cpp src/platform/keyboard_input.cpp
+add_library(solidvnc_platform STATIC src/image.cpp src/pointer_shape.cpp src/joined_capture.cpp src/sound_capture.cpp
+  src/platform/file_desk.cpp src/platform/keyboard_input.cpp
   src/platform/monitor_layout.cpp ${SOLIDVNC_PLATFORM_SOURCES})
 target_include_directories(solidvnc_platform PUBLIC include)
 target_link_libraries(solidvnc_platform PRIVATE solidvnc::base ${SOLIDVNC_PLATFORM_LIBRARIES})
@@ -52,6 +53,7 @@ add_library(solidvnc_service STATIC
   src/service/activity_log.cpp
   src/service/address_rules.cpp
   src/service/credentials.cpp
+  src/service/file_messages.cpp
   src/service/gatekeeper.cpp
   src/service/helper_channel.cpp
   src/service/helper_host.cpp
@@ -65,6 +67,7 @@ add_library(solidvnc_service STATIC
   src/service/settings.cpp
   src/service/shared_desktop.cpp
   src/service/sign_in_guard.cpp
+  src/service/sound_feed.cpp
   src/service/text.cpp
   src/service/vnc_server.cpp
   src/service/work_queue.cpp)

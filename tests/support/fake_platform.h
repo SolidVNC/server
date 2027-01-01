@@ -5,8 +5,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <utility>
 
+#include "solidvnc/files/local_files.h"
 #include "solidvnc/server/platform.h"
 
 namespace solidvnc::server {
@@ -83,6 +85,16 @@ public:
 
     std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<StoreWatch>(pointer); }
 
+    std::unique_ptr<SoundCapture> soundCapture() override {
+        if (!playing) throw NotAvailable("There is no sound device.");
+        return std::make_unique<Tone>(steps);
+    }
+
+    std::unique_ptr<FileDesk> fileDesk() override {
+        if (!downloads.empty()) return std::make_unique<LocalFiles>(downloads);
+        return std::make_unique<Desk>(steps);
+    }
+
     bool screenLocked() override { return locked; }
     void lock() override { steps.add("lock"); }
     void logOff() override { throw NotAvailable("No log-off."); }
@@ -106,6 +118,8 @@ public:
     PointerStore pointer;  ///< The shape of the mouse pointer.
     StepList steps;
     std::atomic<bool> locked{false};
+    std::atomic<bool> playing{false};  ///< There is a sound device, which plays a tone.
+    std::string downloads;  ///< The directory for files. If it is empty, there are no real files.
     StepList messages;
     std::vector<Screen> screens;
     std::vector<Rect> monitors;
@@ -140,6 +154,75 @@ private:
     private:
         FakePlatform& owner_;
         std::size_t index_;
+    };
+
+    /** Writes the work for files to a list, and answers immediately. */
+    class Desk : public FileDesk {
+    public:
+        static constexpr std::uint64_t kSize = 0x123456789A;  ///< More than 32 bits.
+
+        /** @param steps  Gets the actions. */
+        explicit Desk(StepList& steps) : steps_(steps) {}
+
+        void start(FileDeskListener& listener) override {
+            listener_ = &listener;
+            listener.onDeskChanged("fake");
+        }
+        void receive(DeskNumber number, const FileInfo& info, const std::string& source) override {
+            add("receive", number, info.name + " " + std::to_string(info.size) + " " + std::to_string(info.modified) + " " + source);
+            name_ = info.name;
+            listener_->onWritten(number, info.size);
+        }
+        void write(DeskNumber number, FileBlock data) override { add("write", number, std::string(data->begin(), data->end())); }
+        void finish(DeskNumber number) override {
+            add("finish", number, "");
+            listener_->onSaved(number, name_);
+        }
+        void open(DeskNumber number, const std::string& path) override {
+            add("open", number, path);
+            listener_->onOpened(number, {path, kSize, -5});
+        }
+        void read(DeskNumber number, std::uint64_t position, std::size_t count) override {
+            add("read", number, std::to_string(position) + " " + std::to_string(count));
+            listener_->onRead(number, std::make_shared<const std::vector<std::uint8_t>>(std::initializer_list<std::uint8_t>{'d', 'a', 't', 'a'}));
+        }
+        void close(DeskNumber number, bool keepPart) override {
+            add("close", number, std::to_string(keepPart));
+            listener_->onFailed(number, FileStop::NoAccess);
+        }
+
+    private:
+        /**
+         * Add one action.
+         * @param name    The name of the function.
+         * @param number  The file.
+         * @param text    The other values.
+         */
+        void add(const std::string& name, DeskNumber number, const std::string& text) {
+            steps_.add(name + " " + std::to_string(number) + " " + text);
+        }
+
+        StepList& steps_;
+        FileDeskListener* listener_ = nullptr;
+        std::string name_;
+    };
+
+    /** Gives a square wave, and writes the start and the end to a list. */
+    class Tone : public SoundCapture {
+    public:
+        /** @param steps  Gets the actions. */
+        explicit Tone(StepList& steps) : steps_(steps) { steps_.add("+sound"); }
+        ~Tone() override { steps_.add("-sound"); }
+
+        SoundSamples read() override {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            SoundSamples samples(kBlock);
+            for (std::size_t i = 0; i < samples.size(); ++i) samples[i] = i / 100 % 2 == 0 ? 8000 : -8000;
+            return samples;
+        }
+
+    private:
+        StepList& steps_;
     };
 
     /** Keeps the text of the clipboard. */

@@ -113,6 +113,11 @@ public:
     void onFeaturesChanged() override { features.add(solidvnc::has(session_.features(), solidvnc::Feature::Chat) ? "chat" : "none"); }
     void onChat(const std::string& text, const std::string& sender) override { chats.add(sender + ": " + text); }
 
+    void onSound(const solidvnc::SoundFormat& format, std::span<const std::int16_t>) override {
+        sounds.add(std::to_string(format.rate) + "," + std::to_string(format.channels));
+    }
+
+    StepList sounds;    ///< The format of each sound that came.
     StepList features;  ///< The functions after each change.
     StepList chats;     ///< The messages that came.
 
@@ -131,7 +136,7 @@ private:
     /** Get the options of a client that can chat. */
     static solidvnc::rfb::ClientOptions withChat() {
         solidvnc::rfb::ClientOptions options;
-        options.features = solidvnc::Feature::Chat;
+        options.features = solidvnc::Feature::Chat | solidvnc::Feature::Sound;
         return options;
     }
 
@@ -174,6 +179,7 @@ public:
             if (open) chats.add(sender + ": " + chat);
             return open;
         }
+        void onTransfers(const std::vector<solidvnc::FileTransfer>&) override {}
         StepList notices;
         StepList chats;
         std::atomic<bool> open{true};  ///< A window shows the messages.
@@ -187,7 +193,7 @@ public:
      */
     bool waitChat(std::ptrdiff_t count) {
         for (int i = 0; i < 500; ++i) {
-            if (std::ranges::count(server_.guests(), true, &GuestInfo::chat) == count) return true;
+            if (std::ranges::count_if(server_.guests(), [](const GuestInfo& guest) { return solidvnc::has(guest.features, solidvnc::Feature::Chat); }) == count) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
@@ -296,6 +302,20 @@ TEST_CASE("the users and the person at the computer chat") {
     CHECK_THROWS_AS(f.server().chat(std::string(solidvnc::kMaxChat + 1, 'x')), NotAvailable);
 }
 
+TEST_CASE("the server records the sound only while a user hears it") {
+    Fixture f;
+    f.platform.playing = true;
+    {
+        Client client(f.port());
+        REQUIRE(client.sounds.waitFor(3));
+        CHECK(client.sounds.list()[0] == "48000,2");
+        client.session().stop();
+        client.result();
+    }
+    REQUIRE(f.platform.steps.waitFor(2));
+    CHECK(f.platform.steps.list() == Steps{"+sound", "-sound"});
+}
+
 TEST_CASE("the server tells a user that nobody can read a message") {
     Fixture f;
     f.observer.open = false;
@@ -306,15 +326,17 @@ TEST_CASE("the server tells a user that nobody can read a message") {
     CHECK(contains(client.chats.list()[0], "SolidVNC Server: Nobody can read this message now."));
 }
 
-TEST_CASE("a user without the permission cannot chat") {
+TEST_CASE("a user without the permissions cannot chat and hears no sound") {
     ServerSettings settings;
     settings.permissions = "alice:view";
     Fixture f(settings);
+    f.platform.playing = true;
     Client client(f.port());
     REQUIRE(client.seesDesktop());
     CHECK_FALSE(client.session().sendChat("hello"));
-    CHECK_FALSE(f.server().guests()[0].chat);
+    CHECK(f.server().guests()[0].features == solidvnc::Feature::None);
     CHECK_THROWS_AS(f.server().chat("hello"), NotAvailable);
+    CHECK(f.platform.steps.list().empty());
 }
 
 TEST_CASE("the window sees the users and can disconnect one") {

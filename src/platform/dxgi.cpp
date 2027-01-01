@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // Reads the screen with DXGI desktop duplication, a part of DirectX 11.
+#include "com_pointer.h"
 #include "windows.h"
 // The headers of DirectX must come after windows.h.
 #include <d3d11.h>
@@ -18,33 +19,6 @@ namespace {
 constexpr GUID kDxgiDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 constexpr GUID kDxgiOutput1 = {0x00cddea8, 0x939b, 0x4b83, {0xa3, 0x40, 0xa6, 0x85, 0x22, 0x66, 0x66, 0xcc}};
 constexpr GUID kTexture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
-
-/** Releases a COM object at the end of its life. */
-template <typename Type>
-class ComPointer {
-public:
-    ComPointer() = default;
-    ~ComPointer() { reset(); }
-    ComPointer(const ComPointer&) = delete;
-    ComPointer& operator=(const ComPointer&) = delete;
-
-    /** Release the object, and get the position for a new one. */
-    Type** put() {
-        reset();
-        return &object_;
-    }
-    void** putVoid() { return reinterpret_cast<void**>(put()); }
-
-    void reset() {
-        if (object_) std::exchange(object_, nullptr)->Release();
-    }
-    Type* get() const { return object_; }
-    Type* operator->() const { return object_; }
-    explicit operator bool() const { return object_ != nullptr; }
-
-private:
-    Type* object_ = nullptr;
-};
 
 /**
  * Change a DirectX error to an exception.

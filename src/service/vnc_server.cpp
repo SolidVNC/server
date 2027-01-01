@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #include "vnc_server.h"
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
+#include <utility>
 
 #include "solidvnc/base/error.h"
 #include "solidvnc/base/text.h"
@@ -13,6 +15,24 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+
+/** The permissions for the functions between two SolidVNC computers. */
+constexpr std::pair<Permission, Feature> kFeatures[] = {{Permission::Chat, Feature::Chat},
+                                                       {Permission::Sound, Feature::Sound},
+                                                       {Permission::SendFiles, Feature::FilesToServer},
+                                                       {Permission::GetFiles, Feature::FilesToClient}};
+
+/**
+ * Get the functions that a user can have.
+ * @param permission  The permissions of the user.
+ */
+Feature featuresOf(Permission permission) {
+    Feature features = Feature::None;
+    for (const auto& [item, feature] : kFeatures) {
+        if (permits(permission, item)) features = features | feature;
+    }
+    return features;
+}
 
 /**
  * Get the protocol options for the settings.
@@ -31,7 +51,7 @@ rfb::ServerOptions protocolOptions(const ServerSettings& settings) {
 }  // namespace
 
 /** One client, from the first byte to the end of its connection. */
-class VncServer::Guest : private rfb::ServerListener {
+class VncServer::Guest : private FileExchangeEvents<rfb::ServerListener> {
 public:
     /**
      * Start the session.
@@ -75,6 +95,25 @@ public:
         return connected_ && session_.sendChat(text, sender);
     }
 
+    /**
+     * Send sound. The function does not wait.
+     * @param samples  The samples.
+     */
+    void sendSound(const SoundSamples& samples) {
+        if (connected_) session_.sendSound({SoundCapture::kRate, SoundCapture::kChannels}, samples);
+    }
+
+    /**
+     * Send files. The function does not wait.
+     * @param files  The files.
+     * @return False if the user cannot get files.
+     */
+    bool sendFiles(const std::vector<FileToSend>& files) {
+        if (!connected_ || ended_ || !has(session_.features(), Feature::FilesToClient)) return false;
+        for (const FileToSend& file : files) server_.files_.send(filePeer_, file);
+        return true;
+    }
+
     /** Get the name of the user. Use this function only after the user is connected. */
     const std::string& user() const { return visitor_.account.name; }
 
@@ -92,6 +131,7 @@ private:
     void operate() {
         const SessionResult result = session_.run();
         forgetSignIn();
+        leaveFiles();
         if (user_) server_.desktop_.leave(*user_);
         if (connected_) {
             server_.log_.add({Activity::Disconnected, address_, visitor_.account.name, result.message});
@@ -113,7 +153,9 @@ private:
         if (!visitor) return rfb::Decision::refuse("The server did not accept the user name and the password.");
         visitor_ = *visitor;
         protection_ = attempt.security().name;
-        session_.permit(permits(visitor_.permission, Permission::Chat) ? Feature::Chat : Feature::None);
+        joinFiles(server_.files_, session_.files(), visitor_.account.name, true);
+        filePeer_ = filePeer();
+        session_.permit(featuresOf(visitor_.permission));
         return rfb::Decision::accept();
     }
 
@@ -136,7 +178,7 @@ private:
         lastInput_ = Clock::now();
         connected_ = true;
         server_.log_.add({Activity::Connected, address_, visitor_.account.name, protection_});
-        server_.addPresent({number_, visitor_.account.name, address_, has(session_.features(), Feature::Chat)});
+        server_.addPresent({number_, visitor_.account.name, address_, session_.features(), filePeer_});
         server_.tellPerson(visitor_, "connected");
         passSignIn();
     }
@@ -155,7 +197,10 @@ private:
         if (sharesClipboard()) server_.desktop_.setClipboard(*user_, text);
     }
 
-    void onFeaturesChanged() override { server_.setChat(number_, has(session_.features(), Feature::Chat)); }
+    void onFeaturesChanged() override {
+        FileExchangeEvents::onFeaturesChanged();
+        server_.setFeatures(number_, session_.features());
+    }
 
     void onChat(const std::string& text, const std::string&) override { server_.passChat(*this, text); }
 
@@ -187,6 +232,7 @@ private:
     std::optional<SignInRequest> signIn_;  ///< Only until the user is connected.
     std::optional<SharedDesktop::User> user_;
     std::atomic<Clock::time_point> lastInput_{};
+    std::atomic<PeerNumber> filePeer_{0};  ///< The number of the connection at the file exchange.
     std::atomic<bool> connected_{false};
     std::atomic<bool> ended_{false};
     rfb::ServerSession session_;
@@ -204,7 +250,9 @@ VncServer::VncServer(const ServerSettings& settings, Platform& platform, Doorway
       observer_(observer),
       gate_(settings, doorway, log),
       listener_({"", static_cast<std::uint16_t>(settings.port)}),
-      desktop_(platform, settings, name, *this) {}
+      desktop_(platform, settings, name, *this),
+      sound_(platform, [this](const SoundSamples& samples) { sendSound(samples); }, [this](const std::string& text) { onProblem(text); }),
+      files_(platform.fileDesk(), *this) {}
 
 VncServer::~VncServer() { stop(); }
 
@@ -216,8 +264,11 @@ void VncServer::onClipboard(const std::string& text, SharedDesktop::User author)
 }
 
 void VncServer::tellPerson(const Visitor& visitor, const std::string& event) {
+    tellPerson(visitor.account.name + " (" + visitor.address + ") " + event + ".");
+}
+
+void VncServer::tellPerson(const std::string& text) {
     if (!settings_.notify) return;
-    const std::string text = visitor.account.name + " (" + visitor.address + ") " + event + ".";
     if (observer_) observer_->onNotice(text);
     try {
         platform_.notify("SolidVNC", text);
@@ -233,7 +284,7 @@ void VncServer::addPresent(GuestInfo guest) {
         const std::scoped_lock lock(presentMutex_);
         present_.push_back(std::move(guest));
     }
-    if (observer_) observer_->onGuestsChanged();
+    presentChanged();
 }
 
 void VncServer::removePresent(int number) {
@@ -241,17 +292,30 @@ void VncServer::removePresent(int number) {
         const std::scoped_lock lock(presentMutex_);
         std::erase_if(present_, [&](const GuestInfo& guest) { return guest.number == number; });
     }
-    if (observer_) observer_->onGuestsChanged();
+    presentChanged();
 }
 
-void VncServer::setChat(int number, bool chat) {
+void VncServer::setFeatures(int number, Feature features) {
     {
         const std::scoped_lock lock(presentMutex_);
         for (GuestInfo& guest : present_) {
-            if (guest.number == number) guest.chat = chat;
+            if (guest.number == number) guest.features = features;
         }
     }
+    presentChanged();
+}
+
+void VncServer::presentChanged() {
+    {
+        const std::scoped_lock lock(presentMutex_);
+        sound_.select(std::ranges::any_of(present_, [](const GuestInfo& guest) { return has(guest.features, Feature::Sound); }));
+    }
     if (observer_) observer_->onGuestsChanged();
+}
+
+void VncServer::sendSound(const SoundSamples& samples) {
+    const std::scoped_lock lock(mutex_);
+    for (const auto& guest : guests_) guest->sendSound(samples);
 }
 
 void VncServer::passChat(Guest& author, const std::string& text) {
@@ -269,6 +333,51 @@ void VncServer::chat(const std::string& text) {
     bool sent = false;
     for (const auto& guest : guests_) sent = guest->sendChat(text) || sent;
     if (!sent) throw NotAvailable("No connected user can get chat messages.");
+}
+
+void VncServer::sendFiles(int guest, const std::vector<FileToSend>& files) {
+    const std::scoped_lock lock(mutex_);
+    bool sent = false;
+    for (const auto& item : guests_) {
+        if (guest == 0 || item->number() == guest) sent = item->sendFiles(files) || sent;
+    }
+    if (!sent) throw NotAvailable("No connected user can get files.");
+}
+
+void VncServer::onTransfersChanged() {
+    std::vector<FileTransfer> transfers = files_.transfers();
+    std::set<TransferNumber> ended;
+    for (const FileTransfer& transfer : transfers) {
+        if (transfer.step != TransferStep::Done && transfer.step != TransferStep::Stopped) continue;
+        ended.insert(transfer.number);
+        if (!endedTransfers_.contains(transfer.number)) onTransferEnded(transfer);
+    }
+    endedTransfers_ = std::move(ended);
+    std::erase_if(transfers, [&](const FileTransfer& transfer) { return endedTransfers_.contains(transfer.number); });
+    // A folder can have many files, thus tell the person only after the last one.
+    if (receivedFiles_ > 0 && std::ranges::none_of(transfers, [](const FileTransfer& transfer) { return !transfer.outgoing; })) {
+        const int count = std::exchange(receivedFiles_, 0);
+        tellPerson((count == 1 ? "One new file is" : std::to_string(count) + " new files are") + std::string(" in the directory for downloads."));
+    }
+    if (observer_) observer_->onTransfers(transfers);
+}
+
+void VncServer::onTransferEnded(const FileTransfer& transfer) {
+    ActivityRecord record{transfer.outgoing ? Activity::FileSent : Activity::FileReceived, {}, {}, transfer.name};
+    {
+        const std::scoped_lock lock(presentMutex_);
+        const auto guest = std::ranges::find(present_, transfer.peer, &GuestInfo::filePeer);
+        if (guest != present_.end()) {
+            record.address = guest->address;
+            record.user = guest->user;
+        }
+    }
+    if (transfer.step == TransferStep::Done) {
+        if (!transfer.outgoing) ++receivedFiles_;
+        return log_.add(record);
+    }
+    if (!transfer.outgoing || transfer.reason == FileStop::Cancelled) return;
+    if (observer_) observer_->onNotice("The server did not send the file " + transfer.name + ".");
 }
 
 std::vector<GuestInfo> VncServer::guests() {

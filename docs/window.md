@@ -69,6 +69,16 @@ The program keeps the messages until it ends. The icon does not show the text
 of a message, because other persons can see it. If the window does not operate,
 you get no messages.
 
+## Files
+
+To send files to all connected users, open the menu and select **Send files**.
+You can also drop files and folders on the window. The users must have the
+permission to get files.
+
+The window shows how many files come and go. The server puts the files from a
+connected user in your directory for downloads, and shows a message after the
+last file.
+
 ## Build the window
 
 The window uses MFC from clang-retro, thus it needs Clang. Set

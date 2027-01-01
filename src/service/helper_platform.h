@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 
+#include "helper_channel.h"
 #include "solidvnc/base/stream.h"
 #include "solidvnc/server/platform.h"
 
@@ -37,8 +38,9 @@ public:
     /**
      * Use a new helper. The function ends the connection to the old one.
      * @param stream  The connection to the helper, or null if there is no desktop now.
+     * @param owner   The person whose files the helper can use, or an empty text.
      */
-    void attach(std::unique_ptr<Stream> stream);
+    void attach(std::unique_ptr<Stream> stream, const std::string& owner = {});
 
     std::vector<std::string> describe() override { return {"A helper program supplies the desktop."}; }
     std::vector<std::unique_ptr<ScreenCapture>> captures() override;
@@ -47,6 +49,8 @@ public:
     std::unique_ptr<TestWindow> testWindow() override { return nullptr; }
     std::unique_ptr<Clipboard> clipboard() override;
     std::unique_ptr<PointerWatch> pointerWatch() override;
+    std::unique_ptr<SoundCapture> soundCapture() override;
+    std::unique_ptr<FileDesk> fileDesk() override;
     bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override;
     void notify(const std::string& title, const std::string& text) override;
     void lock() override;
@@ -60,12 +64,31 @@ private:
     class RemoteEffect;
     class RemoteClipboard;
     class RemotePointer;
+    class RemoteSound;
+    class RemoteFiles;
+
+    /**
+     * Start or stop some work of this helper and of the next helpers.
+     * @param use     Remembers the selection for the next helpers.
+     * @param active  True to start.
+     * @param action  The request to the current helper.
+     */
+    void select(bool& use, bool active, Action action);
 
     /**
      * Get the connection to the helper.
      * @throws NotAvailable  There is no helper now.
      */
     std::shared_ptr<Link> link();
+
+    /** Tell the listener for files which person uses the desktop. The caller must lock filesMutex_. */
+    void tellOwner();
+
+    /**
+     * Give the result for a file to the listener.
+     * @param frame  The message of the helper.
+     */
+    void useFiles(Frame& frame);
 
     /** Get the connection to the helper, or null. */
     std::shared_ptr<Link> linkIfAny();
@@ -78,6 +101,12 @@ private:
     std::set<EffectEntry::Kind> effects_;  ///< A new helper must start these effects again.
     bool usesClipboard_ = false;
     bool usesPointer_ = false;
+    bool usesSound_ = false;
+    std::string owner_;  ///< The person whose files the helper can use.
+
+    /** Protects files_ also while it gets an event. Do not lock it after mutex_. */
+    std::mutex filesMutex_;
+    FileDeskListener* files_ = nullptr;
 };
 
 }  // namespace solidvnc::server
