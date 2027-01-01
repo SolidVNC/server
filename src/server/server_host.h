@@ -85,8 +85,10 @@ private:
     void change(const ControlMessage& change) override;
     void disconnect(int guest) override;
     void stop() override;
+    void chat(const std::string& text) override;
     void onGuestsChanged() override;
     void onNotice(const std::string& text) override;
+    bool onChat(const std::string& text, const std::string& sender) override;
 
     /**
      * Keep the problem that stops the server, and tell the windows.
@@ -141,6 +143,8 @@ protected:
     ServerSettings load() const override;
     void operate(const ServerSettings& settings) override;
     void onStarted() override;
+    /** Only the current user can connect to this server. */
+    bool atComputer(std::uint32_t) override { return true; }
 
 private:
     const Values values_;
@@ -163,6 +167,7 @@ public:
 protected:
     void operate(const ServerSettings& settings) override;
     void onStarted() override { started_(); }
+    bool atComputer(std::uint32_t login) override { return seat_.hasMonitor(login); }
 
 private:
     Seat& seat_;

@@ -11,10 +11,11 @@ namespace {
 using gui::toCString;
 
 /** The check boxes of the users page, and their permissions. */
-constexpr std::array<std::pair<int, Permission>, 5> kPermissions{{{IDC_MAY_VIEW, Permission::View},
+constexpr std::array<std::pair<int, Permission>, 6> kPermissions{{{IDC_MAY_VIEW, Permission::View},
                                                                   {IDC_MAY_TYPE, Permission::Keyboard},
                                                                   {IDC_MAY_POINT, Permission::Mouse},
                                                                   {IDC_MAY_COPY, Permission::Clipboard},
+                                                                  {IDC_MAY_CHAT, Permission::Chat},
                                                                   {IDC_MAY_SKIP, Permission::SkipApproval}}};
 
 }  // namespace

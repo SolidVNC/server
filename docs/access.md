@@ -63,8 +63,9 @@ a user name, or `@` and the name of a group, or `*` for all users. Then comes
 | `keyboard` | Use the keyboard |
 | `mouse` | Use the mouse |
 | `clipboard` | Copy and paste |
+| `chat` | Send and read chat messages |
 | `skip-approval` | Connect without a question to the person at the computer |
-| `normal` | The first four items |
+| `normal` | The first five items |
 | `admin` | All items |
 | `none` | Refuse the user |
 

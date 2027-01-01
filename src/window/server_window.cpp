@@ -20,7 +20,7 @@ constexpr int kBandHeight = 28;  ///< In dialog units.
 constexpr const char* kUsualPort = "5900";
 
 /** The links, in the sequence of links_. */
-constexpr std::array<int, 4> kLinks{IDC_OTHER, IDC_START_SERVICE, IDC_START_USER, IDC_DISCONNECT};
+constexpr std::array<int, 5> kLinks{IDC_OTHER, IDC_START_SERVICE, IDC_START_USER, IDC_DISCONNECT, IDC_CHAT};
 
 /**
  * Get the state from a message.
@@ -61,7 +61,9 @@ BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
     ON_BN_CLICKED(IDC_START_SERVICE, OnStartService)
     ON_BN_CLICKED(IDC_START_USER, OnStartUser)
     ON_BN_CLICKED(IDC_DISCONNECT, OnDisconnect)
+    ON_BN_CLICKED(IDC_CHAT, OnChat)
     ON_COMMAND(ID_SERVER_OPEN, OnOpen)
+    ON_COMMAND(ID_SERVER_CHAT, OnChat)
     ON_COMMAND(ID_SERVER_SETTINGS, OnSettings)
     ON_COMMAND(ID_SERVER_DISCONNECT, OnDisconnect)
     ON_COMMAND(ID_SERVER_SERVICE, OnStartService)
@@ -72,7 +74,11 @@ BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
     ON_MESSAGE(kTrayMessage, OnTray)
 END_MESSAGE_MAP()
 
-ServerWindow::ServerWindow() : StyledDialog(IDD_SERVER, nullptr) {}
+ServerWindow::ServerWindow()
+    : StyledDialog(IDD_SERVER, nullptr), chat_([this](const std::string& text) {
+          if (!mode_) throw std::runtime_error("The server does not operate.");
+          askServer(*mode_, makeChat(text));
+      }) {}
 
 ServerWindow::~ServerWindow() {
     if (command_.joinable()) command_.join();
@@ -107,6 +113,7 @@ BOOL ServerWindow::OnInitDialog() {
     }
     taskbarCreated_ = RegisterWindowMessage(_T("TaskbarCreated"));
     icon_ = std::make_unique<TrayIcon>(m_hWnd, kTrayMessage);
+    chat_.create(this);
     showState();
     link_ = std::make_unique<ServerLink>(m_hWnd, kLinkMessage);
     SetFocus();  // The person comes to read, thus no button needs the keyboard.
@@ -212,6 +219,9 @@ void ServerWindow::showGuests() {
     SetDlgItemText(IDC_GUESTS, title);
     SetDlgItemText(IDC_GUEST_LIST, joined(guests));
     setVisible({IDC_DISCONNECT}, !guests.empty());
+    const std::size_t readers = state_.all("chat-guest").size();
+    setVisible({IDC_CHAT}, readers > 0);
+    chat_.setUsers(readers);
 }
 
 void ServerWindow::showSecurity() {
@@ -232,6 +242,13 @@ LRESULT ServerWindow::OnLink(WPARAM, LPARAM) {
     while (const auto event = link_ ? link_->next() : std::nullopt) {
         if (event->message.type == "event") {
             icon_->tell(event->message.value("text"));
+            continue;
+        }
+        if (event->message.type == "chat") {
+            // Other persons can see the message of the icon, thus it does not have the text.
+            const std::string sender = event->message.value("sender");
+            icon_->tell(sender + " sent a chat message.");
+            chat_.receive(sender, chatText(event->message));
             continue;
         }
         mode_ = event->mode;
@@ -340,6 +357,7 @@ void ServerWindow::showMenu(CPoint position) {
         items.EnableMenuItem(item, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
     };
     enable(ID_SERVER_SETTINGS, mode_.has_value());
+    enable(ID_SERVER_CHAT, mode_.has_value());
     enable(ID_SERVER_DISCONNECT, !state_.all("guest").empty());
     enable(ID_SERVER_SERVICE, mode_ != ServerMode::Service);
     if (!hidden_) items.DeleteMenu(ID_SERVER_OPEN, MF_BYCOMMAND);

@@ -26,6 +26,10 @@ computers cannot connect.
 - In service mode, the client must make sure that the server has the rights of
   the system: `root`, or the account `SYSTEM`. If not, the client must
   disconnect.
+- Only the person at the computer can chat. In service mode, this is the user of
+  the desktop that the monitor shows. An administrator with a different desktop
+  cannot read or send chat messages. On Windows XP, nobody can chat in service
+  mode, because the system does not tell who the client is.
 - In each mode, only one server can use the address. A second server must stop.
 
 ## Message format
@@ -54,14 +58,15 @@ For example:
 | --- | --- | --- | --- |
 | `state` | None | See | `state` |
 | `settings` | None | See | `settings` |
-| `watch` | None | See | `state` now and after each change, and `event` |
+| `watch` | None | See | `state` now and after each change, `event` and `chat` |
 | `change` | The settings with new values | Change | `done` |
 | `disconnect` | `guest`: the number of a user, or 0 for all | Change | `done` |
+| `chat` | `text`: one line of the message. It can occur more than one time. | The person at the computer | `done` |
 | `stop` | None | Change | `done`. Then the server stops. |
 
 The server answers the requests in their sequence. If it cannot do a request,
-the answer is `refused` with the value `cause`. A `state` or an `event` can
-come between a request and its answer. A service refuses `stop`, because the
+the answer is `refused` with the value `cause`. A `state`, an `event` or a
+`chat` can come between a request and its answer. A service refuses `stop`, because the
 system stops a service.
 
 If one value of `change` is wrong, no setting changes. After a change, the
@@ -86,8 +91,9 @@ those of [the settings](settings.md).
 | `internet-address` | The address and the open port of the router, with a space between them |
 | `router-problem` | The cause why there is no open port of the router |
 | `guest` | A connected user: the number, the address and the user name, with spaces between them |
+| `chat-guest` | The number of a connected user who can chat |
 
-The names `address`, `tailscale-address` and `guest` can occur zero or more
+The names `address`, `tailscale-address`, `guest` and `chat-guest` can occur zero or more
 times. The two names for the router occur only if the setting `router-port` is
 `on`. A user name can contain
 spaces.
@@ -96,3 +102,10 @@ spaces.
 
 The value `text` is a text for the person at the computer, for example that a
 user connected. The server sends it only if the setting `notify` is `on`.
+
+## The message `chat`
+
+A connected user sent a chat message. The value `sender` is the name of the
+user. Each value `text` is one line. The server sends the message only to the
+programs of the person at the computer that sent `watch`. It does not keep the
+message. The maximum length of a text is 16 KiB.

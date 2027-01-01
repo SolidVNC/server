@@ -25,6 +25,7 @@ public:
     StartedHelper startHelper() override;
     ~WindowsSeat() override;
     bool someoneLoggedOn() override;
+    bool hasMonitor(std::uint32_t login) override;
     LogonStep logOn(const SignInRequest& request, const Account& account) override;
     void pressSecureAttention() override;
 

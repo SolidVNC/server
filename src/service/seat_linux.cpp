@@ -194,6 +194,11 @@ bool LinuxSeat::someoneLoggedOn() {
            readText([&](char** text) { return sd_session_get_class(session->id.c_str(), text); }) == "user";
 }
 
+bool LinuxSeat::hasMonitor(std::uint32_t login) {
+    const auto session = activeSession();
+    return session && session->user == login;
+}
+
 LogonStep LinuxSeat::logOn(const SignInRequest&, const Account& account) {
     const auto session = activeSession();
     if (!session || !someoneLoggedOn() || findUser(session->user).name != account.name) return LogonStep::None;

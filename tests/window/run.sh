@@ -4,6 +4,7 @@
 # Operate the settings window on Linux, with a server in user mode.
 #   $1  The directory with solidvnc-server and solidvnc-server-window.
 #   $2  The directory for the screenshots.
+# PROBE_PASSWORD gives the password of the current user, for the chat.
 set -euo pipefail
 programs=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -89,13 +90,31 @@ click "$settings" 107 43
 click "$settings" 84 289
 xdotool type "$(id -un)"
 click "$settings" 236 288
-click "$settings" 223 167
+click "$settings" 223 157
 import -window root "$pictures/settings.png"
 click "$settings" 275 343
-wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse"
+wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat"
+
+echo "Chat with a connected user"
+wait_for "The server did not start again." has_state "condition = ready"
+# The chat must also open if the window is only an icon.
+click 'SolidVNC Server' 603 12
+wait_for "The window did not close." is_closed
+PROBE_USER=$(id -un) "$programs/sendkeys" 127.0.0.1::5993 wait=1000 'chat=Can you help me?' wait=10000 >"$bar/chat.txt" & client=$!
+chat='SolidVNC Server chat'
+wait_for "The chat did not open." xdotool search --onlyvisible --name "^$chat\$"
+sleep 1
+click "$chat" 100 265
+xdotool type 'Yes, I see your screen.'
+xdotool key Return
+wait_for "The user did not get the answer." grep -qx 'chat : Yes, I see your screen.' "$bar/chat.txt"
+sleep 0.5
+import -window root "$pictures/chat.png"
+touch "$bar/click"
+wait_for "The icon did not open the window." is_open
+wait "$client"
 
 echo "Stop the server"
-wait_for "The server did not start again." has_state "condition = ready"
 kill "${jobs[1]}"
 wait "${jobs[1]}" || true
 sleep 2

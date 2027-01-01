@@ -188,6 +188,8 @@ void WindowsSeat::stopLogon() {
     logon_.join();
 }
 
+bool WindowsSeat::hasMonitor(std::uint32_t login) { return login != kNoSession && session() == login; }
+
 LogonStep WindowsSeat::logOn(const SignInRequest& request, const Account& account) {
     if (const Handle owner = userToken()) {
         const auto user = accountOf(owner.get());

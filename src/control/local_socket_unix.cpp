@@ -89,7 +89,7 @@ LocalConnection LocalListener::accept() {
         auto stream = std::make_unique<SocketStream>(client);
         const auto user = peerOf(client);
         const bool administrator = user && (*user == 0 || *user == geteuid());
-        if (administrator || mode_ == ServerMode::Service) return {std::move(stream), administrator};
+        if (administrator || mode_ == ServerMode::Service) return {std::move(stream), administrator, user.value_or(kNoLogin)};
     }
     return {};
 }

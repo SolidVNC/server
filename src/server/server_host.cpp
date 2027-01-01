@@ -126,6 +126,7 @@ ControlMessage ServerHost::state() {
     addRouter(values);
     for (const GuestInfo& guest : guests) {
         values.emplace_back("guest", std::to_string(guest.number) + " " + guest.address + " " + guest.user);
+        if (guest.chat) values.emplace_back("chat-guest", std::to_string(guest.number));
     }
     return message;
 }
@@ -174,6 +175,14 @@ void ServerHost::stop() {
 void ServerHost::onGuestsChanged() {
     if (control_) control_->stateChanged();
 }
+
+void ServerHost::chat(const std::string& text) {
+    const std::scoped_lock lock(mutex_);
+    if (!server_) throw std::runtime_error("The server does not operate now.");
+    server_->chat(text);
+}
+
+bool ServerHost::onChat(const std::string& text, const std::string& sender) { return control_ && control_->chat(text, sender); }
 
 void ServerHost::onNotice(const std::string& text) {
     if (control_) control_->tell(text);

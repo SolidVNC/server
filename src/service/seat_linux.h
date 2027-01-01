@@ -22,6 +22,7 @@ public:
     std::string desktop() override;
     StartedHelper startHelper() override;
     bool someoneLoggedOn() override;
+    bool hasMonitor(std::uint32_t login) override;
 
     /**
      * Unlock the session of the user. A logon screen has no function for a sign-in, thus the user types there.

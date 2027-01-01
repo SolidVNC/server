@@ -13,6 +13,7 @@ else()
 endif()
 
 add_executable(solidvnc-server-window WIN32
+  chat_window.cpp
   main.cpp
   server_link.cpp
   server_program_$<IF:$<BOOL:${WIN32}>,windows,unix>.cpp

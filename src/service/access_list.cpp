@@ -17,7 +17,8 @@ constexpr struct {
     {"none", Permission::None},           {"view", Permission::View},
     {"normal", Permission::Normal},       {"admin", Permission::Administrator},
     {"keyboard", Permission::Keyboard},   {"mouse", Permission::Mouse},
-    {"clipboard", Permission::Clipboard}, {"skip-approval", Permission::SkipApproval},
+    {"clipboard", Permission::Clipboard}, {"chat", Permission::Chat},
+    {"skip-approval", Permission::SkipApproval},
 };
 
 /**

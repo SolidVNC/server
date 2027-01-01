@@ -24,6 +24,7 @@ struct GuestInfo {
     int number;  ///< The number of the connection.
     std::string user;
     std::string address;
+    bool chat = false;  ///< The user can send and get chat messages.
 };
 
 /** Receives the events that a window shows. All threads of the server can call the functions. */
@@ -39,6 +40,14 @@ public:
      * @param text  The message.
      */
     virtual void onNotice(const std::string& text) = 0;
+
+    /**
+     * A user wrote a chat message.
+     * @param text    The UTF-8 text.
+     * @param sender  The name of the user.
+     * @return False if the person at the computer cannot see it.
+     */
+    virtual bool onChat(const std::string& text, const std::string& sender) = 0;
 };
 
 /**
@@ -87,6 +96,13 @@ public:
      */
     void disconnect(int number);
 
+    /**
+     * Send a chat message of the person at the computer to all users who can chat.
+     * @param text  The UTF-8 text.
+     * @throws NotAvailable  There is no such user, or the text is too long.
+     */
+    void chat(const std::string& text);
+
 private:
     class Guest;
 
@@ -113,6 +129,13 @@ private:
     void tellPerson(const Visitor& visitor, const std::string& event);
 
     /**
+     * Send the chat message of a user to the other users and to the person at the computer.
+     * @param author  The user.
+     * @param text    The UTF-8 text.
+     */
+    void passChat(Guest& author, const std::string& text);
+
+    /**
      * Add a user to the list of the connected users.
      * @param guest  The user.
      */
@@ -123,6 +146,13 @@ private:
      * @param number  The number of the connection.
      */
     void removePresent(int number);
+
+    /**
+     * Remember if a user can chat.
+     * @param number  The number of the connection.
+     * @param chat    True if the user can chat.
+     */
+    void setChat(int number, bool chat);
 
     const ServerSettings settings_;
     Platform& platform_;

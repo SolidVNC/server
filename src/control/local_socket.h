@@ -35,10 +35,15 @@ public:
     AlreadyOperates() : std::runtime_error("A SolidVNC server already operates.") {}
 };
 
+/** The system did not tell who the other side is. */
+inline constexpr std::uint32_t kNoLogin = 0xFFFFFFFF;
+
 /** A connection that the listener accepted. */
 struct LocalConnection {
     std::unique_ptr<Stream> stream;
     bool administrator = false;  ///< The other side has the rights to change the server.
+    /** The user identifier on Linux and macOS, or the number of the session on Windows. */
+    std::uint32_t login = kNoLogin;
 };
 
 /** Accepts local connections. */

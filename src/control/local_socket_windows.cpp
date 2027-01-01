@@ -13,6 +13,7 @@
 #include <exception>
 #include <stdexcept>
 
+#include "platform/windows.h"
 #include "solidvnc/base/unicode.h"
 
 namespace solidvnc::server {
@@ -55,6 +56,17 @@ bool clientIsAdministrator(HANDLE pipe) {
     // A thread with the wrong user must not continue.
     if (!RevertToSelf()) std::terminate();
     return result != FALSE;
+}
+
+/**
+ * Get the session of the client of a pipe.
+ * @param pipe  The end of the server.
+ * @return The number, or kNoLogin. Windows XP and earlier do not have the function.
+ */
+std::uint32_t clientSession(HANDLE pipe) {
+    const auto get = findFunction<BOOL WINAPI(HANDLE, PULONG)>("kernel32.dll", "GetNamedPipeClientSessionId");
+    ULONG session = 0;
+    return get && get(pipe, &session) ? static_cast<std::uint32_t>(session) : kNoLogin;
 }
 
 /**
@@ -126,7 +138,8 @@ LocalConnection LocalListener::accept() {
             continue;
         }
         const bool administrator = mode_ == ServerMode::User || clientIsAdministrator(next_.get());
-        return {std::make_unique<PipeStream>(std::move(next_)), administrator};
+        const std::uint32_t login = clientSession(next_.get());
+        return {std::make_unique<PipeStream>(std::move(next_)), administrator, login};
     }
     return {};
 }

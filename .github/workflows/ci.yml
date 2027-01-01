@@ -240,12 +240,16 @@ jobs:
             libxkbcommon-dev libpipewire-0.3-dev libglib2.0-dev
       - name: Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
             -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          cmake --build build --target solidvnc-server solidvnc-server-window
+          cmake --build build --target solidvnc-server solidvnc-server-window sendkeys
       - name: Test the window
-        run: tests/window/run.sh build pictures
+        run: |
+          # The server asks PAM for the password of its own user.
+          sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
+          echo "$USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
+          PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD tests/window/run.sh build pictures
       - uses: actions/upload-artifact@v7
         if: always()
         with:

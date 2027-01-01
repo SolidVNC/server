@@ -14,6 +14,9 @@ A window shows the address, the identity check and the connected users, and
 changes the settings. The server can start with the computer and show the logon
 screen, or share only your desktop.
 
+A connected user and the person at the computer can chat. The current client
+does not have a chat window yet.
+
 ![The window of the server](docs/images/server-window-windows.png)
 
 **It is not ready for daily use.** The tests of the service on macOS and on

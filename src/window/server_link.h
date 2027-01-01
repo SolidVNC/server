@@ -26,7 +26,7 @@ public:
     /** What the thread found. */
     struct Event {
         std::optional<ServerMode> mode;  ///< Empty if no server operates.
-        ControlMessage message;          ///< A "state" or an "event" message. Empty if no server operates.
+        ControlMessage message;          ///< A "state", an "event" or a "chat" message. Empty if no server operates.
     };
 
     /**
