@@ -195,10 +195,12 @@ wait $client || true
 examine_color "$first" aa2200
 
 echo '== A different command'
-change --last-user=log-off '--desktop-command=xsetroot -solid "#118811"; exec sleep 100'
+change --last-user=log-off '--desktop-command=xsetroot -solid "#118811"; echo private; exec sleep 100'
 PROBE_USER=$first "$build/sendkeys" "$host" wait=100 || fail 'The client cannot connect.'
 wait_for 'The server does not log the last user off.' bash -c "! pgrep -u $first -x Xvfb"
 examine_color "$first" 118811
+if grep -q private "$work/server.log"; then fail 'The log has the messages of the programs of a user.'; fi
+grep -qx private "$(getent passwd "$first" | cut -d: -f6)/.xsession-errors" || fail 'The user does not get the messages of the programs.'
 
 echo '== A desktop that does not start'
 wait_for 'The server does not log the last user off.' bash -c "! pgrep -u $first -x Xvfb"
