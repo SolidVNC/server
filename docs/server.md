@@ -130,6 +130,8 @@ who have the permission `get-files`. Refer to [The settings window](window.md#fi
 - On Windows, the files also wait while the computer is locked, and during an
   administrator question.
 - If a different person logs on, the transfers stop.
+- On macOS, the system asks the person one time if the server can use the
+  directory for downloads. Allow this.
 - After a lost connection, the viewer can offer the same file again. The
   transfer then continues from its last position.
 - The activity log has the name of each file and the name of the user.

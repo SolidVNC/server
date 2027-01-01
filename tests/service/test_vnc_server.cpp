@@ -387,15 +387,15 @@ TEST_CASE("the users and the person at the computer send files") {
     files.exchange().send(client.filePeer(), {source, "folder/to server.txt"});
     CHECK(files.waitEnded(1) == std::vector{solidvnc::TransferStep::Done});
     CHECK(computer.read("folder/to server.txt") == text);
-    REQUIRE(f.observer.notices.waitFor(1));
-    CHECK(f.observer.notices.list() == Steps{"One new file is in the directory for downloads."});
+    REQUIRE(f.observer.notices.waitFor(2));
+    CHECK(f.observer.notices.list().back() == "One new file is in the directory for downloads.");
 
     f.server().sendFiles(0, {{computer.write("to client.txt", "hello"), "to client.txt"}});
     CHECK(files.waitEnded(2).back() == solidvnc::TransferStep::Done);
     CHECK(files.directory().read("to client.txt") == "hello");
 
     f.server().sendFiles(0, {{computer.path() + "/missing", "missing"}});
-    REQUIRE(f.observer.notices.waitFor(2));
+    REQUIRE(f.observer.notices.waitFor(3));
     CHECK(f.observer.notices.list().back() == "The server did not send the file missing.");
     f.stop();
     CHECK(contains(f.text, " file-received address=\"127.0.0.1\" user=\"alice\""));

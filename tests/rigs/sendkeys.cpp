@@ -19,6 +19,7 @@
 
 #include "solidvnc/base/tcp_stream.h"
 #include "solidvnc/files/file_exchange.h"
+#include "solidvnc/base/files.h"
 #include "solidvnc/files/local_files.h"
 #include "solidvnc/rfb/client_session.h"
 

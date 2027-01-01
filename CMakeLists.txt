@@ -36,7 +36,7 @@ add_library(solidvnc_platform STATIC src/image.cpp src/pointer_shape.cpp src/joi
   src/platform/file_desk.cpp src/platform/keyboard_input.cpp
   src/platform/monitor_layout.cpp ${SOLIDVNC_PLATFORM_SOURCES})
 target_include_directories(solidvnc_platform PUBLIC include)
-target_link_libraries(solidvnc_platform PRIVATE solidvnc::base ${SOLIDVNC_PLATFORM_LIBRARIES})
+target_link_libraries(solidvnc_platform PUBLIC solidvnc::files PRIVATE solidvnc::base ${SOLIDVNC_PLATFORM_LIBRARIES})
 
 add_executable(sharetrial tools/sharetrial.cpp)
 target_link_libraries(sharetrial PRIVATE solidvnc_platform)

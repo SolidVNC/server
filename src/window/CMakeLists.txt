@@ -24,7 +24,7 @@ add_executable(solidvnc-server-window WIN32
   ../service/access_list.cpp
   ../service/text.cpp)
 target_include_directories(solidvnc-server-window PRIVATE ../../include ..)
-target_link_libraries(solidvnc-server-window PRIVATE solidvnc_gui solidvnc_control)
+target_link_libraries(solidvnc-server-window PRIVATE solidvnc_gui solidvnc_control solidvnc::files)
 target_compile_definitions(solidvnc-server-window PRIVATE SOLIDVNC_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   target_compile_definitions(solidvnc-server-window PRIVATE NOMINMAX)

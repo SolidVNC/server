@@ -32,7 +32,8 @@ sudo install -m 755 "$build/solidvnc-server" "$program"
 
 # A person gives these permissions in System Settings. The build machine has
 # them for its own programs, thus copy the entries.
-for permission in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent; do
+for permission in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent \
+  kTCCServiceSystemPolicyDownloadsFolder; do
   sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "
     CREATE TEMP TABLE entry AS SELECT * FROM access WHERE auth_value = 2 AND client_type = 1 LIMIT 1;
     UPDATE entry SET service = '$permission', client = '$program', csreq = NULL;
@@ -50,6 +51,10 @@ sleep 2
 "$build/vncprobe" -b 256 -m 100,100 -o "$picture" 127.0.0.1::$port || fail 'The client cannot connect.'
 [ "$(tail -c +20 "$picture" | xxd -p -c 3 | sort -u | wc -l)" -gt 1 ] || fail 'The picture has only one color.'
 "$build/sendkeys" 127.0.0.1::$port move=300,300 wait=1000 pointer || fail 'The client cannot move the pointer.'
+file=solidvnc-test-$RANDOM.bin
+head -c 3000000 /dev/urandom >"/tmp/$file"
+"$build/sendkeys" 127.0.0.1::$port send="/tmp/$file" files=1
+cmp "/tmp/$file" "$HOME/Downloads/$file" || fail 'The user does not have the file.'
 
 sudo cat "$settings/activity.log"
 sudo "$program" --uninstall

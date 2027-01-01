@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Install the service on a computer with systemd, connect to the logon screen,
-# log on with the keyboard of the client, and stay connected on the desktop of
-# the user.
+# log on with the keyboard of the client, stay connected on the desktop of the
+# user, and send a file.
 #
 # Usage: service.sh BUILD_DIRECTORY PICTURE_DIRECTORY
 #
@@ -96,6 +96,12 @@ xterm_environment=(env DISPLAY=:0 XAUTHORITY="/home/$PROBE_USER/.Xauthority")
 runuser -u "$PROBE_USER" -- "${xterm_environment[@]}" xterm -e 'whoami; sleep 60' &
 sleep 2
 save_picture desktop
+
+head -c 3000000 /dev/urandom >"$pictures/file.bin"
+"$build/sendkeys" "$host" send="$pictures/file.bin" files=1
+cmp "$pictures/file.bin" "/home/$PROBE_USER/Downloads/file.bin" || fail 'The user does not have the file.'
+[ "$(stat -c %U "/home/$PROBE_USER/Downloads/file.bin")" = "$PROBE_USER" ] || fail 'A wrong user owns the file.'
+rm "$pictures/file.bin"
 
 journalctl --no-pager -o cat -u solidvnc-server
 /usr/local/sbin/solidvnc-server --uninstall

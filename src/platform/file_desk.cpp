@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include "solidvnc/base/files.h"
 #include "solidvnc/files/local_files.h"
 #include "solidvnc/server/platform.h"
 

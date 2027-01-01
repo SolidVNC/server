@@ -124,7 +124,9 @@ click 'SolidVNC Server' 585 43
 xdotool key f
 wait_for "The dialog for files did not open." xdotool search --onlyvisible --name '^Open$'
 sleep 1
+xdotool key alt+n
 xdotool type "$bar/report.bin"
+sleep 0.5
 import -window root "$pictures/files.png"
 xdotool key Return
 wait "$client"
