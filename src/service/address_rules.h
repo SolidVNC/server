@@ -43,6 +43,13 @@ private:
 };
 
 /**
+ * Get the part of an address that identifies one computer. An IPv6 network with 64 bits counts as one computer,
+ * because one computer can use all of its addresses. All texts that are not an address give the same result.
+ * @param address  The address as text.
+ */
+IpAddress computerOf(std::string_view address);
+
+/**
  * The rules that permit or refuse the address of a client.
  *
  * Each rule is "+" to permit or "-" to refuse, and then an address, a network

@@ -148,7 +148,8 @@ void setSetting(ServerSettings& settings, std::string_view name, std::string_vie
             if constexpr (std::is_same_v<Value, std::string>) {
                 // A new line would let a value add more settings to the file.
                 if (value.find_first_of("\r\n") != value.npos) throw wrongValue(info, "one line of text");
-                target = value;
+                // The file has no spaces at the start and the end. Thus the value must be the same before and after a restart.
+                target = trim(value);
             } else if constexpr (std::is_same_v<Value, bool>) {
                 if (value != "on" && value != "off") throw wrongValue(info, "on or off");
                 target = value == "on";

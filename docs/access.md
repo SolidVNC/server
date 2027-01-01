@@ -37,7 +37,23 @@ An address can send five wrong passwords. Then it must wait 10 seconds, and
 the wait doubles after each more wrong password. The maximum is one hour. An
 IPv6 network with 64 bits counts as one address.
 
-## Sign-in
+## Many connections
+
+A stranger can open many connections and not sign in. These limits keep a place
+for the users:
+
+| Limit | Value |
+| --- | --- |
+| Signed-in users at the same time | 32 |
+| Connections that did not sign in yet | 32 |
+
+If there are more connections without a sign-in, the server closes one of them.
+It selects the computer that has the most, and closes its oldest connection. A
+user that signs in from a different computer is thus safe.
+
+The activity log has a maximum of 20 refusals with the same cause in one
+minute, and 20 problems. Then it has one line with the number of the others.
+
 
 The server uses the accounts of the computer. It does not keep a password, and
 it does not write a password to the log.

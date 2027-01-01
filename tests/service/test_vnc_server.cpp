@@ -835,3 +835,18 @@ TEST_CASE("a user without a desktop gets the cause") {
     Client alice(fixture.port());
     CHECK(alice.result().message.find("There is no desktop.") != std::string::npos);
 }
+
+TEST_CASE("a stranger with many connections does not stop a user") {
+    Fixture f;
+    std::vector<std::unique_ptr<solidvnc::TcpStream>> strangers;
+    for (std::size_t i = 0; i < 2 * VncServer::kMaxWaiting; ++i) {
+        strangers.push_back(solidvnc::TcpStream::connect({"127.0.0.1", static_cast<std::uint16_t>(f.server().port())}));
+    }
+    Client user(f.server().port());
+    CHECK(user.seesDesktop());
+    // The oldest connection of the stranger ended. The newest one waits.
+    std::array<std::uint8_t, 64> data;
+    CHECK(strangers.back()->readSome(data) == 12);
+    CHECK(strangers.front()->readSome(data) <= 12);
+    CHECK(strangers.front()->readSome(data) == 0);
+}

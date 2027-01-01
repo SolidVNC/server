@@ -31,7 +31,9 @@ namespace solidvnc::server {
  */
 class VncServer {
 public:
-    static constexpr std::size_t kMaxConnections = 32;  ///< The limit protects the memory of the computer.
+    // The limits protect the memory of the computer.
+    static constexpr std::size_t kMaxConnections = 32;  ///< The connected users.
+    static constexpr std::size_t kMaxWaiting = 32;      ///< The connections before the end of the sign-in.
 
     /**
      * Start to listen, and share one desktop. The server accepts connections in run().
@@ -123,6 +125,12 @@ private:
 
     /** Accept connections until stop(). */
     void acceptGuests();
+
+    /**
+     * Stop a connection before its sign-in, to make space for a new one. It is the oldest one of the computer with the
+     * most connections. Thus a stranger who opens many connections stops only the own ones. The caller has the lock.
+     */
+    void dismissWaiting();
 
     /** Remove the sessions and the workplaces that ended, and stop the idle sessions, until stop(). */
     void watchGuests();

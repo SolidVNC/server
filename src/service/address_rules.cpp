@@ -108,6 +108,12 @@ IpAddress IpAddress::network(int bits) const {
     return result;
 }
 
+IpAddress computerOf(std::string_view address) {
+    const auto parsed = IpAddress::parse(address);
+    if (!parsed) return {};
+    return parsed->isV4() ? *parsed : parsed->network(64);
+}
+
 AddressRules::AddressRules(std::string_view text) {
     if (trim(text).empty()) return;
     for (const std::string_view part : split(text, ",")) {
