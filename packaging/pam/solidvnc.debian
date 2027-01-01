@@ -1,0 +1,4 @@
+#%PAM-1.0
+# The sign-in of SolidVNC server on Debian and Ubuntu.
+@include common-auth
+@include common-account

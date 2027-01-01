@@ -74,7 +74,7 @@ public:
 
 private:
     std::shared_ptr<DesktopSession> session_ = makeMutterSession();
-    std::unique_ptr<ScreenCapture> capture_ = makeStreamCapture("person", session_);
+    std::unique_ptr<ScreenCapture> capture_ = makeStreamCapture("person", session_, std::make_shared<PointerStore>());
     Image image_;
 };
 

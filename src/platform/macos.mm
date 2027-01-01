@@ -4,6 +4,7 @@
 // is not in all of these versions when it operates.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
@@ -11,12 +12,16 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <map>
 #include <mutex>
 #include <utility>
 
-#include "solidvnc/server/platform.h"
+#include "icon_bytes.h"
+#include "keyboard_input.h"
+#include "solidvnc/server/joined_capture.h"
 
 using solidvnc::server::Image;
 using std::chrono::milliseconds;
@@ -107,27 +112,106 @@ void requireScreenRecording() {
     }
 }
 
-/** Reads the screen with ScreenCaptureKit, from macOS 12.3. */
-class KitCapture : public ScreenCapture {
+/** Get the active monitors. The first one is the main monitor. */
+std::vector<CGDirectDisplayID> activeDisplays() {
+    CGDirectDisplayID displays[32] = {};
+    std::uint32_t count = 0;
+    if (CGGetActiveDisplayList(32, displays, &count) != kCGErrorSuccess || count == 0) return {CGMainDisplayID()};
+    return {displays, displays + count};
+}
+
+/**
+ * Get the position of a monitor on the desktop, in points.
+ * @param display  The monitor.
+ */
+Rect displayArea(CGDirectDisplayID display) {
+    const CGRect bounds = CGDisplayBounds(display);
+    return {static_cast<int>(bounds.origin.x), static_cast<int>(bounds.origin.y), static_cast<int>(bounds.size.width),
+            static_cast<int>(bounds.size.height)};
+}
+
+/** Get the position of the picture on the desktop. */
+Point desktopOrigin() {
+    std::vector<Rect> areas;
+    for (const CGDirectDisplayID display : activeDisplays()) areas.push_back(displayArea(display));
+    const Rect all = joinAreas(areas);
+    return {all.x, all.y};
+}
+
+/**
+ * Do work that ends in a different thread.
+ * @param work  Starts the work. It must call its parameter at the end.
+ */
+void waitFor(void (^work)(void (^done)(NSError*))) {
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    __block NSError* problem = nil;
+    work(^(NSError* error) {
+        problem = error;
+        dispatch_semaphore_signal(ready);
+    });
+    if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) != 0) {
+        throw NotPermitted("macOS did not answer. A permission prompt can be open.");
+    }
+    if (problem) throw NotPermitted(problem.localizedDescription.UTF8String);
+}
+
+/** Reads one monitor with ScreenCaptureKit. */
+class API_AVAILABLE(macos(12.3)) DisplayStream : public MonitorSource {
 public:
-    KitCapture() : ScreenCapture("ScreenCaptureKit") {}
-    ~KitCapture() override { close(); }
+    /** @param display  The monitor. */
+    explicit DisplayStream(SCDisplay* display) : output_([SolidStreamOutput new]) {
+        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
+        // One pixel for each point keeps the positions the same as for the input.
+        configuration.width = static_cast<std::size_t>(display.width);
+        configuration.height = static_cast<std::size_t>(display.height);
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+        configuration.minimumFrameInterval = CMTimeMake(1, 60);
+        configuration.showsCursor = NO;
+        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output_];
+        NSError* error = nil;
+        [stream addStreamOutput:output_ type:SCStreamOutputTypeScreen
+             sampleHandlerQueue:dispatch_queue_create("solidvnc.capture", DISPATCH_QUEUE_SERIAL) error:&error];
+        waitFor(^(void (^done)(NSError*)) { [stream startCaptureWithCompletionHandler:done]; });
+        stream_ = stream;
+    }
+
+    ~DisplayStream() override {
+        SCStream* stream = stream_;
+        try {
+            waitFor(^(void (^done)(NSError*)) { [stream stopCaptureWithCompletionHandler:done]; });
+        } catch (const std::exception&) {
+            // The stream stopped before, for example because the monitor is gone.
+        }
+    }
+
+    bool grab(Image& image, milliseconds timeout) override { return [output_ take:image timeout:timeout]; }
+
+private:
+    SolidStreamOutput* output_;
+    SCStream* stream_ = nil;
+};
+
+/** Reads the screen with ScreenCaptureKit, from macOS 12.3. */
+class KitCapture : public JoinedCapture {
+public:
+    KitCapture() : JoinedCapture("ScreenCaptureKit") {}
 
     void open() override {
-        close();
+        clear();
         if (@available(macOS 12.3, *)) start();
         else throw NotAvailable("ScreenCaptureKit needs macOS 12.3.");
     }
 
     bool grab(Image& image, milliseconds timeout) override {
-        if (@available(macOS 12.3, *)) return [static_cast<SolidStreamOutput*>(output_) take:image timeout:timeout];
-        return false;
+        if (activeDisplays() != displays_) throw std::runtime_error("The monitors changed.");
+        return JoinedCapture::grab(image, timeout);
     }
 
     bool reportsChanges() const override { return true; }
 
 private:
-    /** Start the stream of the main monitor. */
+    /** Start the streams of all monitors. */
     API_AVAILABLE(macos(12.3)) void start() {
         requireScreenRecording();
         __block SCShareableContent* content = nil;
@@ -137,95 +221,80 @@ private:
                 done(error);
             }];
         });
-        if (content.displays.count == 0) throw NotAvailable("There is no monitor.");
-        SCDisplay* display = content.displays.firstObject;
-        for (SCDisplay* candidate in content.displays) {
-            if (candidate.displayID == CGMainDisplayID()) display = candidate;
+        displays_ = activeDisplays();
+        bool found = false;
+        for (SCDisplay* display in content.displays) {
+            if (std::ranges::find(displays_, display.displayID) == displays_.end()) continue;
+            add(std::make_unique<DisplayStream>(display), displayArea(display.displayID));
+            found = true;
         }
-        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-        SCStreamConfiguration* configuration = [SCStreamConfiguration new];
-        // One pixel for each point keeps the positions the same as for the input.
-        configuration.width = static_cast<std::size_t>(display.width);
-        configuration.height = static_cast<std::size_t>(display.height);
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        configuration.minimumFrameInterval = CMTimeMake(1, 60);
-        configuration.showsCursor = NO;
-        SolidStreamOutput* output = [SolidStreamOutput new];
-        SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:output];
-        NSError* error = nil;
-        [stream addStreamOutput:output type:SCStreamOutputTypeScreen
-             sampleHandlerQueue:dispatch_queue_create("solidvnc.capture", DISPATCH_QUEUE_SERIAL) error:&error];
-        waitFor(^(void (^done)(NSError*)) { [stream startCaptureWithCompletionHandler:done]; });
-        output_ = output;
-        stream_ = stream;
+        if (!found) throw NotAvailable("There is no monitor.");
     }
 
-    /**
-     * Do work that ends in a different thread.
-     * @param work  Starts the work. It must call its parameter at the end.
-     */
-    static void waitFor(void (^work)(void (^done)(NSError*))) {
-        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
-        __block NSError* problem = nil;
-        work(^(NSError* error) {
-            problem = error;
-            dispatch_semaphore_signal(ready);
-        });
-        if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) != 0) {
-            throw NotPermitted("macOS did not answer. A permission prompt can be open.");
-        }
-        if (problem) throw NotPermitted(problem.localizedDescription.UTF8String);
-    }
-
-    /** Stop the stream. */
-    void close() {
-        if (@available(macOS 12.3, *)) {
-            if (stream_) waitFor(^(void (^done)(NSError*)) { [static_cast<SCStream*>(stream_) stopCaptureWithCompletionHandler:done]; });
-        }
-        stream_ = nil;
-        output_ = nil;
-    }
-
-    id stream_ = nil;
-    id output_ = nil;
+    std::vector<CGDirectDisplayID> displays_;
 };
 
 /** Reads the screen with the function of old versions. The headers of macOS 15 do not have it. */
-class DisplayImageCapture : public ScreenCapture {
+class DisplayImageCapture : public JoinedCapture {
 public:
-    DisplayImageCapture() : ScreenCapture("CGDisplayCreateImage") {}
+    DisplayImageCapture() : JoinedCapture("CGDisplayCreateImage") {}
 
     void open() override {
-        create_ = reinterpret_cast<CGImageRef (*)(CGDirectDisplayID)>(dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
-        if (!create_) throw NotAvailable("This macOS does not have CGDisplayCreateImage.");
+        clear();
+        const auto create = reinterpret_cast<Create*>(dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
+        if (!create) throw NotAvailable("This macOS does not have CGDisplayCreateImage.");
         requireScreenRecording();
+        displays_ = activeDisplays();
+        for (const CGDirectDisplayID display : displays_) add(std::make_unique<Source>(create, display), displayArea(display));
     }
 
-    bool grab(Image& image, milliseconds) override {
-        CGImageRef picture = create_(CGMainDisplayID());
-        if (!picture) throw NotPermitted("macOS gives no picture.");
-        // Draw the picture with one pixel for each point.
-        const CGRect bounds = CGDisplayBounds(CGMainDisplayID());
-        image.resize(static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height));
-        CGColorSpaceRef colors = CGImageGetColorSpace(picture);
-        CGContextRef context = CGBitmapContextCreate(
-            image.row(0), static_cast<std::size_t>(image.width()), static_cast<std::size_t>(image.height()), 8,
-            static_cast<std::size_t>(image.width()) * 4, colors,
-            static_cast<std::uint32_t>(kCGImageAlphaNoneSkipFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
-        CGContextDrawImage(context, CGRectMake(0, 0, image.width(), image.height()), picture);
-        CGContextRelease(context);
-        CGImageRelease(picture);
-        return true;
+    bool grab(Image& image, milliseconds timeout) override {
+        if (activeDisplays() != displays_) throw std::runtime_error("The monitors changed.");
+        return JoinedCapture::grab(image, timeout);
     }
 
 private:
-    CGImageRef (*create_)(CGDirectDisplayID) = nullptr;
+    using Create = CGImageRef(CGDirectDisplayID);
+
+    /** Reads one monitor. */
+    class Source : public MonitorSource {
+    public:
+        /**
+         * Prepare the source.
+         * @param create   The function CGDisplayCreateImage().
+         * @param display  The monitor.
+         */
+        Source(Create* create, CGDirectDisplayID display) : create_(create), display_(display) {}
+
+        bool grab(Image& image, milliseconds) override {
+            CGImageRef picture = create_(display_);
+            if (!picture) throw NotPermitted("macOS gives no picture.");
+            // Draw the picture with one pixel for each point.
+            const Rect area = displayArea(display_);
+            image.resize(area.width, area.height);
+            CGColorSpaceRef colors = CGImageGetColorSpace(picture);
+            CGContextRef context = CGBitmapContextCreate(
+                image.row(0), static_cast<std::size_t>(image.width()), static_cast<std::size_t>(image.height()), 8,
+                static_cast<std::size_t>(image.width()) * 4, colors,
+                static_cast<std::uint32_t>(kCGImageAlphaNoneSkipFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
+            CGContextDrawImage(context, CGRectMake(0, 0, image.width(), image.height()), picture);
+            CGContextRelease(context);
+            CGImageRelease(picture);
+            return true;
+        }
+
+    private:
+        Create* const create_;
+        const CGDirectDisplayID display_;
+    };
+
+    std::vector<CGDirectDisplayID> displays_;
 };
 
 /** Sends input as events of the HID system. */
-class EventPostInput : public InputSender {
+class EventPostInput : public KeyboardInput {
 public:
-    EventPostInput() : InputSender("CGEventPost"), source_(CGEventSourceCreate(kCGEventSourceStateHIDSystemState)) {}
+    EventPostInput() : KeyboardInput("CGEventPost"), source_(CGEventSourceCreate(kCGEventSourceStateHIDSystemState)) {}
     ~EventPostInput() override {
         if (source_) CFRelease(source_);
     }
@@ -237,44 +306,160 @@ public:
         }
     }
 
-    void key(std::uint32_t keysym, bool down) override {
-        constexpr CGKeyCode kShiftKey = 56;
-        if (keysym == 0xFFE1) {
-            shift_ = down;
-            post(CGEventCreateKeyboardEvent(source_, kShiftKey, down));
-            return;
-        }
-        // The text in the event has priority over the key code, thus the keyboard layout has no effect.
-        CGEventRef event = CGEventCreateKeyboardEvent(source_, 0, down);
-        const UniChar letter = static_cast<UniChar>(keysym);
-        CGEventKeyboardSetUnicodeString(event, 1, &letter);
-        post(event);
-    }
-
     void move(Point position) override {
-        position_ = CGPointMake(position.x, position.y);
-        post(CGEventCreateMouseEvent(source_, kCGEventMouseMoved, position_, kCGMouseButtonLeft));
+        const Point origin = desktopOrigin();
+        position_ = CGPointMake(position.x + origin.x, position.y + origin.y);
+        // A program sees a drag only if the event has the type for the button.
+        const CGEventType type = buttons_ & kLeft    ? kCGEventLeftMouseDragged
+                                 : buttons_ & kRight ? kCGEventRightMouseDragged
+                                 : buttons_ ? kCGEventOtherMouseDragged : kCGEventMouseMoved;
+        const CGMouseButton number = buttons_ & kLeft || !buttons_ ? kCGMouseButtonLeft
+                                     : buttons_ & kRight ? kCGMouseButtonRight : kCGMouseButtonCenter;
+        post(CGEventCreateMouseEvent(source_, type, position_, number), modifiers());
     }
 
     void button(Button button, bool down) override {
         if (button >= kWheelUp) {
-            if (down) post(CGEventCreateScrollWheelEvent(source_, kCGScrollEventUnitLine, 1, button == kWheelUp ? 1 : -1));
+            if (down) post(CGEventCreateScrollWheelEvent(source_, kCGScrollEventUnitLine, 1, button == kWheelUp ? 1 : -1), modifiers());
             return;
         }
         const CGMouseButton number = button == kLeft ? kCGMouseButtonLeft : button == kMiddle ? kCGMouseButtonCenter : kCGMouseButtonRight;
         const CGEventType type = button == kLeft    ? (down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp)
                                  : button == kRight ? (down ? kCGEventRightMouseDown : kCGEventRightMouseUp)
                                                     : (down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp);
-        post(CGEventCreateMouseEvent(source_, type, position_, number));
+        buttons_ = down ? buttons_ | button : buttons_ & ~button;
+        if (down) countClick(button);
+        CGEventRef event = CGEventCreateMouseEvent(source_, type, position_, number);
+        CGEventSetIntegerValueField(event, kCGMouseEventClickState, clicks_);
+        post(event, modifiers());
+    }
+
+protected:
+    static constexpr std::uint32_t kCharacter = 0x80000000U;  ///< The code is a character, and not a key.
+    static constexpr std::uint32_t kWithShift = 0x100;        ///< The character needs Shift.
+    static constexpr std::uint32_t kWithOption = 0x200;       ///< The character needs Option.
+    static constexpr std::uint32_t kFromLayout = 0x400;       ///< The key has a character in the keyboard layout.
+
+    Stroke find(std::uint32_t keysym) override {
+        if (const SpecialKey* special = findSpecialKey(keysym)) {
+            if (special->mac == SpecialKey::kNone) throw std::runtime_error("A Mac does not have this key.");
+            return {special->mac, {}, false};
+        }
+        const char32_t character = characterOf(keysym);
+        if (!character) throw std::runtime_error("macOS does not have the key " + std::to_string(keysym) + ".");
+        readLayout();
+        const auto found = layout_.find(character);
+        return {found != layout_.end() ? found->second : kCharacter | character, {}, false};
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        CGEventFlags flags = 0;
+        CGEventRef event = nullptr;
+        if (code & kCharacter) {
+            // The text in the event has priority over the key, thus the keyboard layout has no effect.
+            const char32_t character = code & ~kCharacter;
+            UniChar text[2] = {static_cast<UniChar>(character), 0};
+            const bool pair = character > 0xFFFF;
+            if (pair) {
+                text[0] = static_cast<UniChar>(0xD7C0 + (character >> 10));
+                text[1] = static_cast<UniChar>(0xDC00 | (character & 0x3FF));
+            }
+            event = CGEventCreateKeyboardEvent(source_, 0, down);
+            CGEventKeyboardSetUnicodeString(event, pair ? 2 : 1, text);
+        } else {
+            const auto key = static_cast<CGKeyCode>(code & 0xFF);
+            changeModifier(key, down);
+            event = CGEventCreateKeyboardEvent(source_, key, down);
+            flags = modifiers();
+            // Each event tells its modifiers, thus it is not necessary to press the Shift key.
+            if (code & kFromLayout) {
+                flags &= ~static_cast<CGEventFlags>(kCGEventFlagMaskShift | kCGEventFlagMaskAlternate);
+                if (code & kWithShift) flags |= kCGEventFlagMaskShift;
+                if (code & kWithOption) flags |= kCGEventFlagMaskAlternate;
+            }
+            // macOS adds the flags of the arrow keys and of the number pad itself.
+            flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
+        }
+        post(event, flags);
     }
 
 private:
     /**
+     * Record the state of a modifier key.
+     * @param key   The virtual key.
+     * @param down  True if the key is down.
+     */
+    void changeModifier(CGKeyCode key, bool down) {
+        static const std::map<CGKeyCode, CGEventFlags> kModifiers{
+            {0x36, kCGEventFlagMaskCommand}, {0x37, kCGEventFlagMaskCommand},     {0x38, kCGEventFlagMaskShift},
+            {0x3C, kCGEventFlagMaskShift},   {0x3A, kCGEventFlagMaskAlternate},   {0x3D, kCGEventFlagMaskAlternate},
+            {0x3B, kCGEventFlagMaskControl}, {0x3E, kCGEventFlagMaskControl}};
+        const auto found = kModifiers.find(key);
+        if (found == kModifiers.end()) return;
+        if (down) held_[key] = found->second;
+        else held_.erase(key);
+    }
+
+    /** Get the flags of the modifier keys that are down. */
+    CGEventFlags modifiers() const {
+        CGEventFlags flags = 0;
+        for (const auto& [key, flag] : held_) flags |= flag;
+        return flags;
+    }
+
+    /**
+     * Read the characters of the current keyboard layout, if the user changed it.
+     * The functions of macOS for this operate only in the main thread.
+     */
+    void readLayout() {
+        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+        if (!source) return;
+        const auto data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+        const auto name = static_cast<CFStringRef>(TISGetInputSourceProperty(source, kTISPropertyInputSourceID));
+        NSString* identity = (__bridge NSString*)name;
+        if (data && ![identity isEqualToString:layoutName_]) {
+            layoutName_ = [identity copy];
+            layout_.clear();
+            const auto table = reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(data));
+            // The simplest combination comes first, and emplace() keeps it.
+            for (const std::uint32_t with : {0U, kWithShift, kWithOption, kWithShift | kWithOption}) {
+                // The function wants the modifiers of the old Event Manager, moved by 8 bits.
+                const UInt32 state = (with & kWithShift ? shiftKey >> 8 : 0) | (with & kWithOption ? optionKey >> 8 : 0);
+                for (std::uint32_t key = 0; key < 0x80; ++key) {
+                    UInt32 dead = 0;
+                    UniChar text[4];
+                    UniCharCount length = 0;
+                    const OSStatus status =
+                        UCKeyTranslate(table, static_cast<UInt16>(key), kUCKeyActionDown, state, LMGetKbdType(),
+                                       kUCKeyTranslateNoDeadKeysMask, &dead, 4, &length, text);
+                    if (status == noErr && length == 1 && text[0] >= 0x20) layout_.emplace(text[0], key | with | kFromLayout);
+                }
+            }
+        }
+        CFRelease(source);
+    }
+
+    /**
+     * Count the clicks at one position. Programs use the number to find a double click.
+     * @param button  The button.
+     */
+    void countClick(Button button) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto limit = std::chrono::duration<double>(NSEvent.doubleClickInterval);
+        const bool near = std::abs(position_.x - clickPosition_.x) <= 4 && std::abs(position_.y - clickPosition_.y) <= 4;
+        clicks_ = near && button == clickButton_ && now - clickTime_ <= limit ? clicks_ + 1 : 1;
+        clickPosition_ = position_;
+        clickButton_ = button;
+        clickTime_ = now;
+    }
+
+    /**
      * Send an event, and release it.
      * @param event  The event.
+     * @param flags  The modifier keys.
      */
-    void post(CGEventRef event) {
-        CGEventSetFlags(event, shift_ ? kCGEventFlagMaskShift : static_cast<CGEventFlags>(0));
+    void post(CGEventRef event, CGEventFlags flags) {
+        CGEventSetFlags(event, flags);
         CGEventSetIntegerValueField(event, kCGEventSourceUserData, kOwnEvent);
         CGEventPost(kCGHIDEventTap, event);
         CFRelease(event);
@@ -282,7 +467,84 @@ private:
 
     CGEventSourceRef source_;
     CGPoint position_{};
-    bool shift_ = false;
+    unsigned buttons_ = 0;
+    std::map<CGKeyCode, CGEventFlags> held_;
+    std::map<char32_t, std::uint32_t> layout_;  ///< The key and the modifiers for each character.
+    NSString* layoutName_ = nil;
+    int clicks_ = 0;
+    CGPoint clickPosition_{};
+    Button clickButton_ = kLeft;
+    std::chrono::steady_clock::time_point clickTime_;
+};
+
+/** Shares the general pasteboard. */
+class PasteboardClipboard : public Clipboard {
+public:
+    std::optional<std::string> take() override {
+        @autoreleasepool {
+            NSPasteboard* board = NSPasteboard.generalPasteboard;
+            const NSInteger now = board.changeCount;
+            if (now == std::exchange(count_, now)) return std::nullopt;
+            NSString* text = [board stringForType:NSPasteboardTypeString];
+            if (!text || text.length > kMaxText) return std::nullopt;
+            return std::string(text.UTF8String);
+        }
+    }
+
+    void set(const std::string& text) override {
+        @autoreleasepool {
+            NSPasteboard* board = NSPasteboard.generalPasteboard;
+            [board clearContents];
+            [board setString:[NSString stringWithUTF8String:text.c_str()] ?: @"" forType:NSPasteboardTypeString];
+            count_ = board.changeCount;
+        }
+    }
+
+private:
+    NSInteger count_ = NSPasteboard.generalPasteboard.changeCount;
+};
+
+/** Watches the pointer of the program that has the focus. */
+class SystemPointer : public PointerWatch {
+protected:
+    std::optional<PointerShape> read() override {
+        // The system does not count the changes, and it uses some time to supply the picture.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastLook_ < milliseconds(50)) return std::nullopt;
+        lastLook_ = now;
+        @autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            // Newer functions tell only the pointer of this program.
+            NSCursor* const cursor = NSCursor.currentSystemCursor;
+#pragma clang diagnostic pop
+            if (!cursor) return std::nullopt;
+            NSImage* const image = cursor.image;
+            // One pixel for each point agrees with the picture of the screen.
+            const int width = static_cast<int>(std::ceil(image.size.width));
+            const int height = static_cast<int>(std::ceil(image.size.height));
+            if (width <= 0 || height <= 0 || width > kMaxSide || height > kMaxSide) return std::nullopt;
+            PointerShape shape{width, height, {static_cast<int>(cursor.hotSpot.x), static_cast<int>(cursor.hotSpot.y)}, {}};
+            shape.pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+            CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+            CGContextRef context = CGBitmapContextCreate(
+                shape.pixels.data(), static_cast<std::size_t>(width), static_cast<std::size_t>(height), 8,
+                static_cast<std::size_t>(width) * 4, colors,
+                static_cast<std::uint32_t>(kCGImageAlphaPremultipliedFirst) | static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
+            CGColorSpaceRelease(colors);
+            if (!context) return std::nullopt;
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+            [image drawInRect:NSMakeRect(0, 0, width, height)];
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(context);
+            std::ranges::transform(shape.pixels, shape.pixels.begin(), solidPixel);
+            return shape;
+        }
+    }
+
+private:
+    std::chrono::steady_clock::time_point lastLook_;
 };
 
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */
@@ -290,18 +552,21 @@ class GammaBlank : public SessionEffect {
 public:
     GammaBlank() : SessionEffect("gamma") {}
     void apply() override {
-        if (CGSetDisplayTransferByFormula(CGMainDisplayID(), 0, 0, 1, 0, 0, 1, 0, 0, 1) != kCGErrorSuccess) {
-            throw NotAvailable("The monitor has no gamma tables.");
+        for (const CGDirectDisplayID display : activeDisplays()) {
+            if (CGSetDisplayTransferByFormula(display, 0, 0, 1, 0, 0, 1, 0, 0, 1) == kCGErrorSuccess) continue;
+            restore();
+            throw NotAvailable("A monitor has no gamma tables.");
         }
     }
     void restore() override { CGDisplayRestoreColorSyncSettings(); }
     std::string evidence() override {
-        CGGammaValue red[256], green[256], blue[256];
-        std::uint32_t count = 0;
-        CGGetDisplayTransferByTable(CGMainDisplayID(), 256, red, green, blue, &count);
-        if (count == 0) return "";
-        const CGGammaValue largest = std::max({red[count - 1], green[count - 1], blue[count - 1]});
-        return largest < 0.01F ? "the gamma table of the monitor is black" : "";
+        for (const CGDirectDisplayID display : activeDisplays()) {
+            CGGammaValue red[256], green[256], blue[256];
+            std::uint32_t count = 0;
+            CGGetDisplayTransferByTable(display, 256, red, green, blue, &count);
+            if (count == 0 || std::max({red[count - 1], green[count - 1], blue[count - 1]}) >= 0.01F) return "";
+        }
+        return "the gamma tables of all monitors are black";
     }
 };
 
@@ -447,6 +712,23 @@ private:
 
 namespace {
 
+/**
+ * Write the icon of the approval question to a file, because the system reads the icon from a file.
+ * @return The file, or nil when the program cannot write it. Then the question has the icon of the system.
+ */
+NSURL* questionIcon() {
+    NSURL* const folder = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory
+                                                               inDomains:NSUserDomainMask].firstObject;
+    NSURL* const own = [folder URLByAppendingPathComponent:@"SolidVNC" isDirectory:YES];
+    if (!own || ![NSFileManager.defaultManager createDirectoryAtURL:own withIntermediateDirectories:YES attributes:nil
+                                                              error:nil]) {
+        return nil;
+    }
+    NSURL* const file = [own URLByAppendingPathComponent:@"question.png"];
+    NSData* const bytes = [NSData dataWithBytes:icons::kQuestionBytes length:sizeof icons::kQuestionBytes];
+    return [bytes writeToURL:file atomically:YES] ? file : nil;
+}
+
 /** Makes the parts for macOS. */
 class MacPlatform : public Platform {
 public:
@@ -463,6 +745,12 @@ public:
                 std::string("Screen Recording: ") + (CGPreflightScreenCaptureAccess() ? "permitted" : "not permitted"),
                 std::string("Accessibility: ") + (AXIsProcessTrusted() ? "permitted" : "not permitted"),
                 std::string("Send input: ") + (CGPreflightPostEventAccess() ? "permitted" : "not permitted")};
+    }
+
+    void requestPermission() override {
+        // Each call opens a window only if macOS did not ask before.
+        if (!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
+        if (!CGPreflightPostEventAccess()) CGRequestPostEventAccess();
     }
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
@@ -489,12 +777,70 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<MacWindow>(); }
 
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<PasteboardClipboard>(); }
+
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<SystemPointer>(); }
+
+    bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
+        // The system shows this window, thus any thread can use the function.
+        CFOptionFlags answer = 0;
+        NSURL* const icon = questionIcon();
+        const SInt32 error = CFUserNotificationDisplayAlert(
+            static_cast<CFTimeInterval>(timeout.count()), kCFUserNotificationNoteAlertLevel, (__bridge CFURLRef)icon, nullptr, nullptr,
+            (__bridge CFStringRef)@(title.c_str()), (__bridge CFStringRef)@(text.c_str()), CFSTR("No"), CFSTR("Yes"),
+            nullptr, &answer);
+        if (error) throw NotAvailable("macOS cannot show the question.");
+        return (answer & 3) == kCFUserNotificationAlternateResponse;
+    }
+
+    void notify(const std::string& title, const std::string& text) override {
+        constexpr CFTimeInterval kSeconds = 5;
+        CFUserNotificationDisplayNotice(kSeconds, kCFUserNotificationNoteAlertLevel, nullptr, nullptr, nullptr,
+                                        (__bridge CFStringRef)@(title.c_str()), (__bridge CFStringRef)@(text.c_str()),
+                                        CFSTR("OK"));
+    }
+
+    void processEvents() override {
+        @autoreleasepool {
+            while (NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode
+                                                         dequeue:YES]) {
+                [NSApp sendEvent:event];
+            }
+        }
+    }
+
+    bool screenLocked() override {
+        const CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+        if (!session) return false;
+        // Apple does not document this key, but its value did not change since Mac OS X 10.6.
+        const void* locked = CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+        const bool result = locked && CFBooleanGetValue(static_cast<CFBooleanRef>(locked));
+        CFRelease(session);
+        return result;
+    }
+
     void lock() override {
         // There is no public function to lock the screen.
         void* library = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);
         const auto lockScreen = library ? reinterpret_cast<int (*)()>(dlsym(library, "SACLockScreenImmediate")) : nullptr;
         if (!lockScreen) throw NotAvailable("This macOS has no function to lock the screen.");
         if (const int error = lockScreen()) throw std::runtime_error("SACLockScreenImmediate gives " + std::to_string(error));
+    }
+
+    void logOff() override {
+        // The program loginwindow does the usual log-off steps after this event.
+        NSAppleEventDescriptor* target =
+            [NSAppleEventDescriptor descriptorWithBundleIdentifier:@"com.apple.loginwindow"];
+        NSAppleEventDescriptor* event =
+            [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass
+                                                     eventID:kAEReallyLogOut
+                                            targetDescriptor:target
+                                                    returnID:kAutoGenerateReturnID
+                                               transactionID:kAnyTransactionID];
+        NSError* error = nil;
+        if (![event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:&error]) {
+            throw NotPermitted(error.localizedDescription.UTF8String);
+        }
     }
 };
 

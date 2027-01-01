@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <utility>
 
+#include "solidvnc/server/joined_capture.h"
+
 namespace solidvnc::server {
 namespace {
 
@@ -58,41 +60,28 @@ void check(HRESULT result, const char* action) {
     throw std::runtime_error(text);
 }
 
-/** Reads the first monitor of the usual graphics adapter. */
-class DxgiCapture : public ScreenCapture {
+/** The DirectX device that all monitors of one graphics adapter use. */
+struct GraphicsDevice {
+    ComPointer<ID3D11Device> device;
+    ComPointer<ID3D11DeviceContext> context;
+};
+
+/** Reads one monitor. */
+class OutputDuplication : public MonitorSource {
 public:
-    DxgiCapture() : ScreenCapture("dxgi") {}
-
-    void open() override {
-        // Windows permits only one duplication of a monitor in each program.
-        release();
-        const auto create = findFunction<std::remove_pointer_t<PFN_D3D11_CREATE_DEVICE>>("d3d11.dll", "D3D11CreateDevice");
-        if (!create) throw NotAvailable("Windows does not have DirectX 11.");
-        HRESULT result = E_FAIL;
-        // WARP is the software driver. It operates without a graphics adapter.
-        for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
-            result = create(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, device_.put(), nullptr,
-                            context_.put());
-            if (SUCCEEDED(result)) break;
-        }
-        check(result, "D3D11CreateDevice");
-
-        ComPointer<IDXGIDevice> device;
-        ComPointer<IDXGIAdapter> adapter;
-        ComPointer<IDXGIOutput> output;
+    /**
+     * Start to read.
+     * @param graphics  The device of the graphics adapter.
+     * @param output    The monitor.
+     */
+    OutputDuplication(std::shared_ptr<GraphicsDevice> graphics, IDXGIOutput& output) : graphics_(std::move(graphics)) {
         ComPointer<IDXGIOutput1> output1;
-        check(device_->QueryInterface(kDxgiDevice, device.putVoid()), "IDXGIDevice");
-        check(device->GetAdapter(adapter.put()), "GetAdapter");
-        DXGI_ADAPTER_DESC description{};
-        adapter->GetDesc(&description);
-        char name[128] = "";
-        WideCharToMultiByte(CP_ACP, 0, description.Description, -1, name, sizeof name, nullptr, nullptr);
-        adapter_ = name;
-        if (FAILED(adapter->EnumOutputs(0, output.put()))) {
-            throw NotAvailable("The adapter " + adapter_ + " has no monitor.");
-        }
-        check(output->QueryInterface(kDxgiOutput1, output1.putVoid()), "IDXGIOutput1");
-        check(output1->DuplicateOutput(device_.get(), duplication_.put()), "DuplicateOutput");
+        check(output.QueryInterface(kDxgiOutput1, output1.putVoid()), "IDXGIOutput1");
+        check(output1->DuplicateOutput(graphics_->device.get(), duplication_.put()), "DuplicateOutput");
+        DXGI_OUTDUPL_DESC description{};
+        duplication_->GetDesc(&description);
+        // DirectX does not turn the picture, but GDI does.
+        if (description.Rotation > DXGI_MODE_ROTATION_IDENTITY) throw NotAvailable("A monitor is turned.");
     }
 
     bool grab(Image& image, std::chrono::milliseconds timeout) override {
@@ -100,11 +89,6 @@ public:
         ComPointer<IDXGIResource> resource;
         const HRESULT result = duplication_->AcquireNextFrame(static_cast<UINT>(timeout.count()), &information, resource.put());
         if (result == DXGI_ERROR_WAIT_TIMEOUT) return false;
-        if (result == DXGI_ERROR_ACCESS_LOST) {
-            // This occurs when the desktop or the display mode changes.
-            open();
-            return false;
-        }
         check(result, "AcquireNextFrame");
         // The time is zero when only the pointer moved.
         const bool changed = information.LastPresentTime.QuadPart != 0;
@@ -112,9 +96,6 @@ public:
         duplication_->ReleaseFrame();
         return changed;
     }
-
-    bool reportsChanges() const override { return true; }
-    std::string detail() const override { return adapter_; }
 
 private:
     /**
@@ -131,25 +112,69 @@ private:
         description.BindFlags = 0;
         description.MiscFlags = 0;
         description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        check(device_->CreateTexture2D(&description, nullptr, target.put()), "CreateTexture2D");
-        context_->CopyResource(target.get(), source.get());
+        check(graphics_->device->CreateTexture2D(&description, nullptr, target.put()), "CreateTexture2D");
+        ID3D11DeviceContext& context = *graphics_->context.get();
+        context.CopyResource(target.get(), source.get());
         D3D11_MAPPED_SUBRESOURCE memory{};
-        check(context_->Map(target.get(), 0, D3D11_MAP_READ, 0, &memory), "Map");
+        check(context.Map(target.get(), 0, D3D11_MAP_READ, 0, &memory), "Map");
         image.copyFrom(memory.pData, static_cast<std::ptrdiff_t>(memory.RowPitch), static_cast<int>(description.Width),
                        static_cast<int>(description.Height));
-        context_->Unmap(target.get(), 0);
+        context.Unmap(target.get(), 0);
     }
 
-    /** Release all of the DirectX objects. */
-    void release() {
-        duplication_.reset();
-        context_.reset();
-        device_.reset();
-    }
-
-    ComPointer<ID3D11Device> device_;
-    ComPointer<ID3D11DeviceContext> context_;
+    std::shared_ptr<GraphicsDevice> graphics_;
     ComPointer<IDXGIOutputDuplication> duplication_;
+};
+
+/** Reads all monitors of the usual graphics adapter. If a different adapter also has a monitor, use GDI. */
+class DxgiCapture : public JoinedCapture {
+public:
+    DxgiCapture() : JoinedCapture("dxgi") {}
+
+    void open() override {
+        // Windows permits only one duplication of a monitor in each program.
+        clear();
+        const auto create = findFunction<std::remove_pointer_t<PFN_D3D11_CREATE_DEVICE>>("d3d11.dll", "D3D11CreateDevice");
+        if (!create) throw NotAvailable("Windows does not have DirectX 11.");
+        const auto graphics = std::make_shared<GraphicsDevice>();
+        HRESULT result = E_FAIL;
+        // WARP is the software driver. It operates without a graphics adapter.
+        for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+            result = create(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, graphics->device.put(), nullptr,
+                            graphics->context.put());
+            if (SUCCEEDED(result)) break;
+        }
+        check(result, "D3D11CreateDevice");
+
+        ComPointer<IDXGIDevice> device;
+        ComPointer<IDXGIAdapter> adapter;
+        check(graphics->device->QueryInterface(kDxgiDevice, device.putVoid()), "IDXGIDevice");
+        check(device->GetAdapter(adapter.put()), "GetAdapter");
+        DXGI_ADAPTER_DESC description{};
+        adapter->GetDesc(&description);
+        char name[128] = "";
+        WideCharToMultiByte(CP_ACP, 0, description.Description, -1, name, sizeof name, nullptr, nullptr);
+        adapter_ = name;
+
+        int count = 0;
+        ComPointer<IDXGIOutput> output;
+        for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, output.put())); ++i) {
+            DXGI_OUTPUT_DESC monitor{};
+            output->GetDesc(&monitor);
+            if (!monitor.AttachedToDesktop) continue;
+            const RECT& area = monitor.DesktopCoordinates;
+            add(std::make_unique<OutputDuplication>(graphics, *output.get()),
+                {area.left, area.top, area.right - area.left, area.bottom - area.top});
+            ++count;
+        }
+        if (count == 0) throw NotAvailable("The adapter " + adapter_ + " has no monitor.");
+        if (count != GetSystemMetrics(80 /* SM_CMONITORS */)) throw NotAvailable("Two graphics adapters have monitors.");
+    }
+
+    bool reportsChanges() const override { return true; }
+    std::string detail() const override { return adapter_; }
+
+private:
     std::string adapter_;
 };
 

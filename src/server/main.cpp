@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The server program. Without a command, it operates in user mode.
+#include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "control/control_client.h"
+#include "server_host.h"
+#include "service.h"
+#include "solidvnc/base/files.h"
+
+using namespace solidvnc;
+using namespace solidvnc::server;
+
+namespace {
+
+std::atomic<bool> g_stop{false};
+
+/** The work of the program. */
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, State, Change, Disconnect };
+
+/** The values from the command line. */
+struct Options {
+    Command command = Command::ShareDesktop;
+    std::vector<std::pair<std::string, std::string>> settings;
+    std::string connection;  ///< For the helper.
+    bool system = false;     ///< For the helper.
+};
+
+/**
+ * Read the command line.
+ * @param count      The number of arguments.
+ * @param arguments  The arguments.
+ * @throws SettingError  An argument is not correct.
+ */
+Options readOptions(int count, char** arguments) {
+    static constexpr std::pair<std::string_view, Command> kCommands[] = {{"--help", Command::Help},
+                                                                         {"--install", Command::Install},
+                                                                         {"--uninstall", Command::Uninstall},
+                                                                         {"--service", Command::Service},
+                                                                         {"--state", Command::State},
+                                                                         {"--change", Command::Change},
+                                                                         {"--disconnect", Command::Disconnect}};
+    Options options;
+    for (int i = 1; i < count; ++i) {
+        const std::string_view argument = arguments[i];
+        const auto command = std::ranges::find(kCommands, argument, &std::pair<std::string_view, Command>::first);
+        const auto equals = argument.find('=');
+        if (command != std::end(kCommands)) {
+            options.command = command->second;
+        } else if (argument == "--system") {
+            options.system = true;
+        } else if (argument.starts_with("--helper=")) {
+            options.command = Command::Helper;
+            options.connection = argument.substr(equals + 1);
+        } else if (argument.starts_with("--") && equals != argument.npos) {
+            options.settings.emplace_back(argument.substr(2, equals - 2), argument.substr(equals + 1));
+        } else {
+            throw SettingError("The option \"" + std::string(argument) + "\" is not correct. Use --name=value.");
+        }
+    }
+    if (options.command != Command::ShareDesktop && options.command != Command::Change && !options.settings.empty()) {
+        throw SettingError("The service reads its settings only from the file server.conf.");
+    }
+    return options;
+}
+
+/** Write the options to the terminal. */
+void showHelp() {
+    std::puts("solidvnc-server shares the desktop of the current user.\n\nUsage: solidvnc-server [--name=value ...]\n\n"
+              "  --install            Install the service, which operates without a user\n"
+              "  --uninstall          Remove the service\n"
+              "  --state              Show the state of the server that operates\n"
+              "  --change             Change its settings, for example --change --port=5901\n"
+              "  --disconnect         Disconnect all users\n");
+    for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
+}
+
+/**
+ * Share the desktop of the current user until the user stops the program.
+ * @param options  The values from the command line.
+ */
+void shareDesktop(const Options& options) {
+    ActivityLog log([](std::string_view line) {
+        std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
+        std::fflush(stdout);
+    });
+    UserHost(settingsDirectory(), log, options.settings).run(g_stop);
+}
+
+/**
+ * Send a request to the server on this computer. The service has priority over a server in user mode.
+ * @param request  The request.
+ * @return The answer.
+ */
+ControlMessage askServer(const ControlMessage& request) {
+    auto client = ControlClient::connect(ServerMode::Service);
+    if (!client) client = ControlClient::connect(ServerMode::User);
+    if (!client) throw std::runtime_error("There is no SolidVNC server in operation.");
+    return client->ask(request);
+}
+
+/** Write the state of the server on this computer to the terminal. */
+void showState() {
+    const std::string text = formatControl(askServer({"state", {}}));
+    std::printf("%s", text.c_str());
+}
+
+/**
+ * Do the work of the command line.
+ * @param options  The values from the command line.
+ * @return The exit code.
+ */
+int perform(const Options& options) {
+    switch (options.command) {
+        case Command::Help: showHelp(); break;
+        case Command::Install: installService(); break;
+        case Command::Uninstall: removeService(); break;
+        case Command::Service: return runService();
+        case Command::Helper: return runHelper(options.connection, options.system);
+        case Command::State: showState(); break;
+        case Command::Change: askServer({"change", options.settings}); break;
+        case Command::Disconnect: askServer({"disconnect", {{"guest", "0"}}}); break;
+        case Command::ShareDesktop: shareDesktop(options); break;
+    }
+    return 0;
+}
+
+}  // namespace
+
+/**
+ * Start the program.
+ * @param count      The number of arguments.
+ * @param arguments  The arguments.
+ * @return 0 after a usual end, 1 after a problem, 2 for a wrong option.
+ */
+int main(int count, char** arguments) {
+    std::signal(SIGINT, [](int) { g_stop = true; });
+    std::signal(SIGTERM, [](int) { g_stop = true; });
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);  // A program that closes its pipe must not stop the server.
+#endif
+    try {
+        return perform(readOptions(count, arguments));
+    } catch (const SettingError& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 2;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

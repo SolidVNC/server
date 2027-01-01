@@ -6,9 +6,18 @@ control it from a different place. It is a part of
 
 ## Status
 
-**There is no server yet.** This repository has a trial program, which finds
-out if a computer can share its screen and accept a remote keyboard and
-mouse.
+**The first version of the server operates on Windows, macOS and Linux.** You
+can connect with the SolidVNC client or with TigerVNC, and sign in with a user
+name and a password of the computer. The connection has 256-bit encryption.
+
+A window shows the address, the identity check and the connected users, and
+changes the settings. The server can start with the computer and show the logon
+screen, or share only your desktop.
+
+![The window of the server](docs/images/server-window-windows.png)
+
+**It is not ready for daily use.** The tests of the service on macOS and on
+some versions of Windows are not complete.
 
 **The trials work on current Windows, macOS and Linux.** macOS and most Linux
 desktops first ask the person at the computer for permission.
@@ -20,6 +29,13 @@ Windows.
 ## More information
 
 - [What each system permits](docs/screen-sharing.md)
+- [Who can connect](docs/access.md)
+- [How to connect from the internet](docs/router.md)
+- [The settings](docs/settings.md)
+- [How to use the server](docs/server.md)
+- [The settings window](docs/window.md)
+- [The channel to the window](docs/control-channel.md)
+- [The channel to the helper](docs/helper-channel.md)
 - [How to use the trial program](docs/sharetrial.md)
 - [How to contribute](CONTRIBUTING.md)
 

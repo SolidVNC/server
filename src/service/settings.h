@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace solidvnc::server {
+
+/** When the person at the computer must accept a connection. */
+enum class Approval { Never, Always, WhenLoggedOn };
+
+/** What to do when the last user disconnects. */
+enum class LastUserAction { Nothing, Lock, LogOff };
+
+/** The smallest protection that the server accepts. */
+enum class Encryption {
+    Require256,  ///< Only 256-bit keys.
+    Require,     ///< Each encrypted connection.
+    Optional,    ///< Also connections without encryption.
+};
+
+/** The settings of the server. The table in settings.cpp gives each one a name. */
+struct ServerSettings {
+    int port = 5900;
+    Encryption encryption = Encryption::Require;
+    std::string addresses;    ///< The rules for AddressRules.
+    std::string permissions;  ///< The entries for AccessList.
+    bool blankScreen = false;
+    bool blockLocalInput = false;
+    bool notify = true;
+    Approval approval = Approval::Never;
+    int approvalSeconds = 30;
+    int idleMinutes = 0;  ///< 0 does not disconnect idle users.
+    bool removeBackground = false;
+    bool disableEffects = false;
+    LastUserAction lastUser = LastUserAction::Nothing;
+    bool directX = true;
+    bool passSignIn = true;
+    bool routerPort = false;
+
+    bool operator==(const ServerSettings&) const = default;
+};
+
+/** A wrong setting. The message is for a person. */
+class SettingError : public std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
+
+/**
+ * One setting.
+ *
+ * The settings file, the command line and the window all use this
+ * description. Thus a new setting needs only one new table row.
+ */
+struct SettingInfo {
+    using Member = std::variant<bool ServerSettings::*, int ServerSettings::*,
+                                std::string ServerSettings::*, Approval ServerSettings::*,
+                                LastUserAction ServerSettings::*, Encryption ServerSettings::*>;
+
+    const char* name;
+    Member member;
+    const char* help;
+    int minimum = 0;  ///< The limits of a number.
+    int maximum = 0;
+};
+
+/** Get all of the settings. */
+const std::vector<SettingInfo>& settingTable();
+
+/**
+ * Change one setting.
+ * @param settings  The settings to change.
+ * @param name      The name of the setting.
+ * @param value     The new value as text.
+ * @throws SettingError  There is no such setting, or the value is not correct.
+ */
+void setSetting(ServerSettings& settings, std::string_view name, std::string_view value);
+
+/**
+ * Get the value of one setting as text.
+ * @param settings  The settings.
+ * @param info      The setting.
+ */
+std::string getSetting(const ServerSettings& settings, const SettingInfo& info);
+
+/**
+ * Get the value of one setting as text.
+ * @param settings  The settings.
+ * @param name      The name of the setting.
+ * @throws SettingError  There is no such setting.
+ */
+std::string getSetting(const ServerSettings& settings, std::string_view name);
+
+/**
+ * Read the contents of a settings file. An incorrect line stops the function,
+ * because a server must not start with only a part of its access rules.
+ * @param text  The contents.
+ * @throws SettingError  A line is not correct. The message has its number.
+ */
+ServerSettings parseSettings(std::string_view text);
+
+/**
+ * Make the contents of a settings file, with a comment for each setting.
+ * @param settings  The settings.
+ */
+std::string formatSettings(const ServerSettings& settings);
+
+}  // namespace solidvnc::server

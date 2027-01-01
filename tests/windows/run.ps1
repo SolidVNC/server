@@ -6,11 +6,14 @@
   The directory with one directory for each build of sharetrial.exe.
 .PARAMETER Pictures
   The directory that gets the pictures and the logs.
+.PARAMETER Native
+  The build for the processor of this computer.
 .PARAMETER SkipLock
   Do not lock the computer.
 #>
 param([Parameter(Mandatory)] [string] $Programs,
       [Parameter(Mandatory)] [string] $Pictures,
+      [string] $Native = 'x64',
       [switch] $SkipLock)
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +30,7 @@ foreach ($program in Get-ChildItem -Recurse $Programs -Filter sharetrial.exe) {
 if ($SkipLock) { exit [int](-not $works) }
 
 $program = (Get-ChildItem -Recurse $Programs -Filter sharetrial.exe |
-    Where-Object { $_.Directory.Name -like '*x64*' }).FullName
+    Where-Object { $_.Directory.Name -like "*$Native" }).FullName
 Write-Host '== Lock the computer'
 & $program --only none --save "$folder\locked-" --lock
 

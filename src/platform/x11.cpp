@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 //
 // Screen sharing on an X11 desktop.
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -8,18 +10,20 @@
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/XTest.h>
 #include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrandr.h>
-#include <X11/keysym.h>
+
 #include <poll.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 
 #include <algorithm>
 #include <cstdlib>
-#include <map>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "keyboard_input.h"
 #include "linux.h"
 
 namespace solidvnc::server {
@@ -71,18 +75,78 @@ private:
     std::unique_ptr<Connection> connection_;
 };
 
-/** Reads the screen through the network protocol. It also works with a remote X server. */
-class PlainCapture : public ScreenCapture, protected WithConnection {
+/** A base class for the captures. It knows the size of the screen and the monitors. */
+class RootCapture : public ScreenCapture, protected WithConnection {
 public:
-    PlainCapture() : ScreenCapture("x11-getimage") {}
-    void open() override { x(); }
+    using ScreenCapture::ScreenCapture;
+
+protected:
+    /** Ask for an event when the size of the screen changes. */
+    void watchSize() {
+        int error = 0;
+        int major = 0;
+        int minor = 0;
+        if (!XRRQueryExtension(display(), &sizeEvent_, &error) || !XRRQueryVersion(display(), &major, &minor)) return;
+        hasSize_ = true;
+        hasMonitors_ = major > 1 || minor >= 5;
+        XRRSelectInput(display(), x().root(), RRScreenChangeNotifyMask);
+    }
+
+    /**
+     * Use an event.
+     * @param event  The event.
+     * @return True if it tells a new size of the screen.
+     */
+    bool changesSize(XEvent& event) const {
+        if (!hasSize_ || event.type != sizeEvent_ + RRScreenChangeNotify) return false;
+        XRRUpdateConfiguration(&event);  // Without this call, the library continues to tell the old size.
+        return true;
+    }
+
+    /** Get the areas of the monitors. */
+    std::vector<Rect> monitors() {
+        std::vector<Rect> areas;
+        int count = 0;
+        const std::unique_ptr<XRRMonitorInfo, void (*)(XRRMonitorInfo*)> list(
+            hasMonitors_ ? XRRGetMonitors(display(), x().root(), True, &count) : nullptr, XRRFreeMonitors);
+        const int width = x().width();
+        const int height = x().height();
+        for (int i = 0; i < count; ++i) {
+            const XRRMonitorInfo& monitor = list.get()[i];
+            // The size can change between the two questions to the X server.
+            if (monitor.x < 0 || monitor.y < 0 || monitor.width <= 0 || monitor.height <= 0 ||
+                monitor.x + monitor.width > width || monitor.y + monitor.height > height) {
+                return {};
+            }
+            areas.push_back({monitor.x, monitor.y, monitor.width, monitor.height});
+        }
+        return areas;
+    }
+
+private:
+    int sizeEvent_ = 0;
+    bool hasSize_ = false;
+    bool hasMonitors_ = false;
+};
+
+/** Reads the screen through the network protocol. It also works with a remote X server. */
+class PlainCapture : public RootCapture {
+public:
+    PlainCapture() : RootCapture("x11-getimage") {}
+    void open() override { watchSize(); }
 
     bool grab(Image& image, milliseconds) override {
+        while (XPending(display()) > 0) {
+            XEvent event;
+            XNextEvent(display(), &event);
+            changesSize(event);
+        }
         XImage* picture = XGetImage(display(), x().root(), 0, 0, static_cast<unsigned>(x().width()),
                                     static_cast<unsigned>(x().height()), AllPlanes, ZPixmap);
         if (!picture) throw std::runtime_error("XGetImage gives no picture.");
         const bool usable = picture->bits_per_pixel == 32;
         if (usable) image.copyFrom(picture->data, picture->bytes_per_line, picture->width, picture->height);
+        image.setMonitors(monitors());
         XDestroyImage(picture);
         if (!usable) throw NotAvailable("The screen does not have 32 bits for each pixel.");
         return true;
@@ -90,13 +154,14 @@ public:
 };
 
 /** Reads the screen through shared memory, and only after the X server reports a change. */
-class SharedCapture : public ScreenCapture, protected WithConnection {
+class SharedCapture : public RootCapture {
 public:
-    SharedCapture() : ScreenCapture("x11-shm-damage") {}
+    SharedCapture() : RootCapture("x11-shm-damage") {}
     ~SharedCapture() override { close(); }
 
     void open() override {
         close();
+        watchSize();
         int error = 0;
         if (!XShmQueryExtension(display())) throw NotAvailable("The X server has no MIT-SHM extension.");
         if (!XDamageQueryExtension(display(), &damageEvent_, &error)) {
@@ -128,12 +193,16 @@ public:
         while (!changed && x().wait(std::chrono::duration_cast<milliseconds>(end - Clock::now()))) {
             XEvent event;
             XNextEvent(display(), &event);
+            if (changesSize(event)) throw std::runtime_error("The size of the screen changed.");
             changed = event.type == damageEvent_ + XDamageNotify;
         }
         if (!changed) return false;
         XDamageSubtract(display(), damage_, None, None);
-        XShmGetImage(display(), x().root(), picture_, 0, 0, AllPlanes);
+        if (!XShmGetImage(display(), x().root(), picture_, 0, 0, AllPlanes)) {
+            throw std::runtime_error("The size of the screen changed.");
+        }
         image.copyFrom(picture_->data, picture_->bytes_per_line, picture_->width, picture_->height);
+        image.setMonitors(monitors());
         return true;
     }
 
@@ -160,9 +229,9 @@ private:
 };
 
 /** Sends input with the XTEST extension. */
-class TestExtensionInput : public InputSender, protected WithConnection {
+class TestExtensionInput : public KeyboardInput, protected WithConnection {
 public:
-    TestExtensionInput() : InputSender("x11-xtest") {}
+    TestExtensionInput() : KeyboardInput("x11-xtest") {}
 
     void open() override {
         int number = 0;
@@ -171,10 +240,9 @@ public:
         }
     }
 
-    void key(std::uint32_t keysym, bool down) override {
-        const KeyCode code = XKeysymToKeycode(display(), keysym);
-        if (!code) throw std::runtime_error("The keyboard layout does not have this key.");
-        XTestFakeKeyEvent(display(), code, down, CurrentTime);
+    ~TestExtensionInput() override {
+        // Remove the characters that this program added to the keyboard.
+        for (const auto& [keysym, code] : added_) assign(code, NoSymbol);
         XFlush(display());
     }
 
@@ -192,6 +260,234 @@ public:
         if (button >= kWheelUp) XTestFakeButtonEvent(display(), number, False, CurrentTime);
         XFlush(display());
     }
+
+protected:
+    void sendKey(std::uint32_t code, bool down) override { XTestFakeKeyEvent(display(), code, down, CurrentTime); }
+    void finishStroke() override { XFlush(display()); }
+
+    Stroke find(std::uint32_t keysym) override {
+        // The first 256 Unicode characters also have a short key symbol, which the layouts use.
+        if (keysym >= 0x01000000 && keysym <= 0x010000FF) keysym &= 0xFF;
+        const bool keypad = keysym >= XK_KP_Space && keysym <= XK_KP_9;
+        const bool character = keysym < 0xFE00 || keysym >= 0x01000000;
+        // For other keys, the client controls the modifiers. Shift+Tab must stay as it is.
+        if (!character && !keypad) return {codeFor(keysym), {}, false};
+
+        XkbStateRec state{};
+        XkbGetState(display(), XkbUseCoreKbd, &state);
+        const unsigned now = state.mods | static_cast<unsigned>(state.group) << 13;
+        constexpr unsigned kAltGr = Mod5Mask;
+        for (const unsigned change : {0U, unsigned{ShiftMask}, kAltGr, ShiftMask | kAltGr}) {
+            const KeyCode code = codeWith(keysym, now ^ change);
+            if (!code) continue;
+            if (now & change) {
+                return {code, held({symbol::kShiftLeft, symbol::kShiftRight, symbol::kAltGr, symbol::kModeSwitch}), true};
+            }
+            Stroke stroke{code, {}, false};
+            if (change & ShiftMask) stroke.modifiers.push_back(codeFor(XK_Shift_L));
+            if (change & kAltGr) stroke.modifiers.push_back(codeFor(XK_ISO_Level3_Shift));
+            return stroke;
+        }
+        return {codeFor(keysym), {}, false};
+    }
+
+private:
+    /**
+     * Find a key that gives a character.
+     * @param keysym  The key symbol.
+     * @param state   The modifiers and the group of the layout.
+     * @return The key, or 0.
+     */
+    KeyCode codeWith(std::uint32_t keysym, unsigned state) {
+        int first = 0;
+        int last = 0;
+        XDisplayKeycodes(display(), &first, &last);
+        for (int code = first; code <= last; ++code) {
+            KeySym symbol = NoSymbol;
+            unsigned used = 0;
+            if (XkbLookupKeySym(display(), static_cast<KeyCode>(code), state, &used, &symbol) && symbol == keysym) {
+                return static_cast<KeyCode>(code);
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Find the key for a key symbol. If the layout has none, add it to a free key.
+     * @param keysym  The key symbol.
+     */
+    KeyCode codeFor(std::uint32_t keysym) {
+        if (const KeyCode code = XKeysymToKeycode(display(), keysym)) return code;
+        if (added_.size() == kMaxAdded) {
+            // Use the oldest key again.
+            const KeyCode code = added_.front().second;
+            added_.erase(added_.begin());
+            assign(code, keysym);
+            added_.emplace_back(keysym, code);
+            return code;
+        }
+        int first = 0;
+        int last = 0;
+        XDisplayKeycodes(display(), &first, &last);
+        int width = 0;
+        const std::unique_ptr<KeySym, int (*)(void*)> table(
+            XGetKeyboardMapping(display(), static_cast<KeyCode>(first), last - first + 1, &width), XFree);
+        for (int code = last; code >= first; --code) {
+            const KeySym* symbols = table.get() + (code - first) * width;
+            if (!std::all_of(symbols, symbols + width, [](KeySym symbol) { return symbol == NoSymbol; })) continue;
+            assign(static_cast<KeyCode>(code), keysym);
+            added_.emplace_back(keysym, static_cast<KeyCode>(code));
+            return static_cast<KeyCode>(code);
+        }
+        throw std::runtime_error("The keyboard has no free key for this character.");
+    }
+
+    /**
+     * Change the character of a key.
+     * @param code    The key.
+     * @param keysym  The key symbol.
+     */
+    void assign(KeyCode code, KeySym keysym) {
+        // The same symbol with and without Shift makes the modifiers unimportant.
+        KeySym symbols[] = {keysym, keysym};
+        XChangeKeyboardMapping(display(), code, 2, symbols, 1);
+        XSync(display(), False);
+        // Without these events, this program would continue to use the old table.
+        XEvent event;
+        while (XCheckTypedEvent(display(), MappingNotify, &event)) XRefreshKeyboardMapping(&event.xmapping);
+    }
+
+    static constexpr std::size_t kMaxAdded = 8;
+
+    std::vector<std::pair<std::uint32_t, KeyCode>> added_;
+};
+
+/** Watches the pointer with the extension XFIXES. */
+class FixesPointer : public PointerWatch {
+public:
+    FixesPointer() {
+        int error = 0;
+        if (!XFixesQueryExtension(x_.display, &firstEvent_, &error)) {
+            throw NotAvailable("The X server has no XFIXES extension.");
+        }
+        XFixesSelectCursorInput(x_.display, x_.root(), XFixesDisplayCursorNotifyMask);
+        XFlush(x_.display);
+    }
+
+protected:
+    std::optional<PointerShape> read() override {
+        bool changed = std::exchange(first_, false);
+        while (XPending(x_.display) > 0) {
+            XEvent event;
+            XNextEvent(x_.display, &event);
+            if (event.type == firstEvent_ + XFixesCursorNotify) changed = true;
+        }
+        if (!changed) return std::nullopt;
+        const std::unique_ptr<XFixesCursorImage, int (*)(void*)> image(XFixesGetCursorImage(x_.display), XFree);
+        if (!image) return std::nullopt;
+        PointerShape shape{image->width, image->height, {image->xhot, image->yhot}, {}};
+        shape.pixels.resize(static_cast<std::size_t>(shape.width) * shape.height);
+        // Each pixel uses a "long", which can have 64 bits.
+        std::transform(image->pixels, image->pixels + shape.pixels.size(), shape.pixels.begin(),
+                       [](unsigned long pixel) { return solidPixel(static_cast<std::uint32_t>(pixel)); });
+        return shape;
+    }
+
+private:
+    Connection x_;
+    int firstEvent_ = 0;
+    bool first_ = true;
+};
+
+/** Shares the selection with the name CLIPBOARD. */
+class SelectionClipboard : public Clipboard {
+public:
+    SelectionClipboard() {
+        int error = 0;
+        if (!XFixesQueryExtension(x_.display, &firstEvent_, &error)) {
+            throw NotAvailable("The X server has no XFIXES extension.");
+        }
+        window_ = XCreateSimpleWindow(x_.display, x_.root(), 0, 0, 1, 1, 0, 0, 0);
+        XFixesSelectSelectionInput(x_.display, window_, clipboard_, XFixesSetSelectionOwnerNotifyMask);
+        XFlush(x_.display);
+    }
+
+    std::optional<std::string> take() override {
+        std::optional<std::string> text;
+        while (XPending(x_.display) > 0) {
+            XEvent event;
+            XNextEvent(x_.display, &event);
+            if (event.type == firstEvent_ + XFixesSelectionNotify) {
+                const auto& change = reinterpret_cast<const XFixesSelectionNotifyEvent&>(event);
+                // Ask the new owner for the text. The answer is an event.
+                if (change.owner != window_ && change.owner != None) {
+                    XConvertSelection(x_.display, clipboard_, utf8_, property_, window_, CurrentTime);
+                }
+            } else if (event.type == SelectionNotify && event.xselection.property == property_) {
+                text = readProperty();
+            } else if (event.type == SelectionRequest) {
+                answer(event.xselectionrequest);
+            }
+        }
+        XFlush(x_.display);
+        return text;
+    }
+
+    void set(const std::string& text) override {
+        text_ = text;
+        XSetSelectionOwner(x_.display, clipboard_, window_, CurrentTime);
+        XFlush(x_.display);
+    }
+
+private:
+    /** Read the text that a program gave. */
+    std::optional<std::string> readProperty() {
+        Atom type = None;
+        int bits = 0;
+        unsigned long count = 0;
+        unsigned long rest = 0;
+        unsigned char* data = nullptr;
+        XGetWindowProperty(x_.display, window_, property_, 0, static_cast<long>(kMaxText / 4), True, AnyPropertyType,
+                           &type, &bits, &count, &rest, &data);
+        const std::unique_ptr<unsigned char, int (*)(void*)> owner(data, XFree);
+        // A program sends a very long text in parts, with a different type.
+        if (!data || type != utf8_ || bits != 8 || rest != 0) return std::nullopt;
+        return std::string(reinterpret_cast<const char*>(data), count);
+    }
+
+    /**
+     * Give the text to a program.
+     * @param request  The question of the program.
+     */
+    void answer(const XSelectionRequestEvent& request) {
+        XEvent event{};
+        event.xselection.type = SelectionNotify;
+        event.xselection.requestor = request.requestor;
+        event.xselection.selection = request.selection;
+        event.xselection.target = request.target;
+        event.xselection.time = request.time;
+        event.xselection.property = request.property != None ? request.property : request.target;
+        if (request.target == targets_) {
+            const Atom list[] = {targets_, utf8_};
+            XChangeProperty(x_.display, request.requestor, event.xselection.property, XA_ATOM, 32, PropModeReplace,
+                            reinterpret_cast<const unsigned char*>(list), 2);
+        } else if (request.target == utf8_ && text_.size() < kMaxText / 8) {
+            XChangeProperty(x_.display, request.requestor, event.xselection.property, utf8_, 8, PropModeReplace,
+                            reinterpret_cast<const unsigned char*>(text_.data()), static_cast<int>(text_.size()));
+        } else {
+            event.xselection.property = None;
+        }
+        XSendEvent(x_.display, request.requestor, False, NoEventMask, &event);
+    }
+
+    Connection x_;
+    const Atom clipboard_ = XInternAtom(x_.display, "CLIPBOARD", False);
+    const Atom utf8_ = XInternAtom(x_.display, "UTF8_STRING", False);
+    const Atom targets_ = XInternAtom(x_.display, "TARGETS", False);
+    const Atom property_ = XInternAtom(x_.display, "SOLIDVNC_TEXT", False);
+    Window window_ = None;
+    int firstEvent_ = 0;
+    std::string text_;
 };
 
 /** Makes the monitors black with the gamma tables. The captured picture does not change. */
@@ -403,8 +699,13 @@ private:
 };
 
 /** Makes the parts for X11. */
-class X11Platform : public Platform {
+class X11Platform : public LinuxPlatform {
 public:
+    X11Platform() {
+        // Without this function, an error stops the program. An error can occur when the size of the screen changes.
+        XSetErrorHandler([](Display*, XErrorEvent*) { return 0; });
+    }
+
     std::vector<std::string> describe() override {
         std::vector<std::string> lines = describeLinux();
         lines.push_back(std::string("X server: ") + ServerVendor(x_.display) + " " +
@@ -433,12 +734,8 @@ public:
     }
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<X11Window>(); }
-
-    void lock() override {
-        if (std::system("loginctl lock-session") != 0) {
-            throw NotAvailable("The command loginctl cannot lock the session.");
-        }
-    }
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<SelectionClipboard>(); }
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<FixesPointer>(); }
 
 private:
     Connection x_;

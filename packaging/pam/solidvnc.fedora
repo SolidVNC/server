@@ -1,0 +1,4 @@
+#%PAM-1.0
+# The sign-in of SolidVNC server on Fedora and similar systems.
+auth     include  password-auth
+account  include  password-auth

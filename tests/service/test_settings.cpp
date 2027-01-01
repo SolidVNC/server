@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#include <doctest/doctest.h>
+
+#include "service/settings.h"
+
+using namespace solidvnc::server;
+
+TEST_CASE("the settings file keeps each setting") {
+    ServerSettings settings;
+    settings.port = 5901;
+    settings.encryption = Encryption::Require256;
+    settings.addresses = "+192.168.0.0/16, -*";
+    settings.permissions = "alice:admin, @helpers:view";
+    settings.blankScreen = settings.blockLocalInput = true;
+    settings.notify = settings.directX = false;
+    settings.approval = Approval::WhenLoggedOn;
+    settings.approvalSeconds = 60;
+    settings.idleMinutes = 15;
+    settings.removeBackground = settings.disableEffects = true;
+    settings.lastUser = LastUserAction::LogOff;
+    CHECK(parseSettings(formatSettings(settings)) == settings);
+    CHECK(parseSettings(formatSettings({})) == ServerSettings{});
+}
+
+TEST_CASE("the settings file permits comments and spaces") {
+    const ServerSettings settings = parseSettings("\r\n# a comment\r\n  port=6000\r\n\tlast-user =  lock  \r\n");
+    CHECK(settings.port == 6000);
+    CHECK(settings.lastUser == LastUserAction::Lock);
+}
+
+TEST_CASE("an incorrect line stops the server") {
+    for (const char* line : {"port", "port=", "port=0", "port=65536", "port=59x", "colour=red", "notify=yes",
+                             "approval=sometimes", "addresses=192.168.0.0/16", "permissions=alice"}) {
+        CAPTURE(line);
+        CHECK_THROWS_WITH_AS(parseSettings("\n" + std::string(line)),
+                             doctest::Contains("Line 2:"), SettingError);
+    }
+}
+
+TEST_CASE("a value cannot add a second setting") {
+    ServerSettings settings;
+    CHECK_THROWS_AS(setSetting(settings, "permissions", "alice:view\nencryption = optional"), SettingError);
+    CHECK(settings == ServerSettings{});
+}

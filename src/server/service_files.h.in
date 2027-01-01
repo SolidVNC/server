@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// The files that the installation writes. CMake copies them from packaging/.
+#pragma once
+
+namespace solidvnc::server::files {
+
+inline constexpr char kDaemon[] = R"file(@SOLIDVNC_DAEMON@)file";
+inline constexpr char kAgent[] = R"file(@SOLIDVNC_AGENT@)file";
+inline constexpr char kMacSignIn[] = R"file(@SOLIDVNC_PAM_MACOS@)file";
+inline constexpr char kUnit[] = R"file(@SOLIDVNC_UNIT@)file";
+inline constexpr char kDebianSignIn[] = R"file(@SOLIDVNC_PAM_DEBIAN@)file";
+inline constexpr char kFedoraSignIn[] = R"file(@SOLIDVNC_PAM_FEDORA@)file";
+
+}  // namespace solidvnc::server::files

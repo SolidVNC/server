@@ -16,25 +16,34 @@ if(APPLE)
   enable_language(OBJCXX)
   set(SOLIDVNC_PLATFORM_SOURCES src/platform/macos.mm)
   set_source_files_properties(src/platform/macos.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  # The program has the icon of the approval question as an array of bytes.
+  file(READ packaging/icons/solidvnc-question.png icon HEX)
+  string(REGEX REPLACE "(..)" "0x\\1," SOLIDVNC_QUESTION_BYTES "${icon}")
+  configure_file(src/platform/icon_bytes.h.in icon_bytes.h @ONLY)
+  include_directories(${CMAKE_CURRENT_BINARY_DIR})
   set(SOLIDVNC_PLATFORM_LIBRARIES "-framework AppKit" "-framework QuartzCore" "-framework ApplicationServices"
-    "-framework CoreMedia" "-framework CoreVideo" "-weak_framework ScreenCaptureKit")
+    "-framework Carbon" "-framework CoreMedia" "-framework CoreVideo" "-weak_framework ScreenCaptureKit")
   return()
 endif()
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xtst xdamage xrandr xi)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xext xtst xdamage xfixes xrandr xi)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET
   wayland-client xkbcommon gio-2.0 gio-unix-2.0 libpipewire-0.3)
 pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 
 set(SOLIDVNC_PLATFORM_SOURCES src/platform/linux.cpp src/platform/x11.cpp src/platform/wayland.cpp
+  src/platform/wayland_clipboard.cpp
   src/platform/desktop_session.cpp src/platform/pipewire.cpp)
 set(SOLIDVNC_PLATFORM_LIBRARIES PkgConfig::X11 PkgConfig::WAYLAND)
 
 set(SOLIDVNC_PROTOCOLS ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${SOLIDVNC_PROTOCOLS})
 include_directories(SYSTEM ${SOLIDVNC_PROTOCOLS})
+file(READ packaging/icons/solidvnc-question.svg SOLIDVNC_QUESTION_ICON)
+configure_file(src/platform/icons.h.in icons.h @ONLY)
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 # Make the C code for one Wayland protocol.
 #
@@ -54,7 +63,9 @@ function(solidvnc_protocol protocol sources)
 endfunction()
 
 foreach(protocol ${WAYLAND_PROTOCOLS}/stable/xdg-shell/xdg-shell.xml
+    ${WAYLAND_PROTOCOLS}/unstable/xdg-output/xdg-output-unstable-v1.xml
     protocols/virtual-keyboard-unstable-v1.xml protocols/wlr-screencopy-unstable-v1.xml
+    protocols/wlr-data-control-unstable-v1.xml
     protocols/wlr-virtual-pointer-unstable-v1.xml)
   solidvnc_protocol(${protocol} SOLIDVNC_PLATFORM_SOURCES)
 endforeach()

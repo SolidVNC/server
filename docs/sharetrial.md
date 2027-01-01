@@ -81,6 +81,8 @@ use a real computer:
 | Script | Use |
 | --- | --- |
 | `tests/rigs/wayland.sh` | Start GNOME, KDE or sway without a monitor, and do a command in it |
+| `tests/rigs/monitors.sh` | Share monitors with different scales on sway, and add one |
+| `tests/rigs/clipboard.sh` | Copy text between a client and a Wayland desktop |
 | `tests/rigs/portal.sh` | Answer the prompt, then find out if the approval stays after a restart |
 | `tests/rigs/container.sh` | Do `portal.sh` with the newest GNOME and KDE in a container |
 | `tests/windows/run.ps1` | Do the trials on Windows, also on the lock screen |

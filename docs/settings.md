@@ -1,0 +1,32 @@
+# Server settings
+
+The settings file has one setting on each line, as `name = value`. If a line is
+not correct, the server does not start. It does not use only a part of the
+access rules.
+
+| Name | Value at first | Meaning |
+| --- | --- | --- |
+| `port` | `5900` | The TCP port for connections. |
+| `encryption` | `require` | The smallest protection: require-256, require or optional. |
+| `addresses` | (empty) | The computers that can connect, for example "+192.168.0.0/16, -*". Empty permits all. |
+| `permissions` | (empty) | The users that can connect, for example "alice:admin, @helpers:view". |
+| `blank-screen` | `off` | Make the screen black while a user is connected. |
+| `block-local-input` | `off` | Stop the local keyboard and mouse while a user is connected. |
+| `notify` | `on` | Show a message when a user connects or disconnects. |
+| `approval` | `never` | Ask the local user: never, always or when-logged-on. |
+| `approval-seconds` | `30` | The time to answer. Then the server refuses. |
+| `idle-minutes` | `0` | Disconnect idle users after this time. 0 is off. |
+| `remove-background` | `off` | Remove the desktop picture while a user is connected. |
+| `disable-effects` | `off` | Stop the visual effects while a user is connected. |
+| `last-user` | `nothing` | After the last user: nothing, lock or log-off. |
+| `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
+| `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
+| `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
+
+`require-256` accepts only connections with 256-bit keys. `require` accepts each
+encrypted connection. `optional` also accepts connections without encryption.
+
+[Access to the server](access.md) tells about `addresses` and `permissions`.
+[What each system permits](screen-sharing.md) tells which systems can make the
+screen black, block the keyboard and mouse, and remove the visual effects. If a
+system cannot do this, the server tells the connected user.

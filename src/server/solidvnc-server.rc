@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+//
+// 1 is the icon of the program, and 2 is the icon of the approval question.
+1 ICON "src/window/res/solidvnc.ico"
+2 ICON "packaging/icons/solidvnc-question.ico"

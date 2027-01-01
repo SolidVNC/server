@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+env:
+  FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
+  # The jobs make this account to test the sign-in. It exists only on the build machine.
+  SOLIDVNC_TEST_USER: svtest
+  SOLIDVNC_TEST_PASSWORD: Tr1al-pass-95
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,6 +31,8 @@ jobs:
       linux: ${{ steps.find.outputs.linux }}
       windows: ${{ steps.find.outputs.windows }}
       macos: ${{ steps.find.outputs.macos }}
+      window: ${{ steps.find.outputs.window }}
+      network: ${{ steps.find.outputs.network }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,14 +47,18 @@ jobs:
           #   $2  The pattern of its files.
           select_system() {
             local result=false
-            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/platform|\.github/|include/|src/[^/]*$|tools/|$2)" <<<"$files"; then
+            if [ -z "$BASE" ] || grep -qE "^(CMakeLists.txt|cmake/dependencies|\.github/|src/control/|$2)" <<<"$files"; then
               result=true
             fi
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
-          select_system linux 'src/platform/(linux|x11|wayland|desktop_session|pipewire)|protocols/|tests/rigs/|cmake/rigs'
-          select_system windows 'src/platform/(windows|dxgi)|cmake/clang-retro|tests/windows/'
-          select_system macos 'src/platform/macos'
+          # The files of the server for all systems.
+          server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
+          select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
+          select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
+          select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
+          select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
+          select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
 
   linux:
     needs: changes
@@ -58,34 +70,120 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         with:
-          path: .ccache
+          path: |
+            .deps
+            .ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
       - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway \
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build xvfb sway wl-clipboard zenity \
             gnome-shell pipewire wireplumber dbus-daemon libpipewire-0.3-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
-            libxrandr-dev libxi-dev libxext-dev
+            libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
+            lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
+            miniupnpd-nftables nftables iproute2 xxd
+          sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
+          echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          cmake --build build
+          cmake --build build --target sharetrial solidvnc-server vncprobe sendkeys
       - name: X11
         run: xvfb-run -s '-screen 0 1280x720x24' build/sharetrial
+      - name: Install the service
+        run: sudo -E tests/rigs/service.sh build /tmp/solidvnc-service
+      - name: Connect through a router
+        if: needs.changes.outputs.network == 'true'
+        run: sudo -E tests/rigs/router.sh build
+      # Go examines the checksums of these programs. The cache has the result.
+      - uses: actions/cache@v6
+        if: needs.changes.outputs.network == 'true'
+        id: tailscale
+        with:
+          path: ~/tailscale
+          key: tailscale-1.106.8-headscale-0.29.9
+      - name: Build Tailscale
+        if: needs.changes.outputs.network == 'true' && steps.tailscale.outputs.cache-hit != 'true'
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          export GOBIN=~/tailscale
+          go install tailscale.com/cmd/tailscaled@v1.106.8 tailscale.com/cmd/tailscale@v1.106.8
+          go install github.com/juanfont/headscale/cmd/headscale@v0.29.9
+      - name: Connect through Tailscale
+        if: needs.changes.outputs.network == 'true'
+        run: sudo -E env "PATH=$PATH:$HOME/tailscale" tests/rigs/tailscale.sh build
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
-        run: tests/rigs/wayland.sh gnome build/sharetrial --only mutter
+        run: |
+          RIG_SECOND_MONITOR=640x480 tests/rigs/wayland.sh gnome build/sharetrial --only mutter | tee gnome.txt
+          grep -q 'capture mutter .* 1920x720' gnome.txt
+      # Only the administrator can examine the password of a different user.
+      - name: Connect to the server on Wayland
+        run: |
+          sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
+          for desktop in sway gnome; do
+            sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh $desktop tests/rigs/connect.sh build
+          done
+          for test in monitors clipboard; do
+            sudo -E LOGS=/tmp/solidvnc-rig-server tests/rigs/wayland.sh sway tests/rigs/$test.sh build
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: logs-linux
-          path: /tmp/solidvnc-rig
+          path: |
+            /tmp/solidvnc-rig
+            /tmp/solidvnc-rig-server
+            /tmp/solidvnc-service
           if-no-files-found: ignore
           retention-days: 7
+
+  # The unit tests, with checks for memory errors and for data races.
+  unit:
+    name: unit (${{ matrix.check }})
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: memory, sanitizer: 'address,undefined' }
+          - { check: threads, sanitizer: thread }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: unit-${{ matrix.check }}-${{ github.sha }}
+          restore-keys: unit-${{ matrix.check }}-
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build libpam0g-dev libsystemd-dev \
+            libpipewire-0.3-dev libglib2.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+            libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev xvfb xterm xclip x11-xserver-utils
+          sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
+          sudo useradd -M "$SOLIDVNC_TEST_USER"
+          echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
+            -DCMAKE_CXX_FLAGS=-fsanitize=${{ matrix.sanitizer }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_FLAGS=-fsanitize=${{ matrix.sanitizer }} -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build --target test_service solidvnc-server
+      # Only the administrator can examine the password of a different user.
+      - name: Test
+        run: sudo -E build/test_service
+      - name: Connect to a real desktop
+        run: sudo -E tests/rigs/server.sh build
 
   # The newest GNOME and KDE, with their permission prompts.
   wayland:
@@ -111,23 +209,72 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Windows 95 to 11, with the clang-retro compiler.
-  windows-build:
+  # The settings window on Linux.
+  window-linux:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.window == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: window-linux-${{ github.sha }}
+          restore-keys: window-linux-
+      # The MFC library changes only when the version of the client changes.
+      - uses: actions/cache@v6
+        with:
+          path: .mfc
+          key: mfc-linux-${{ hashFiles('cmake/dependencies.cmake') }}
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build clang llvm libx11-dev \
+            dbus-daemon python3-gi xvfb xdotool imagemagick fonts-liberation libpam0g-dev libsystemd-dev libxtst-dev \
+            libxdamage-dev libxrandr-dev libxi-dev libxext-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libpipewire-0.3-dev libglib2.0-dev
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
+            -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build --target solidvnc-server solidvnc-server-window
+      - name: Test the window
+        run: tests/window/run.sh build pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-window-linux
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Windows 95 to 11, with the clang-retro compiler. For macOS, it builds only the window.
+  retro-build:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.window == 'true'
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: win95, sysroot: win9x-msvcrt }
           - { target: winxp, sysroot: win2k-xp }
           - { target: win7-x64, sysroot: win-vista-x64 }
+          - { target: win10-arm64, sysroot: win-arm64 }
+          - { target: macos11-arm64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
+          - { target: macos11-x86_64, sysroot: macos11, options: -DSOLIDVNC_SERVER=OFF }
     steps:
       - uses: actions/checkout@v7
       - name: Find the clang-retro release
         id: release
         run: |
-          sudo apt-get install -y -qq ninja-build
+          sudo apt-get install -y -qq ninja-build ccache
           curl -fsSL --retry 3 -o sums \
             https://github.com/clang-retro/toolchain/releases/download/nightly/SHA256SUMS
           echo "key=$(sha256sum sums | cut -c1-16)" >>"$GITHUB_OUTPUT"
@@ -136,32 +283,102 @@ jobs:
         with:
           path: ~/.local/opt/clang-retro
           key: clang-retro-${{ matrix.sysroot }}-${{ steps.release.outputs.key }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: ccache-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.target }}-
+      - uses: actions/cache@v6
+        with:
+          path: .mfc
+          key: mfc-${{ matrix.target }}-${{ hashFiles('cmake/dependencies.cmake') }}-${{ steps.release.outputs.key }}
       - name: Install clang-retro
         if: steps.toolchain.outputs.cache-hit != 'true'
         run: curl -fsSL --retry 3 https://clang-retro.github.io/install.sh | sh -s -- ${{ matrix.sysroot }}
       - name: Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON \
-            -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }}
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake -DCLANG_RETRO_TARGET=${{ matrix.target }} \
+            -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc ${{ matrix.options }} \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build
+      # MFC has functions with Unicode names that the program does not use.
+      - name: Examine the imports for Windows 95
+        if: matrix.target == 'win95'
+        run: |
+          tool=$(find ~/.local/opt/clang-retro -name check-imports.py | head -n 1)
+          python3 "$tool" build/solidvnc-server.exe build/sharetrial.exe
+          python3 "$tool" --allow-unicode build/solidvnc-server-window.exe
       - uses: actions/upload-artifact@v7
         with:
           name: sharetrial-${{ matrix.target }}
-          path: build/sharetrial.exe
+          path: |
+            build/sharetrial.exe
+            build/test_service.exe
+            build/solidvnc-server.exe
+            build/solidvnc-server-window
+            build/solidvnc-server-window.exe
+            build/vncprobe.exe
+            build/sendkeys.exe
+            build/solidvnc-logon.dll
           retention-days: 30
 
-  windows:
-    needs: windows-build
+  # The settings window on current systems.
+  window:
+    needs: [changes, retro-build]
+    if: needs.changes.outputs.window == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025, windows-11-arm]
+        include:
+          - { target: winxp, os: windows-2025 }
+          - { target: win7-x64, os: windows-2025 }
+          - { target: macos11-arm64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: sharetrial-${{ matrix.target }}
+          path: programs
+      - name: Test the window
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh tests/window/windows.ps1 -Programs programs -Pictures pictures
+          else
+            tests/window/macos.sh programs/solidvnc-server-window pictures
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-window-${{ matrix.target }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    needs: [changes, retro-build]
+    if: needs.changes.outputs.windows == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, native: win7-x64 }
+          - { os: windows-2025, native: win7-x64 }
+          - { os: windows-11-arm, native: win10-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: programs
+      - name: Remove the programs for ARM
+        if: matrix.native != 'win10-arm64'
+        shell: bash
+        run: rm -r programs/sharetrial-win10-arm64
       # The build machine shows the first-run page, which covers all windows.
       - name: Close the first-run page of Windows 11
         if: matrix.os == 'windows-11-arm'
@@ -169,12 +386,33 @@ jobs:
         run: |
           Stop-Process -Force -ErrorAction SilentlyContinue -Name WWAHost, UserOOBEBroker
           Start-Sleep 20
+      - name: Unit tests
+        shell: pwsh
+        run: |
+          net user $env:SOLIDVNC_TEST_USER $env:SOLIDVNC_TEST_PASSWORD /add
+          $failed = 0
+          foreach ($test in Get-ChildItem -Recurse programs -Filter test_service.exe) {
+            Write-Host "== $($test.Directory.Name)"
+            & $test.FullName
+            if ($LASTEXITCODE) { $failed = 1 }
+          }
+          exit $failed
+      - name: Connect to the server
+        shell: bash
+        run: |
+          for target in winxp ${{ matrix.native }}; do
+            echo "== $target"
+            tests/rigs/connect.sh "programs/sharetrial-$target"
+          done
+      - name: Install the service
+        shell: pwsh
+        run: tests/windows/service.ps1 -Programs programs/sharetrial-${{ matrix.native }} -Pictures pictures
       - name: Share the desktop
         shell: pwsh
         run: |
           # Permit a service to press Ctrl+Alt+Delete.
           Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System SoftwareSASGeneration 1 -Type DWord
-          tests/windows/run.ps1 -Programs programs -Pictures pictures
+          tests/windows/run.ps1 -Programs programs -Native ${{ matrix.native }} -Pictures pictures
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -193,13 +431,41 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/Library/Caches/ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
       - name: Build
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          # Homebrew has no ready programs for Intel, and to build ccache there uses more time than ccache saves.
+          launcher=
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install --quiet ccache
+            launcher=ccache
+          fi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSOLIDVNC_WERROR=ON -DSOLIDVNC_TESTS=ON \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" -DCMAKE_C_COMPILER_LAUNCHER="$launcher"
           cmake --build build --parallel
-      - name: Share the desktop
+      - name: Unit tests
+        run: |
+          sudo cp packaging/pam/solidvnc.macos /etc/pam.d/solidvnc
+          sudo sysadminctl -addUser "$SOLIDVNC_TEST_USER" -password "$SOLIDVNC_TEST_PASSWORD"
+          sudo -E build/test_service
+      - name: Connect to the server
+        run: tests/rigs/connect.sh build
+      - name: Show the approval question
         run: |
           mkdir -p pictures
+          tests/rigs/question-macos.sh build pictures/question.png
+      - name: Install the service
+        run: |
+          tests/rigs/service-macos.sh build pictures/service.ppm
+      - name: Share the desktop
+        run: |
           build/sharetrial --save pictures/ --lock
       - uses: actions/upload-artifact@v7
         if: always()
@@ -212,7 +478,7 @@ jobs:
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, wayland, windows-build, windows, macos]
+    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

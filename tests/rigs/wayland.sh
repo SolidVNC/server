@@ -6,6 +6,7 @@
 # Usage: wayland.sh DESKTOP COMMAND [ARGUMENT...]
 #   DESKTOP  gnome, kde or sway
 #
+# RIG_SECOND_MONITOR gives the size of a second monitor, for example 640x480 (GNOME only).
 # The logs go to the directory LOGS, or to /tmp/solidvnc-rig.
 set -u
 desktop=$1
@@ -52,7 +53,8 @@ start wireplumber wireplumber
 case $desktop in
   gnome)
     export XDG_CURRENT_DESKTOP=GNOME display=wayland-9 GSETTINGS_BACKEND=${GSETTINGS_BACKEND:-memory}
-    start desktop gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 --wayland-display $display
+    start desktop gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 \
+      ${RIG_SECOND_MONITOR:+--virtual-monitor "$RIG_SECOND_MONITOR"} --wayland-display $display
     ;;
   kde)
     export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=${KDE_VERSION:-5} display=wayland-9
@@ -62,7 +64,7 @@ case $desktop in
     ;;
   sway)
     export XDG_CURRENT_DESKTOP=sway display=wayland-1
-    printf 'output HEADLESS-1 resolution 1280x720\nfocus_on_window_activation focus\n' >"$runtime/sway.conf"
+    printf 'output HEADLESS-1 resolution 1280x720\nfocus_on_window_activation focus\nexec swaynag -m SolidVNC\n' >"$runtime/sway.conf"
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
       start desktop sway --config "$runtime/sway.conf"
     ;;

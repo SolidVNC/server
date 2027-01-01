@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <memory>
+#include <string>
 
 #include "solidvnc/server/platform.h"
 
@@ -26,6 +27,18 @@ Function* findFunction(const char* library, const char* name) {
  * @param action  The function that did not work.
  */
 std::runtime_error windowsError(const std::string& action);
+
+/**
+ * Change a text of the system to Unicode. The functions of Windows 95 use the code page of the system.
+ * @param text  The text in this code page.
+ */
+std::wstring systemToWide(const std::string& text);
+
+/**
+ * Change a Unicode text to the code page of the system.
+ * @param text  The text.
+ */
+std::string wideToSystem(const std::wstring& text);
 
 /** Make the capture method that uses DirectX. It needs Windows 8 or later. */
 std::unique_ptr<ScreenCapture> makeDxgiCapture();

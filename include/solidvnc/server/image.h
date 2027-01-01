@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace solidvnc::server {
@@ -11,6 +12,8 @@ namespace solidvnc::server {
 struct Point {
     int x = 0;
     int y = 0;
+
+    bool operator==(const Point&) const = default;
 };
 
 /** A rectangle on the screen, in pixels. */
@@ -28,19 +31,22 @@ struct Rect {
     Point at(int across, int down) const {
         return {x + width * across / 100, y + height * down / 100};
     }
+
+    bool operator==(const Rect&) const = default;
 };
 
 /** A picture with 32 bits for each pixel, in the format 0x00RRGGBB. */
 class Image {
 public:
     /**
-     * Change the dimensions of the picture. The contents are then not defined.
+     * Change the dimensions of the picture. The contents are then not defined, and the list of monitors is empty.
      * @param width   The width in pixels.
      * @param height  The height in pixels.
      */
     void resize(int width, int height) {
         width_ = width;
         height_ = height;
+        monitors_.clear();
         pixels_.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     }
 
@@ -54,6 +60,20 @@ public:
      */
     void copyFrom(const void* data, std::ptrdiff_t stride, int width, int height,
                   bool redFirst = false);
+
+    /**
+     * Copy a picture into a part of this one. Pixels that are not in the part have no effect.
+     * @param picture  The picture.
+     * @param area     The part.
+     */
+    void copyPart(const Image& picture, const Rect& area);
+
+    /**
+     * Tell where the monitors are.
+     * @param monitors  The areas in the picture. An empty list is one monitor with the full picture.
+     */
+    void setMonitors(std::vector<Rect> monitors) { monitors_ = std::move(monitors); }
+    const std::vector<Rect>& monitors() const { return monitors_; }
 
     int width() const { return width_; }
     int height() const { return height_; }
@@ -75,6 +95,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     std::vector<std::uint32_t> pixels_;
+    std::vector<Rect> monitors_;
 };
 
 }  // namespace solidvnc::server

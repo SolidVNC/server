@@ -7,11 +7,13 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "solidvnc/server/image.h"
+#include "solidvnc/server/pointer_shape.h"
 
 namespace solidvnc::server {
 
@@ -98,6 +100,29 @@ public:
     virtual void button(Button button, bool down) = 0;
 };
 
+/**
+ * The clipboard of the desktop. Its text is UTF-8, and each line ends with a
+ * line feed. Only one thread can use an object of this class.
+ */
+class Clipboard {
+public:
+    static constexpr std::size_t kMaxText = 1024 * 1024;  ///< Longer text stays on the computer.
+
+    virtual ~Clipboard() = default;
+
+    /**
+     * Look for new text. The function does not wait.
+     * @return The text, if a program of this computer changed it since the last call.
+     */
+    virtual std::optional<std::string> take() = 0;
+
+    /**
+     * Change the text.
+     * @param text  The text.
+     */
+    virtual void set(const std::string& text) = 0;
+};
+
 /** A temporary change to the computer while a user is connected. */
 class SessionEffect : public Named {
 public:
@@ -161,16 +186,64 @@ public:
     /** Describe the system, one line for each fact. */
     virtual std::vector<std::string> describe() = 0;
 
+    /** Make the methods for the system, with the best one first. */
     virtual std::vector<std::unique_ptr<ScreenCapture>> captures() = 0;
     virtual std::vector<std::unique_ptr<InputSender>> senders() = 0;
     virtual std::vector<EffectEntry> effects() = 0;
     virtual std::unique_ptr<TestWindow> testWindow() = 0;
 
+    /**
+     * Ask the person at the computer for the permission to share the screen, if the system needs it and the person
+     * did not give it before. The function can wait for one minute.
+     */
+    virtual void requestPermission() {}
+
+    /** Open the clipboard. The exceptions are the same as in ScreenCapture::open(). */
+    virtual std::unique_ptr<Clipboard> clipboard() { throw NotAvailable("This desktop has no clipboard for the server."); }
+
+    /** Watch the shape of the mouse pointer. The result is null if the desktop does not tell the shape. */
+    virtual std::unique_ptr<PointerWatch> pointerWatch() { return nullptr; }
+
+    /**
+     * Ask the person at the computer a question. Any thread can call this function.
+     * @param title    The title of the window.
+     * @param text     The question.
+     * @param timeout  The maximum time to wait.
+     * @return True only if the person selected Yes.
+     */
+    virtual bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) = 0;
+
+    /**
+     * Show a short message, which closes by itself. Any thread can call this function.
+     * @param title  The title.
+     * @param text   The message.
+     */
+    virtual void notify(const std::string& title, const std::string& text) = 0;
+
     /** Lock the computer, as the setting for the last user does. */
     virtual void lock() = 0;
 
+    /** Log off the current user. Programs with unsaved work can stop this. */
+    virtual void logOff() = 0;
+
+    /** Tell if the lock screen waits for the password of the user of this program. */
+    virtual bool screenLocked() { return false; }
+
+    /**
+     * Type a password on the lock screen. Without a lock screen, the function has no effect.
+     * @param password  The UTF-8 text.
+     */
+    virtual void unlock(const std::string& password) { static_cast<void>(password); }
+
+    /**
+     * Process the events of the system for this thread. Some effects need this
+     * in the main thread of the program. The function does not wait.
+     */
+    virtual void processEvents() {}
+
     /**
      * Go to the desktop that has the keyboard now, for example the logon screen.
+     * The function has an effect only on the current thread.
      * @return The name of the desktop.
      */
     virtual std::string followInputDesktop() { throw NotAvailable("This system has one desktop."); }

@@ -11,14 +11,20 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <map>
+#include <memory>
 #include <utility>
+#include <vector>
 
 #include "desktop_session.h"
+#include "keyboard_input.h"
 #include "linux.h"
+#include "solidvnc/server/joined_capture.h"
+#include "wayland_clipboard.h"
+#include "wayland_connection.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 namespace solidvnc::server {
@@ -32,67 +38,6 @@ std::uint32_t eventTime() {
     return static_cast<std::uint32_t>(
         std::chrono::duration_cast<milliseconds>(Clock::now().time_since_epoch()).count());
 }
-
-/** A connection to the compositor, with the names of its functions. */
-class Connection {
-public:
-    Connection() : display(wl_display_connect(nullptr)) {
-        if (!display) throw NotPermitted("The compositor does not accept the connection.");
-        static const wl_registry_listener listener = {
-            [](void* self, wl_registry*, std::uint32_t name, const char* interface, std::uint32_t version) {
-                static_cast<Connection*>(self)->globals_[interface] = {name, version};
-            },
-            [](void*, wl_registry*, std::uint32_t) {}};
-        registry_ = wl_display_get_registry(display);
-        wl_registry_add_listener(registry_, &listener, this);
-        wl_display_roundtrip(display);
-    }
-    ~Connection() { wl_display_disconnect(display); }
-    Connection(const Connection&) = delete;
-    Connection& operator=(const Connection&) = delete;
-
-    /**
-     * Get a function of the compositor.
-     * @param interface  The description of the function.
-     * @param version    The newest version that this program knows.
-     */
-    template <typename Type>
-    Type* get(const wl_interface& interface, std::uint32_t version) {
-        const auto found = globals_.find(interface.name);
-        if (found == globals_.end()) {
-            throw NotAvailable(std::string("The compositor does not have ") + interface.name + ".");
-        }
-        return static_cast<Type*>(wl_registry_bind(registry_, found->second.name, &interface,
-                                                   std::min(version, found->second.version)));
-    }
-
-    /**
-     * Process the events.
-     * @param time  The maximum time to wait for the first event.
-     */
-    void dispatch(milliseconds time) {
-        while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
-        wl_display_flush(display);
-        pollfd descriptor{wl_display_get_fd(display), POLLIN, 0};
-        if (poll(&descriptor, 1, static_cast<int>(std::max<long long>(time.count(), 0))) > 0) {
-            wl_display_read_events(display);
-        } else {
-            wl_display_cancel_read(display);
-        }
-        wl_display_dispatch_pending(display);
-        if (wl_display_get_error(display)) throw std::runtime_error("The compositor closed the connection.");
-    }
-
-    wl_display* const display;
-
-private:
-    struct Global {
-        std::uint32_t name;
-        std::uint32_t version;
-    };
-    wl_registry* registry_ = nullptr;
-    std::map<std::string, Global> globals_;
-};
 
 /** Memory that this program shares with the compositor. */
 class SharedMemory {
@@ -132,35 +77,152 @@ public:
     char* data;
 };
 
-/** Reads the screen with the screencopy protocol of wlroots. */
-class ScreencopyCapture : public ScreenCapture {
+/** One monitor of the compositor. */
+class Output {
 public:
-    ScreencopyCapture() : ScreenCapture("wlr-screencopy") {}
+    /**
+     * Ask for the data of the monitor.
+     * @param wayland  The connection.
+     * @param number   The number of the monitor in the connection.
+     * @param details  The function that tells the position, which is not in the base protocol.
+     */
+    Output(Connection& wayland, std::uint32_t number, zxdg_output_manager_v1* details)
+        : name(number), output(wayland.bind<wl_output>(number, wl_output_interface, 1)),
+          details_(zxdg_output_manager_v1_get_xdg_output(details, output)) {
+        static const wl_output_listener basic = [] {
+            wl_output_listener result{};
+            result.geometry = [](void* self, wl_output*, std::int32_t, std::int32_t, std::int32_t, std::int32_t,
+                                 std::int32_t, const char*, const char*, std::int32_t turned) {
+                static_cast<Output*>(self)->transform = turned;
+            };
+            result.mode = [](void* self, wl_output*, std::uint32_t flags, std::int32_t width, std::int32_t height,
+                             std::int32_t) {
+                if (flags & WL_OUTPUT_MODE_CURRENT) static_cast<Output*>(self)->mode_ = {width, height};
+            };
+            return result;
+        }();
+        wl_output_add_listener(output, &basic, this);
+        static const zxdg_output_v1_listener position = [] {
+            zxdg_output_v1_listener result{};
+            result.logical_position = [](void* self, zxdg_output_v1*, std::int32_t x, std::int32_t y) {
+                static_cast<Output*>(self)->desktop_.x = x;
+                static_cast<Output*>(self)->desktop_.y = y;
+            };
+            result.logical_size = [](void* self, zxdg_output_v1*, std::int32_t width, std::int32_t height) {
+                static_cast<Output*>(self)->desktop_.width = width;
+                static_cast<Output*>(self)->desktop_.height = height;
+            };
+            result.done = [](void*, zxdg_output_v1*) {};
+            result.name = [](void*, zxdg_output_v1*, const char*) {};
+            result.description = [](void*, zxdg_output_v1*, const char*) {};
+            return result;
+        }();
+        zxdg_output_v1_add_listener(details_, &position, this);
+    }
+    ~Output() {
+        zxdg_output_v1_destroy(details_);
+        wl_output_destroy(output);
+    }
+    Output(const Output&) = delete;
+    Output& operator=(const Output&) = delete;
 
-    void open() override {
-        wayland_ = std::make_unique<Connection>();
-        manager_ = wayland_->get<zwlr_screencopy_manager_v1>(zwlr_screencopy_manager_v1_interface, 2);
-        output_ = wayland_->get<wl_output>(wl_output_interface, 1);
-        shm_ = wayland_->get<wl_shm>(wl_shm_interface, 1);
-        memory_.reset();
-        first_ = true;
+    /** Get the position on the desktop, and the size after the rotation. */
+    MonitorPlace place() const {
+        const bool onItsSide = transform & 1;
+        return {desktop_, onItsSide ? mode_.y : mode_.x, onItsSide ? mode_.x : mode_.y};
+    }
+
+    const std::uint32_t name;
+    wl_output* const output;
+    int transform = 0;  ///< A value of wl_output_transform: a rotation, and 4 for a mirror.
+
+private:
+    zxdg_output_v1* details_;
+    Point mode_;
+    Rect desktop_;
+};
+
+/** All monitors of the compositor. */
+class Outputs {
+public:
+    /** @param wayland  The connection, which must stay open for the life of this object. */
+    explicit Outputs(Connection& wayland)
+        : wayland_(wayland),
+          details_(wayland.get<zxdg_output_manager_v1>(zxdg_output_manager_v1_interface, 2)) {
+        update();
+        if (list_.empty()) throw NotAvailable("There is no monitor.");
+    }
+
+    /**
+     * Look for changes that the compositor told.
+     * @return True if a monitor changed after the last call.
+     */
+    bool update() {
+        const std::vector<std::uint32_t> names = wayland_.find(wl_output_interface);
+        std::erase_if(list_, [&names](const auto& output) { return std::ranges::count(names, output->name) == 0; });
+        bool added = false;
+        for (const std::uint32_t name : names) {
+            if (std::ranges::any_of(list_, [name](const auto& output) { return output->name == name; })) continue;
+            list_.push_back(std::make_unique<Output>(wayland_, name, details_));
+            added = true;
+        }
+        if (added) wl_display_roundtrip(wayland_.display);
+        std::vector<MonitorPlace> places;
+        for (const auto& output : list_) places.push_back(output->place());
+        if (places == places_) return false;
+        places_ = places;
+        layout_ = MonitorLayout(std::move(places));
+        return true;
+    }
+
+    const std::vector<std::unique_ptr<Output>>& list() const { return list_; }
+    const MonitorLayout& layout() const { return layout_; }
+
+private:
+    Connection& wayland_;
+    zxdg_output_manager_v1* details_;
+    std::vector<std::unique_ptr<Output>> list_;
+    std::vector<MonitorPlace> places_;
+    MonitorLayout layout_;
+};
+
+/** Reads one monitor with the screencopy protocol of wlroots. */
+class ScreencopySource : public MonitorSource {
+public:
+    /**
+     * Ask for the first picture.
+     * @param wayland  The connection.
+     * @param manager  The function that copies the screen.
+     * @param shm      The shared memory function of the compositor.
+     * @param output   The monitor.
+     */
+    ScreencopySource(Connection& wayland, zwlr_screencopy_manager_v1* manager, wl_shm* shm, const Output& output)
+        : wayland_(wayland), manager_(manager), shm_(shm), output_(output) {
         request();
+    }
+    ~ScreencopySource() override {
+        if (frame_) zwlr_screencopy_frame_v1_destroy(frame_);
+        if (buffer_) wl_buffer_destroy(buffer_);
     }
 
     bool grab(Image& image, milliseconds timeout) override {
         for (const auto end = Clock::now() + timeout; state_ == State::Waiting;) {
             const auto left = std::chrono::duration_cast<milliseconds>(end - Clock::now());
             if (left.count() < 0) return false;
-            wayland_->dispatch(left);
+            wayland_.dispatch(left);
+            if (state_ == State::Waiting && Clock::now() >= end) return false;
         }
         if (state_ == State::Failed) throw std::runtime_error("The compositor could not copy the screen.");
         const bool redFirst = format_ == WL_SHM_FORMAT_XBGR8888 || format_ == WL_SHM_FORMAT_ABGR8888;
-        image.copyFrom(memory_->data, stride_, width_, height_, redFirst);
+        if (output_.transform == WL_OUTPUT_TRANSFORM_NORMAL && !upsideDown_) {
+            image.copyFrom(memory_->data, stride_, width_, height_, redFirst);
+        } else {
+            raw_.copyFrom(memory_->data, stride_, width_, height_, redFirst);
+            turn(image);
+        }
         request();
         return true;
     }
-
-    bool reportsChanges() const override { return true; }
 
 private:
     enum class State { Waiting, Ready, Failed };
@@ -169,40 +231,41 @@ private:
     void request() {
         static const zwlr_screencopy_frame_v1_listener listener = [] {
             zwlr_screencopy_frame_v1_listener result{};
-            result.buffer = [](void* self, zwlr_screencopy_frame_v1* frame, std::uint32_t format, std::uint32_t width,
+            result.buffer = [](void* self, zwlr_screencopy_frame_v1*, std::uint32_t format, std::uint32_t width,
                                std::uint32_t height, std::uint32_t stride) {
-                static_cast<ScreencopyCapture*>(self)->copy(frame, format, static_cast<int>(width),
-                                                            static_cast<int>(height), static_cast<int>(stride));
+                static_cast<ScreencopySource*>(self)->copy(format, static_cast<int>(width), static_cast<int>(height),
+                                                           static_cast<int>(stride));
             };
-            result.flags = [](void*, zwlr_screencopy_frame_v1*, std::uint32_t) {};
-            result.ready = [](void* self, zwlr_screencopy_frame_v1* frame, std::uint32_t, std::uint32_t, std::uint32_t) {
-                static_cast<ScreencopyCapture*>(self)->state_ = State::Ready;
-                zwlr_screencopy_frame_v1_destroy(frame);
+            result.flags = [](void* self, zwlr_screencopy_frame_v1*, std::uint32_t flags) {
+                static_cast<ScreencopySource*>(self)->upsideDown_ = flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT;
             };
-            result.failed = [](void* self, zwlr_screencopy_frame_v1* frame) {
-                static_cast<ScreencopyCapture*>(self)->state_ = State::Failed;
-                zwlr_screencopy_frame_v1_destroy(frame);
+            result.ready = [](void* self, zwlr_screencopy_frame_v1*, std::uint32_t, std::uint32_t, std::uint32_t) {
+                static_cast<ScreencopySource*>(self)->finish(State::Ready);
+            };
+            result.failed = [](void* self, zwlr_screencopy_frame_v1*) {
+                static_cast<ScreencopySource*>(self)->finish(State::Failed);
             };
             result.damage = [](void*, zwlr_screencopy_frame_v1*, std::uint32_t, std::uint32_t, std::uint32_t,
                                std::uint32_t) {};
             return result;
         }();
         state_ = State::Waiting;
-        zwlr_screencopy_frame_v1_add_listener(zwlr_screencopy_manager_v1_capture_output(manager_, 0, output_),
-                                              &listener, this);
-        wl_display_flush(wayland_->display);
+        frame_ = zwlr_screencopy_manager_v1_capture_output(manager_, 0, output_.output);
+        zwlr_screencopy_frame_v1_add_listener(frame_, &listener, this);
+        wl_display_flush(wayland_.display);
     }
 
     /**
      * Give the compositor the memory for a picture.
-     * @param frame   The request.
      * @param format  The pixel format.
      * @param width   The width in pixels.
      * @param height  The height in pixels.
      * @param stride  The distance between two rows, in bytes.
      */
-    void copy(zwlr_screencopy_frame_v1* frame, std::uint32_t format, int width, int height, int stride) {
+    void copy(std::uint32_t format, int width, int height, int stride) {
+        const bool first = !buffer_;
         if (!memory_ || format != format_ || width != width_ || height != height_ || stride != stride_) {
+            if (buffer_) wl_buffer_destroy(buffer_);
             memory_ = std::make_unique<SharedMemory>(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
             buffer_ = memory_->buffer(shm_, width, height, stride, format);
             format_ = format;
@@ -210,73 +273,132 @@ private:
             height_ = height;
             stride_ = stride;
         }
-        if (std::exchange(first_, false)) zwlr_screencopy_frame_v1_copy(frame, buffer_);
-        else zwlr_screencopy_frame_v1_copy_with_damage(frame, buffer_);
+        if (first) zwlr_screencopy_frame_v1_copy(frame_, buffer_);
+        else zwlr_screencopy_frame_v1_copy_with_damage(frame_, buffer_);
     }
 
-    std::unique_ptr<Connection> wayland_;
+    /**
+     * End a request.
+     * @param state  The result.
+     */
+    void finish(State state) {
+        state_ = state;
+        zwlr_screencopy_frame_v1_destroy(std::exchange(frame_, nullptr));
+    }
+
+    /**
+     * Change the picture from the direction of the hardware to the direction that the user sees.
+     * @param image  Gets the picture.
+     */
+    void turn(Image& image) const {
+        const bool onItsSide = output_.transform & 1;
+        const int width = onItsSide ? height_ : width_, height = onItsSide ? width_ : height_;
+        image.resize(width, height);
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int across = output_.transform & 4 ? width - 1 - x : x;
+                Point from;
+                switch (output_.transform & 3) {
+                    case 0: from = {across, y}; break;
+                    case 1: from = {y, width - 1 - across}; break;
+                    case 2: from = {width - 1 - across, height - 1 - y}; break;
+                    default: from = {height - 1 - y, across}; break;
+                }
+                if (upsideDown_) from.y = height_ - 1 - from.y;
+                image.row(y)[x] = raw_.row(from.y)[from.x];
+            }
+        }
+    }
+
+    Connection& wayland_;
+    zwlr_screencopy_manager_v1* manager_;
+    wl_shm* shm_;
+    const Output& output_;
+    zwlr_screencopy_frame_v1* frame_ = nullptr;
     std::unique_ptr<SharedMemory> memory_;
-    zwlr_screencopy_manager_v1* manager_ = nullptr;
-    wl_output* output_ = nullptr;
-    wl_shm* shm_ = nullptr;
     wl_buffer* buffer_ = nullptr;
     std::uint32_t format_ = 0;
     int width_ = 0, height_ = 0, stride_ = 0;
-    bool first_ = true;
+    bool upsideDown_ = false;
+    Image raw_;
     State state_ = State::Waiting;
 };
 
-/** Sends input with the virtual keyboard and virtual pointer protocols. */
-class VirtualInput : public InputSender {
+/** Reads all monitors with the screencopy protocol of wlroots. */
+class ScreencopyCapture : public JoinedCapture {
 public:
-    VirtualInput() : InputSender("wlr-virtual-input") {}
+    ScreencopyCapture() : JoinedCapture("wlr-screencopy") {}
+    ~ScreencopyCapture() override { clear(); }
 
     void open() override {
+        clear();
+        outputs_.reset();
+        wayland_ = std::make_unique<Connection>();
+        manager_ = wayland_->get<zwlr_screencopy_manager_v1>(zwlr_screencopy_manager_v1_interface, 2);
+        shm_ = wayland_->get<wl_shm>(wl_shm_interface, 1);
+        outputs_ = std::make_unique<Outputs>(*wayland_);
+        addMonitors();
+    }
+
+    bool grab(Image& image, milliseconds timeout) override {
+        if (outputs_->update()) {
+            clear();
+            addMonitors();
+        }
+        return JoinedCapture::grab(image, timeout);
+    }
+
+    bool reportsChanges() const override { return true; }
+
+private:
+    /** Start to read each monitor. */
+    void addMonitors() {
+        for (std::size_t i = 0; i < outputs_->list().size(); ++i) {
+            add(std::make_unique<ScreencopySource>(*wayland_, manager_, shm_, *outputs_->list()[i]),
+                outputs_->layout().areas()[i]);
+        }
+    }
+
+    std::unique_ptr<Connection> wayland_;
+    std::unique_ptr<Outputs> outputs_;
+    zwlr_screencopy_manager_v1* manager_ = nullptr;
+    wl_shm* shm_ = nullptr;
+};
+
+/** Sends input with the virtual keyboard and virtual pointer protocols. */
+class VirtualInput : public KeyboardInput {
+public:
+    VirtualInput() : KeyboardInput("wlr-virtual-input") {}
+
+    void open() override {
+        outputs_.reset();
         wayland_ = std::make_unique<Connection>();
         auto pointers = wayland_->get<zwlr_virtual_pointer_manager_v1>(zwlr_virtual_pointer_manager_v1_interface, 1);
         auto keyboards = wayland_->get<zwp_virtual_keyboard_manager_v1>(zwp_virtual_keyboard_manager_v1_interface, 1);
         auto seat = wayland_->get<wl_seat>(wl_seat_interface, 1);
-        auto output = wayland_->get<wl_output>(wl_output_interface, 1);
-        static const wl_output_listener listener = [] {
-            wl_output_listener result{};
-            result.geometry = [](void*, wl_output*, std::int32_t, std::int32_t, std::int32_t, std::int32_t,
-                                 std::int32_t, const char*, const char*, std::int32_t) {};
-            result.mode = [](void* self, wl_output*, std::uint32_t flags, std::int32_t width, std::int32_t height,
-                             std::int32_t) {
-                if (flags & WL_OUTPUT_MODE_CURRENT) static_cast<VirtualInput*>(self)->screen_ = {width, height};
-            };
-            return result;
-        }();
-        wl_output_add_listener(output, &listener, this);
-        wl_display_roundtrip(wayland_->display);
+        outputs_ = std::make_unique<Outputs>(*wayland_);
         pointer_ = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointers, seat);
         keyboard_ = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboards, seat);
         sendKeymap();
         wl_display_roundtrip(wayland_->display);
     }
 
-    void key(std::uint32_t keysym, bool down) override {
-        for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap_.get()); code <= xkb_keymap_max_keycode(keymap_.get()); ++code) {
-            for (xkb_level_index_t level = 0; level < 2; ++level) {
-                const xkb_keysym_t* symbols = nullptr;
-                if (xkb_keymap_key_get_syms_by_level(keymap_.get(), code, 0, level, &symbols) != 1 ||
-                    symbols[0] != keysym) continue;
-                // The numbers of the X11 key codes are 8 more than those of Linux.
-                zwp_virtual_keyboard_v1_key(keyboard_, eventTime(), code - 8, down);
-                xkb_state_update_key(keys_.get(), code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
-                zwp_virtual_keyboard_v1_modifiers(keyboard_, xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_DEPRESSED),
-                                                  0, 0, 0);
-                wl_display_roundtrip(wayland_->display);
-                return;
-            }
-        }
-        throw std::runtime_error("The keyboard layout does not have this key.");
-    }
-
     void move(Point position) override {
-        zwlr_virtual_pointer_v1_motion_absolute(pointer_, eventTime(), static_cast<std::uint32_t>(position.x),
-                                                static_cast<std::uint32_t>(position.y), static_cast<std::uint32_t>(screen_.x),
-                                                static_cast<std::uint32_t>(screen_.y));
+        wayland_->dispatch(milliseconds(0));
+        outputs_->update();
+        const std::vector<MonitorPlace>& monitors = outputs_->layout().monitors();
+        if (monitors.empty()) return;
+        std::vector<Rect> areas;
+        for (const MonitorPlace& monitor : monitors) areas.push_back(monitor.desktop);
+        const Rect all = joinAreas(areas);
+        // The numbers of the protocol are integers, but a monitor with a scale has positions between them.
+        constexpr double kParts = 256;
+        const MonitorLayout::Spot spot = outputs_->layout().find(position);
+        const Rect& area = areas[spot.monitor];
+        zwlr_virtual_pointer_v1_motion_absolute(
+            pointer_, eventTime(), static_cast<std::uint32_t>((area.x + spot.x) * kParts),
+            static_cast<std::uint32_t>((area.y + spot.y) * kParts), static_cast<std::uint32_t>(all.width * kParts),
+            static_cast<std::uint32_t>(all.height * kParts));
         finishFrame();
     }
 
@@ -294,7 +416,44 @@ public:
         finishFrame();
     }
 
+protected:
+    Stroke find(std::uint32_t keysym) override {
+        if (const Stroke stroke = findKey(keysym); stroke.code) return stroke;
+        throw std::runtime_error("The keyboard layout does not have this key.");
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        // The numbers of the X11 key codes are 8 more than those of Linux.
+        zwp_virtual_keyboard_v1_key(keyboard_, eventTime(), code - 8, down);
+        xkb_state_update_key(keys_.get(), code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
+        zwp_virtual_keyboard_v1_modifiers(keyboard_, xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_DEPRESSED), 0,
+                                          xkb_state_serialize_mods(keys_.get(), XKB_STATE_MODS_LOCKED), 0);
+    }
+
+    void finishStroke() override { wl_display_roundtrip(wayland_->display); }
+
 private:
+    /**
+     * Find a key of the layout, and tell if Shift must change.
+     * @param keysym  The X11 key symbol.
+     * @return The stroke. The code is 0 if the layout does not have the key.
+     */
+    Stroke findKey(std::uint32_t keysym) {
+        const auto shift = held({symbol::kShiftLeft, symbol::kShiftRight});
+        for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap_.get()); code <= xkb_keymap_max_keycode(keymap_.get()); ++code) {
+            for (xkb_level_index_t level = 0; level < 2; ++level) {
+                const xkb_keysym_t* symbols = nullptr;
+                if (xkb_keymap_key_get_syms_by_level(keymap_.get(), code, 0, level, &symbols) != 1 ||
+                    symbols[0] != keysym) continue;
+                // For keys without a character, the client controls Shift.
+                if (findSpecialKey(keysym) || (level == 1) == !shift.empty()) return {code, {}, false};
+                if (level == 0) return {code, shift, true};
+                return {code, {findKey(symbol::kShiftLeft).code}, false};
+            }
+        }
+        return {};
+    }
+
     /** Tell the compositor that the pointer event is complete. */
     void finishFrame() {
         zwlr_virtual_pointer_v1_frame(pointer_);
@@ -318,11 +477,11 @@ private:
     }
 
     std::unique_ptr<Connection> wayland_;
+    std::unique_ptr<Outputs> outputs_;
     zwlr_virtual_pointer_v1* pointer_ = nullptr;
     zwp_virtual_keyboard_v1* keyboard_ = nullptr;
     std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)> keymap_{nullptr, xkb_keymap_unref};
     std::unique_ptr<xkb_state, decltype(&xkb_state_unref)> keys_{nullptr, xkb_state_unref};
-    Point screen_;
 };
 
 /** A window that uses the full screen, because a Wayland program cannot find its position. */
@@ -511,15 +670,29 @@ private:
     bool ready_ = false;
 };
 
+/** Watches the pointer that the picture stream describes. */
+class StreamPointer : public PointerWatch {
+public:
+    /** @param store  Gets the shapes from the picture stream. */
+    explicit StreamPointer(std::shared_ptr<const PointerStore> store) : store_(std::move(store)) {}
+
+protected:
+    std::optional<PointerShape> read() override { return store_->get(version_); }
+
+private:
+    std::shared_ptr<const PointerStore> store_;
+    unsigned version_ = 0;
+};
+
 /** Makes the parts for Wayland. */
-class WaylandPlatform : public Platform {
+class WaylandPlatform : public LinuxPlatform {
 public:
     std::vector<std::string> describe() override { return describeLinux(); }
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
         std::vector<std::unique_ptr<ScreenCapture>> result;
-        result.push_back(makeStreamCapture("portal", portal_));
-        result.push_back(makeStreamCapture("mutter", mutter_));
+        result.push_back(makeStreamCapture("portal", portal_, pointer_));
+        result.push_back(makeStreamCapture("mutter", mutter_, pointer_));
         result.push_back(std::make_unique<ScreencopyCapture>());
         return result;
     }
@@ -537,15 +710,30 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WaylandWindow>(); }
 
-    void lock() override {
-        if (std::system("loginctl lock-session") != 0) {
-            throw NotAvailable("The command loginctl cannot lock the session.");
+    std::unique_ptr<PointerWatch> pointerWatch() override { return std::make_unique<StreamPointer>(pointer_); }
+
+    std::unique_ptr<Clipboard> clipboard() override {
+        try {
+            return makeWlrClipboard();
+        } catch (const NotAvailable&) {
+            return makePortalClipboard(portal_);
+        }
+    }
+
+    void requestPermission() override {
+        if (hasPortalPermission()) return;
+        try {
+            // This session ends immediately, thus the desktop does not show that a program shares the screen.
+            makePortalSession()->open();
+        } catch (const std::exception&) {
+            // The desktop has no portal, or the person refused. The capture gives the cause to the client.
         }
     }
 
 private:
-    std::shared_ptr<DesktopSession> portal_ = makePortalSession();
+    std::shared_ptr<PortalSession> portal_ = makePortalSession();
     std::shared_ptr<DesktopSession> mutter_ = makeMutterSession();
+    std::shared_ptr<PointerStore> pointer_ = std::make_shared<PointerStore>();
 };
 
 }  // namespace

@@ -4,6 +4,11 @@
 // is not in Windows 95 when it operates.
 #include "windows.h"
 
+#include "keyboard_input.h"
+#include "solidvnc/server/joined_capture.h"
+#include "solidvnc/base/text.h"
+#include "solidvnc/base/unicode.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <utility>
@@ -30,6 +35,7 @@ constexpr DWORD kExcludeFromCapture = 0x11;         // WDA_EXCLUDEFROMCAPTURE
 constexpr DWORD kOpaque = 2;                        // LWA_ALPHA
 constexpr DWORD kInjected = 0x10;                   // LLKHF_INJECTED
 constexpr DWORD kInjectedMouse = 0x01;              // LLMHF_INJECTED
+constexpr DWORD kUnicodeKey = 0x0004;                // KEYEVENTF_UNICODE
 constexpr UINT kMessageWheel = 0x020A;              // WM_MOUSEWHEEL
 constexpr int kKeyboardHook = 13, kMouseHook = 14;  // WH_KEYBOARD_LL, WH_MOUSE_LL
 
@@ -47,6 +53,9 @@ bool isWindows(DWORD major, DWORD build = 0) {
     if (!function || function(&version) != 0) return LOBYTE(LOWORD(::GetVersion())) >= major && build == 0;
     return version.dwMajorVersion > major || (version.dwMajorVersion == major && version.dwBuildNumber >= build);
 }
+
+/** Tell if this is Windows 95, 98 or ME. */
+bool isWindows9x() { return (::GetVersion() & 0x80000000) != 0; }
 
 /** Get the name of a window class of this program. */
 constexpr char kClassName[] = "SolidVNCShareTrial";
@@ -70,6 +79,39 @@ void pumpMessages(milliseconds time) {
     }
 }
 
+/** Get the area of all monitors. Windows 95 has only one monitor. */
+Rect desktopArea() {
+    // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN and SM_CYVIRTUALSCREEN.
+    const Rect all{GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)};
+    return all.width > 0 ? all : Rect{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+}
+
+/**
+ * Add one monitor to a list. EnumDisplayMonitors() calls this function.
+ * @param area  The area of the monitor.
+ * @param list  The list, as std::vector<Rect>*.
+ */
+BOOL CALLBACK addMonitor(HMONITOR, HDC, RECT* area, LPARAM list) {
+    reinterpret_cast<std::vector<Rect>*>(list)->push_back(
+        {area->left, area->top, area->right - area->left, area->bottom - area->top});
+    return TRUE;
+}
+
+/**
+ * Get the areas of the monitors in the picture.
+ * @param desktop  The area of all monitors.
+ */
+std::vector<Rect> monitorAreas(const Rect& desktop) {
+    using Enumerate = BOOL WINAPI(HDC, const RECT*, decltype(&addMonitor), LPARAM);
+    const auto enumerate = findFunction<Enumerate>("user32.dll", "EnumDisplayMonitors");
+    std::vector<Rect> areas;
+    if (!enumerate) return areas;
+    enumerate(nullptr, nullptr, addMonitor, reinterpret_cast<LPARAM>(&areas));
+    // The monitors can change between the two questions to Windows.
+    if (joinAreas(areas) != desktop) return {};
+    return areas;
+}
+
 /** Reads the screen with BitBlt, which all versions of Windows have. */
 class GdiCapture : public ScreenCapture {
 public:
@@ -84,12 +126,11 @@ public:
         close();
         screen_ = GetDC(nullptr);
         memory_ = CreateCompatibleDC(screen_);
-        width_ = GetSystemMetrics(SM_CXSCREEN);
-        height_ = GetSystemMetrics(SM_CYSCREEN);
+        area_ = desktopArea();
         BITMAPINFO format{};
         format.bmiHeader.biSize = sizeof format.bmiHeader;
-        format.bmiHeader.biWidth = width_;
-        format.bmiHeader.biHeight = -height_;  // the first row is at the top
+        format.bmiHeader.biWidth = area_.width;
+        format.bmiHeader.biHeight = -area_.height;  // the first row is at the top
         format.bmiHeader.biPlanes = 1;
         format.bmiHeader.biBitCount = 32;
         bitmap_ = CreateDIBSection(screen_, &format, DIB_RGB_COLORS, &pixels_, nullptr, 0);
@@ -98,11 +139,13 @@ public:
     }
 
     bool grab(Image& image, milliseconds) override {
-        if (!BitBlt(memory_, 0, 0, width_, height_, screen_, 0, 0, SRCCOPY | (layered_ ? kCaptureLayered : 0))) {
+        if (desktopArea() != area_) open();
+        if (!BitBlt(memory_, 0, 0, area_.width, area_.height, screen_, area_.x, area_.y, SRCCOPY | (layered_ ? kCaptureLayered : 0))) {
             throw windowsError("BitBlt");
         }
         GdiFlush();
-        image.copyFrom(pixels_, width_ * 4, width_, height_);
+        image.copyFrom(pixels_, area_.width * 4, area_.width, area_.height);
+        image.setMonitors(monitorAreas(area_));
         return true;
     }
 
@@ -128,31 +171,21 @@ private:
     HBITMAP bitmap_ = nullptr;
     HGDIOBJ previous_ = nullptr;
     void* pixels_ = nullptr;
-    int width_ = 0;
-    int height_ = 0;
+    Rect area_;
 };
 
 /** The conversion from VNC input to Windows input. A derived class sends the result. */
-class WindowsInput : public InputSender {
+class WindowsInput : public KeyboardInput {
 public:
-    using InputSender::InputSender;
-
-    void key(std::uint32_t keysym, bool down) override {
-        BYTE code = 0;
-        switch (keysym) {
-            case 0xFFE1: code = VK_SHIFT; break;
-            case 0xFF0D: code = VK_RETURN; break;
-            case 0xFF1B: code = VK_ESCAPE; break;
-            default: code = LOBYTE(VkKeyScanA(static_cast<char>(keysym)));
-        }
-        sendKey(code, static_cast<BYTE>(MapVirtualKeyA(code, 0)), down ? 0 : KEYEVENTF_KEYUP);
-    }
+    using KeyboardInput::KeyboardInput;
 
     void move(Point position) override {
-        // Windows uses 65536 steps for the width and for the height of the screen.
+        // Windows uses 65536 steps for the width and for the height of all monitors together.
+        const Rect desktop = desktopArea();
+        constexpr DWORD kAllMonitors = 0x4000;  // MOUSEEVENTF_VIRTUALDESK
         const auto scale = [](int value, int size) { return (value * 65536 + size / 2) / size + 1; };
-        sendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, scale(position.x, GetSystemMetrics(SM_CXSCREEN)),
-                  scale(position.y, GetSystemMetrics(SM_CYSCREEN)), 0);
+        sendMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | kAllMonitors, scale(position.x, desktop.width),
+                  scale(position.y, desktop.height), 0);
     }
 
     void button(Button button, bool down) override {
@@ -166,8 +199,95 @@ public:
     }
 
 protected:
-    virtual void sendKey(BYTE code, BYTE scan, DWORD flags) = 0;
+    static constexpr std::uint32_t kExtendedKey = 0x100;      ///< The code of an extended key has this bit.
+    static constexpr std::uint32_t kCharacter = 0x80000000U;  ///< The code is a character, and not a key.
+
+    Stroke find(std::uint32_t keysym) override {
+        if (const SpecialKey* special = findSpecialKey(keysym)) return {codeOf(*special), {}, false};
+        const char32_t character = characterOf(keysym);
+        if (!character) throw std::runtime_error("Windows does not have the key " + std::to_string(keysym) + ".");
+        const SHORT key = scanCharacter(character);
+        if (key == -1) return {kCharacter | character, {}, false};
+        return withModifiers(LOBYTE(key), HIBYTE(key));
+    }
+
+    void sendKey(std::uint32_t code, bool down) override {
+        const DWORD up = down ? 0 : KEYEVENTF_KEYUP;
+        if (code & kCharacter) return sendCharacter(code & ~kCharacter, up);
+        BYTE key = LOBYTE(code);
+        // The right Shift key has its own scan code, and is not an extended key.
+        const UINT scan = key == VK_RSHIFT ? 0x36 : MapVirtualKeyA(key, 0);
+        // Windows 95 knows only one number for the left key and the right key.
+        if (isWindows9x() && key >= VK_LSHIFT && key <= VK_RMENU) key = static_cast<BYTE>(VK_SHIFT + (key - VK_LSHIFT) / 2);
+        sendKeyEvent(key, static_cast<WORD>(scan), up | (code & kExtendedKey ? KEYEVENTF_EXTENDEDKEY : 0));
+    }
+
+    /**
+     * Send a key.
+     * @param key    The virtual key.
+     * @param scan   The scan code.
+     * @param flags  The flags of keybd_event().
+     */
+    virtual void sendKeyEvent(BYTE key, WORD scan, DWORD flags) = 0;
+
+    /**
+     * Send a character that the keyboard layout does not have.
+     * @param character  The character.
+     * @param flags      The flags of keybd_event().
+     */
+    virtual void sendCharacter(char32_t character, DWORD flags) {
+        static_cast<void>(flags);
+        throw std::runtime_error("The keyboard layout does not have the character " +
+                                 std::to_string(static_cast<std::uint32_t>(character)) + ".");
+    }
+
     virtual void sendMouse(DWORD flags, LONG x, LONG y, LONG data) = 0;
+
+private:
+    /**
+     * Get the code of a special key for sendKey().
+     * @param key  The key.
+     */
+    static std::uint32_t codeOf(const SpecialKey& key) { return key.windows | (key.extended ? kExtendedKey : 0U); }
+
+    /**
+     * Find a character in the keyboard layout of the active program.
+     * @param character  The character.
+     * @return The virtual key and the modifiers, or -1.
+     */
+    static SHORT scanCharacter(char32_t character) {
+        if (character > 0xFFFF) return -1;
+        const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+        const auto scanWide = findFunction<SHORT WINAPI(WCHAR, HKL)>("user32.dll", "VkKeyScanExW");
+        const WCHAR wide = static_cast<WCHAR>(character);
+        if (scanWide && !isWindows9x()) return scanWide(wide, layout);
+        char narrow[2] = {};
+        BOOL replaced = FALSE;
+        if (WideCharToMultiByte(CP_ACP, 0, &wide, 1, narrow, 2, nullptr, &replaced) != 1 || replaced) return -1;
+        return VkKeyScanExA(narrow[0], layout);
+    }
+
+    /**
+     * Find the modifier keys that must change for a character.
+     * @param key     The virtual key of the character.
+     * @param needed  The modifiers: 1 is Shift, 2 is Ctrl, 4 is Alt.
+     */
+    Stroke withModifiers(BYTE key, BYTE needed) const {
+        const auto isDown = [](int virtualKey) { return (GetAsyncKeyState(virtualKey) & 0x8000) != 0; };
+        // Caps Lock changes the effect of Shift, but only for letters.
+        const bool caps = (GetKeyState(VK_CAPITAL) & 1) != 0 && key >= 'A' && key <= 'Z';
+        const bool wantsShift = ((needed & 1) != 0) != caps;
+        Stroke stroke{key, {}, false};
+        // Ctrl and Alt together are AltGr. A client that holds Ctrl alone wants a shortcut.
+        const bool altGr = (needed & 6) == 6 && !(isDown(VK_CONTROL) && isDown(VK_MENU));
+        if (wantsShift && !isDown(VK_SHIFT)) stroke.modifiers.push_back(VK_LSHIFT);
+        if (altGr) stroke.modifiers.push_back(VK_RMENU | kExtendedKey);
+        if (stroke.modifiers.empty() && !wantsShift && isDown(VK_SHIFT)) {
+            stroke.modifiers = held({symbol::kShiftLeft, symbol::kShiftRight});
+            stroke.release = true;
+        }
+        return stroke;
+    }
 };
 
 /** Sends input with the functions of Windows 95. */
@@ -177,7 +297,9 @@ public:
     void open() override {}
 
 protected:
-    void sendKey(BYTE code, BYTE scan, DWORD flags) override { keybd_event(code, scan, flags, 0); }
+    void sendKeyEvent(BYTE key, WORD scan, DWORD flags) override {
+        keybd_event(key, static_cast<BYTE>(scan), flags, 0);
+    }
     void sendMouse(DWORD flags, LONG x, LONG y, LONG data) override {
         mouse_event(flags, static_cast<DWORD>(x), static_cast<DWORD>(y), static_cast<DWORD>(data), 0);
     }
@@ -194,10 +316,20 @@ public:
     }
 
 protected:
-    void sendKey(BYTE code, BYTE scan, DWORD flags) override {
+    void sendCharacter(char32_t character, DWORD flags) override {
+        // Windows wants UTF-16, thus some characters need two events.
+        if (character > 0xFFFF) {
+            sendKeyEvent(0, static_cast<WORD>(0xD7C0 + (character >> 10)), flags | kUnicodeKey);
+            sendKeyEvent(0, static_cast<WORD>(0xDC00 | (character & 0x3FF)), flags | kUnicodeKey);
+        } else {
+            sendKeyEvent(0, static_cast<WORD>(character), flags | kUnicodeKey);
+        }
+    }
+
+    void sendKeyEvent(BYTE key, WORD scan, DWORD flags) override {
         INPUT input{};
         input.type = INPUT_KEYBOARD;
-        input.ki.wVk = code;
+        input.ki.wVk = key;
         input.ki.wScan = scan;
         input.ki.dwFlags = flags;
         send(input);
@@ -238,9 +370,9 @@ public:
     void apply() override {
         const auto setAlpha = findFunction<BOOL WINAPI(HWND, COLORREF, BYTE, DWORD)>("user32.dll", "SetLayeredWindowAttributes");
         if (!setAlpha) throw NotAvailable("This Windows has no layered windows.");
+        const Rect desktop = desktopArea();
         window_ = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | kLayered | kNoActivate, kClassName,
-                                  "SolidVNC cover", WS_POPUP, 0, 0, GetSystemMetrics(SM_CXSCREEN),
-                                  GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+                                  "SolidVNC cover", WS_POPUP, desktop.x, desktop.y, desktop.width, desktop.height, nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
         if (!window_) throw windowsError("CreateWindowEx");
         setAlpha(window_, 0, 255, kOpaque);
         excluded_ = false;
@@ -516,6 +648,214 @@ LRESULT CALLBACK windowProcedure(HWND handle, UINT message, WPARAM first, LPARAM
     return DefWindowProcA(handle, message, first, second);
 }
 
+/** Shares the clipboard of the current user. */
+class WindowsClipboard : public Clipboard {
+public:
+    std::optional<std::string> take() override {
+        // Windows 95 does not count the changes, thus look at the text there.
+        static const auto count = findFunction<DWORD WINAPI()>("user32.dll", "GetClipboardSequenceNumber");
+        if (count) {
+            const DWORD now = count();
+            if (now == std::exchange(count_, now)) return std::nullopt;
+        } else {
+            const DWORD now = GetTickCount();
+            if (now - lastLook_ < 500) return std::nullopt;
+            lastLook_ = now;
+        }
+        auto text = read();
+        if (!text || *text == text_) return std::nullopt;
+        text_ = *text;
+        const bool first = std::exchange(first_, false);
+        // The text from before the connection stays on the computer.
+        return first ? std::nullopt : text;
+    }
+
+    void set(const std::string& text) override {
+        std::string lines;
+        for (const char letter : text) {
+            if (letter == '\n') lines += '\r';
+            lines += letter;
+        }
+        text_ = text;
+        first_ = false;
+        const bool wide = !isWindows9x();
+        std::string data;
+        if (wide) {
+            const std::wstring converted = utf8ToWide(lines);
+            data.assign(reinterpret_cast<const char*>(converted.c_str()), (converted.size() + 1) * sizeof(wchar_t));
+        } else {
+            data = utf8ToLatin1(lines) + '\0';
+        }
+        const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, data.size());
+        if (!memory) throw windowsError("GlobalAlloc");
+        std::copy(data.begin(), data.end(), static_cast<char*>(GlobalLock(memory)));
+        GlobalUnlock(memory);
+        const Access access;
+        // Windows owns the memory after this call.
+        if (!access || !EmptyClipboard() || !SetClipboardData(wide ? CF_UNICODETEXT : CF_TEXT, memory)) {
+            const auto error = windowsError("SetClipboardData");
+            GlobalFree(memory);
+            throw error;
+        }
+    }
+
+private:
+    /** Opens the clipboard, and closes it at the end. A different program can have it open. */
+    class Access {
+    public:
+        Access() {
+            for (int i = 0; i < 10 && !(open_ = OpenClipboard(nullptr) != 0); ++i) Sleep(10);
+        }
+        ~Access() {
+            if (open_) CloseClipboard();
+        }
+        Access(const Access&) = delete;
+        Access& operator=(const Access&) = delete;
+        explicit operator bool() const { return open_; }
+
+    private:
+        bool open_ = false;
+    };
+
+    /** Read the text. */
+    static std::optional<std::string> read() {
+        const Access access;
+        if (!access) return std::nullopt;
+        const bool wide = !isWindows9x();
+        const HANDLE memory = GetClipboardData(wide ? CF_UNICODETEXT : CF_TEXT);
+        const void* data = memory ? GlobalLock(memory) : nullptr;
+        if (!data) return std::nullopt;
+        std::string text;
+        if (GlobalSize(memory) <= kMaxText) {
+            text = wide ? wideToUtf8(static_cast<const wchar_t*>(data)) : latin1ToUtf8(static_cast<const char*>(data));
+        }
+        GlobalUnlock(memory);
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    }
+
+    DWORD count_ = 0;
+    DWORD lastLook_ = 0;
+    std::string text_;
+    bool first_ = true;
+};
+
+/** Watches the pointer with a function that Windows 98 and later have. */
+class WindowsPointer : public PointerWatch {
+public:
+    using GetInfo = BOOL WINAPI(CURSORINFO*);
+
+    /** @param getInfo  The function GetCursorInfo(). */
+    explicit WindowsPointer(GetInfo* getInfo) : getInfo_(getInfo) {}
+
+protected:
+    std::optional<PointerShape> read() override {
+        CURSORINFO info{};
+        info.cbSize = sizeof info;
+        // The function fails while a different desktop has the monitor.
+        if (!getInfo_(&info)) return std::nullopt;
+        const HCURSOR handle = info.flags & CURSOR_SHOWING ? info.hCursor : nullptr;
+        if (known_ && handle == handle_) return std::nullopt;
+        auto shape = handle ? readCursor(handle) : PointerShape{};
+        if (!shape) return std::nullopt;  // Its program removed the cursor. Look again later.
+        known_ = true;
+        handle_ = handle;
+        return shape;
+    }
+
+private:
+    /** Deletes a bitmap. */
+    struct BitmapDelete {
+        using pointer = HBITMAP;
+        void operator()(HBITMAP bitmap) const { DeleteObject(bitmap); }
+    };
+    using Bitmap = std::unique_ptr<HBITMAP, BitmapDelete>;
+
+    /**
+     * Read the pixels of a cursor.
+     * @param cursor  The cursor.
+     */
+    static std::optional<PointerShape> readCursor(HCURSOR cursor) {
+        ICONINFO info{};
+        if (!GetIconInfo(cursor, &info)) return std::nullopt;
+        const Bitmap mask(info.hbmMask), color(info.hbmColor);
+        const Point hotspot{static_cast<int>(info.xHotspot), static_cast<int>(info.yHotspot)};
+        BITMAP size{};
+        if (!GetObjectA(mask.get(), sizeof size, &size)) return std::nullopt;
+        const int width = size.bmWidth;
+        std::vector<std::uint32_t> maskPixels = readPixels(mask.get(), width, size.bmHeight);
+        if (!color) {
+            // The lower half of the mask has the colors.
+            const auto half = maskPixels.begin() + static_cast<std::ptrdiff_t>(maskPixels.size() / 2);
+            const std::vector<std::uint32_t> colors(half, maskPixels.end());
+            maskPixels.erase(half, maskPixels.end());
+            return shapeFromMask(width, size.bmHeight / 2, hotspot, maskPixels, colors);
+        }
+        std::vector<std::uint32_t> colors = readPixels(color.get(), width, size.bmHeight);
+        const auto isVisible = [](std::uint32_t pixel) { return pixel >> 24 != 0; };
+        if (!std::any_of(colors.begin(), colors.end(), isVisible)) {
+            return shapeFromMask(width, size.bmHeight, hotspot, maskPixels, colors);
+        }
+        // This cursor has partial transparency, and its colors are not multiplied.
+        for (std::uint32_t& pixel : colors) pixel = pixel >> 24 < 128 ? 0 : pixel | 0xFF000000;
+        return PointerShape{width, size.bmHeight, hotspot, std::move(colors)};
+    }
+
+    /**
+     * Read a bitmap with 32 bits for each pixel.
+     * @param bitmap  The bitmap.
+     * @param width   The width.
+     * @param height  The height.
+     */
+    static std::vector<std::uint32_t> readPixels(HBITMAP bitmap, int width, int height) {
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+        BITMAPINFO format{};
+        format.bmiHeader.biSize = sizeof format.bmiHeader;
+        format.bmiHeader.biWidth = width;
+        format.bmiHeader.biHeight = -height;  // the first row is at the top
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        const HDC screen = GetDC(nullptr);
+        GetDIBits(screen, bitmap, 0, static_cast<UINT>(height), pixels.data(), &format, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, screen);
+        return pixels;
+    }
+
+    GetInfo* const getInfo_;
+    HCURSOR handle_ = nullptr;
+    bool known_ = false;
+};
+
+/** Ends a message box when its time is over. */
+class BoxTimer {
+public:
+    /** @param timeout  The time. */
+    explicit BoxTimer(std::chrono::seconds timeout)
+        : timer_(SetTimer(nullptr, 0, static_cast<UINT>(timeout.count() * 1000), expire)) {
+        expired_ = false;
+    }
+    ~BoxTimer() {
+        KillTimer(nullptr, timer_);
+        MSG message;
+        if (expired_) PeekMessageA(&message, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);
+    }
+    BoxTimer(const BoxTimer&) = delete;
+    BoxTimer& operator=(const BoxTimer&) = delete;
+
+    /** Tell if the time is over. */
+    static bool expired() { return expired_; }
+
+private:
+    /** Close the message box of this thread. All versions of Windows accept this method. */
+    static void CALLBACK expire(HWND, UINT, UINT_PTR, DWORD) {
+        expired_ = true;
+        PostQuitMessage(0);
+    }
+
+    static thread_local inline bool expired_ = false;
+    UINT_PTR timer_;
+};
+
 /**
  * Get the name of a desktop or a window station.
  * @param object  The desktop or the window station.
@@ -526,12 +866,20 @@ std::string objectName(HANDLE object) {
     return GetUserObjectInformationA(object, UOI_NAME, name, sizeof name, &size) ? name : "no name";
 }
 
+/** The number of the icon in solidvnc-server.rc. The type 14 is RT_GROUP_ICON. */
+constexpr int kQuestionIcon = 2;
+
 /** Makes the parts for Windows. */
 class WindowsPlatform : public Platform {
 public:
     WindowsPlatform() {
-        // Without this call, Windows gives a scaled picture on a monitor with a high resolution.
-        if (const auto setAware = findFunction<BOOL WINAPI()>("user32.dll", "SetProcessDPIAware")) setAware();
+        // Without these calls, Windows gives a scaled picture on a monitor with a high resolution. The first one is
+        // for monitors with different resolutions, from Windows 10. The value -4 is for version 2 of this function.
+        const auto setForMonitors = findFunction<BOOL WINAPI(HANDLE)>("user32.dll", "SetProcessDpiAwarenessContext");
+        const auto setAware = findFunction<BOOL WINAPI()>("user32.dll", "SetProcessDPIAware");
+        if (!setForMonitors || !setForMonitors(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) {
+            if (setAware) setAware();
+        }
         WNDCLASSA description{};
         description.lpfnWndProc = windowProcedure;
         description.hInstance = GetModuleHandleA(nullptr);
@@ -572,9 +920,9 @@ public:
 
     std::vector<std::unique_ptr<ScreenCapture>> captures() override {
         std::vector<std::unique_ptr<ScreenCapture>> result;
-        result.push_back(std::make_unique<GdiCapture>("gdi", false));
-        result.push_back(std::make_unique<GdiCapture>("gdi-layered", true));
         result.push_back(makeDxgiCapture());
+        result.push_back(std::make_unique<GdiCapture>("gdi-layered", true));
+        result.push_back(std::make_unique<GdiCapture>("gdi", false));
         return result;
     }
 
@@ -598,20 +946,74 @@ public:
 
     std::unique_ptr<TestWindow> testWindow() override { return std::make_unique<WindowsWindow>(); }
 
+    std::unique_ptr<Clipboard> clipboard() override { return std::make_unique<WindowsClipboard>(); }
+
+    std::unique_ptr<PointerWatch> pointerWatch() override {
+        const auto getInfo = findFunction<WindowsPointer::GetInfo>("user32.dll", "GetCursorInfo");
+        return getInfo ? std::make_unique<WindowsPointer>(getInfo) : nullptr;
+    }
+
+    bool ask(const std::string& title, const std::string& text, std::chrono::seconds timeout) override {
+        const BoxTimer timer(timeout);
+        // The button No is the default, thus a person who types does not accept by accident.
+        constexpr UINT kStyle = MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
+        const auto show = findFunction<int WINAPI(const MSGBOXPARAMSW*)>("user32.dll", "MessageBoxIndirectW");
+        int answer = 0;
+        if (show && !isWindows9x() && FindResourceA(nullptr, MAKEINTRESOURCEA(kQuestionIcon), MAKEINTRESOURCEA(14))) {
+            const std::wstring wideText = utf8ToWide(text);
+            const std::wstring wideTitle = utf8ToWide(title);
+            MSGBOXPARAMSW box{};
+            box.cbSize = sizeof box;
+            box.hInstance = GetModuleHandleA(nullptr);
+            box.lpszText = wideText.c_str();
+            box.lpszCaption = wideTitle.c_str();
+            box.dwStyle = kStyle | MB_USERICON;
+            box.lpszIcon = MAKEINTRESOURCEW(kQuestionIcon);
+            answer = show(&box);
+        } else {
+            answer = MessageBoxA(nullptr, wideToSystem(utf8ToWide(text)).c_str(), wideToSystem(utf8ToWide(title)).c_str(),
+                                 kStyle | MB_ICONQUESTION);
+        }
+        return answer == IDYES && !BoxTimer::expired();
+    }
+
+    void notify(const std::string&, const std::string&) override {
+        throw NotAvailable("The server needs the SolidVNC window to show messages.");
+    }
+
     void lock() override {
         const auto lockComputer = findFunction<BOOL WINAPI()>("user32.dll", "LockWorkStation");
         if (!lockComputer) throw NotAvailable("This Windows does not have LockWorkStation.");
         if (!lockComputer()) throw windowsError("LockWorkStation");
     }
 
+    void logOff() override {
+        if (!ExitWindowsEx(EWX_LOGOFF, 0)) throw windowsError("ExitWindowsEx");
+    }
+
+    void processEvents() override { pumpMessages(milliseconds(0)); }
+
     std::string followInputDesktop() override {
-        const HWINSTA station = OpenWindowStationA("WinSta0", FALSE, MAXIMUM_ALLOWED);
-        if (!station) throw windowsError("OpenWindowStation");
-        if (!SetProcessWindowStation(station)) throw windowsError("SetProcessWindowStation");
+        if (objectName(GetProcessWindowStation()) != "WinSta0") {
+            const HWINSTA station = OpenWindowStationA("WinSta0", FALSE, MAXIMUM_ALLOWED);
+            if (!station) throw windowsError("OpenWindowStation");
+            if (!SetProcessWindowStation(station)) throw windowsError("SetProcessWindowStation");
+        }
         const HDESK desktop = OpenInputDesktop(0, FALSE, MAXIMUM_ALLOWED);
         if (!desktop) throw windowsError("OpenInputDesktop");
-        if (!SetThreadDesktop(desktop)) throw windowsError("SetThreadDesktop");
-        return objectName(station) + "\\" + objectName(desktop);
+        const HDESK old = GetThreadDesktop(GetCurrentThreadId());
+        const std::string name = objectName(desktop);
+        if (name == objectName(old)) {
+            CloseDesktop(desktop);
+        } else {
+            if (!SetThreadDesktop(desktop)) {
+                const auto error = windowsError("SetThreadDesktop");
+                CloseDesktop(desktop);
+                throw error;
+            }
+            CloseDesktop(old);
+        }
+        return "WinSta0\\" + name;
     }
 
     void pressSecureAttention() override {
@@ -632,6 +1034,22 @@ private:
 };
 
 }  // namespace
+
+std::wstring systemToWide(const std::string& text) {
+    std::wstring result(text.size(), L'\0');  // One byte gives a maximum of one character.
+    const int length = MultiByteToWideChar(CP_ACP, 0, text.data(), static_cast<int>(text.size()), result.data(),
+                                           static_cast<int>(result.size()));
+    result.resize(static_cast<std::size_t>(length));
+    return result;
+}
+
+std::string wideToSystem(const std::wstring& text) {
+    std::string result(text.size() * 2, '\0');  // One character gives a maximum of two bytes.
+    const int length = WideCharToMultiByte(CP_ACP, 0, text.data(), static_cast<int>(text.size()), result.data(),
+                                           static_cast<int>(result.size()), nullptr, nullptr);
+    result.resize(static_cast<std::size_t>(length));
+    return result;
+}
 
 std::unique_ptr<Platform> makePlatform() { return std::make_unique<WindowsPlatform>(); }
 
