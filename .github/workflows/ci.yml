@@ -53,12 +53,12 @@ jobs:
             echo "$1=$result" | tee -a "$GITHUB_OUTPUT"
           }
           # The files of the server for all systems.
-          server='cmake/(platform|tests)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
+          server='cmake/(platform|tests|notices)|src/(service|server|router)/|packaging/|tests/(service|support)/|tests/[^/]*$|include/|src/[^/]*$|tools/'
           select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
-          select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
+          select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|archives)|tests/window/'
 
   linux:
     needs: changes
@@ -260,6 +260,15 @@ jobs:
           echo "$USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
           PROBE_PASSWORD=$SOLIDVNC_TEST_PASSWORD tests/window/run.sh build pictures
       - uses: actions/upload-artifact@v7
+        with:
+          name: program-linux-x86_64
+          path: |
+            build/solidvnc-server
+            build/solidvnc-server-window
+            build/notices/third-party.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pictures-window-linux
@@ -336,6 +345,7 @@ jobs:
             build/vncprobe.exe
             build/sendkeys.exe
             build/solidvnc-logon.dll
+            build/notices/third-party.txt
           retention-days: 30
 
   # The settings window on current systems.
@@ -387,6 +397,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: sharetrial-*
           path: programs
       - name: Remove the programs for ARM
         if: matrix.native != 'win10-arm64'
@@ -480,6 +491,14 @@ jobs:
       - name: Share the desktop
         run: |
           build/sharetrial --save pictures/ --lock
+      # The newest macOS makes the same program as macOS 15.
+      - uses: actions/upload-artifact@v7
+        if: matrix.os != 'macos-26'
+        with:
+          name: program-${{ matrix.os }}
+          path: build/solidvnc-server
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -488,10 +507,50 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # One archive for each system, with the programs that the other jobs tested.
+  package:
+    needs: [changes, retro-build, window-linux, macos]
+    if: needs.changes.outputs.window == 'true' && needs.changes.outputs.macos == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '{sharetrial,program}-*'
+          path: programs
+      - name: Make the archives
+        run: packaging/archives.sh programs packages
+      - name: Start the program from the archive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libpipewire-0.3-0t64 libxtst6 libxdamage1 \
+            libxrandr2 libxi6 libxkbcommon0 libwayland-client0
+          tar -xzf packages/solidvnc-server-linux-x86_64.tar.gz
+          if ldd solidvnc-server-linux-x86_64/solidvnc-server* | grep 'not found'; then exit 1; fi
+          solidvnc-server-linux-x86_64/solidvnc-server --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-all
+          path: packages
+          retention-days: 7
+
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos]
+    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos, package]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+
+  # Replace the files of the release "latest" after a merge. Refer to
+  # https://github.com/SolidVNC/.github/blob/main/docs/latest-builds.md.
+  latest:
+    if: ${{ !cancelled() && needs.result.result == 'success' && github.ref == 'refs/heads/main' }}
+    needs: result
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: SolidVNC/.github/publish-latest@main
