@@ -60,6 +60,7 @@ add_library(solidvnc_service STATIC
   src/service/credentials.cpp
   src/service/file_messages.cpp
   src/service/gatekeeper.cpp
+  src/service/gateway_door.cpp
   src/service/helper_channel.cpp
   src/service/helper_host.cpp
   src/service/helper_keeper.cpp
@@ -80,7 +81,8 @@ add_library(solidvnc_service STATIC
   src/service/work_queue.cpp
   src/service/workplace.cpp)
 target_include_directories(solidvnc_service PUBLIC include src)
-target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::record solidvnc::print solidvnc::rfb solidvnc::sso)
+target_link_libraries(solidvnc_service PUBLIC solidvnc_control solidvnc_platform solidvnc::p2p solidvnc::record
+  solidvnc::print solidvnc::rfb solidvnc::sso)
 if(WIN32)
   target_sources(solidvnc_service PRIVATE src/service/seat_windows.cpp)
   target_link_libraries(solidvnc_service PRIVATE advapi32 wsock32)

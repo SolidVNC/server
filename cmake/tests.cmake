@@ -11,6 +11,7 @@ add_executable(test_service
   tests/service/test_activity_log.cpp
   tests/service/test_control.cpp
   tests/service/test_gatekeeper.cpp
+  tests/service/test_gateway_door.cpp
   tests/service/test_helper.cpp
   tests/service/test_pointer_shape.cpp
   tests/service/test_input_control.cpp
@@ -26,11 +27,15 @@ add_executable(test_service
   tests/service/test_vnc_server.cpp)
 target_include_directories(test_service SYSTEM PRIVATE ${doctest_SOURCE_DIR})
 target_include_directories(test_service PRIVATE tests)
+# The core has a small gateway for tests.
+FetchContent_GetProperties(solidvnc_core)
+set_source_files_properties(tests/service/test_gateway_door.cpp PROPERTIES
+  INCLUDE_DIRECTORIES "${solidvnc_core_SOURCE_DIR}/tests/support;${solidvnc_core_SOURCE_DIR}/src/p2p")
 # The test of single sign-on makes keys with the encryption library of the core.
 target_link_libraries(test_service PRIVATE solidvnc_service solidvnc_mbedtls)
 # tests/windows/service.ps1 uses this client.
 add_executable(sendkeys tests/rigs/sendkeys.cpp)
-target_link_libraries(sendkeys PRIVATE solidvnc::files solidvnc::print solidvnc::rfb solidvnc::sso)
+target_link_libraries(sendkeys PRIVATE solidvnc::files solidvnc::p2p solidvnc::print solidvnc::rfb solidvnc::sso)
 # tests/rigs/server.sh uses this client.
 add_dependencies(test_service vncprobe sendkeys)
 set_target_properties(vncprobe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

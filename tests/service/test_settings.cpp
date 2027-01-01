@@ -21,6 +21,9 @@ TEST_CASE("the settings file keeps each setting") {
     settings.ownDesktop = true;
     settings.desktopSize = "1920x1080";
     settings.desktopCommand = "exec startxfce4";
+    settings.gateway = "gateway.example.com::5991";
+    settings.gatewayKey = "a key";
+    settings.gatewaySignature = "AB:CD";
     CHECK(parseSettings(formatSettings(settings)) == settings);
     CHECK(parseSettings(formatSettings({})) == ServerSettings{});
 }
@@ -47,6 +50,13 @@ TEST_CASE("the size of a desktop has limits") {
         CAPTURE(text);
         CHECK_THROWS_AS(parseSettings("desktop-size=" + std::string(text)), SettingError);
     }
+}
+
+TEST_CASE("the gateway has a usual port") {
+    CHECK(parseGateway("gateway.example.com").host == "gateway.example.com");
+    CHECK(parseGateway("gateway.example.com").port == 5990);
+    CHECK(parseGateway("192.0.2.1::443").port == 443);
+    CHECK_THROWS_AS(parseSettings("gateway=host::70000"), SettingError);
 }
 
 TEST_CASE("a value cannot add a second setting") {

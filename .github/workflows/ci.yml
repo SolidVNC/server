@@ -57,7 +57,7 @@ jobs:
           select_system linux "$server|"'src/platform/(linux|x11|wayland|keyboard_input|monitor_layout|desktop_session|pipewire|wayland_[a-z]+)|protocols/|tests/rigs/|cmake/rigs'
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
-          select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
+          select_system network 'src/router/|src/service/(gateway_door|local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale|gateway)'
           select_system window 'src/window/|src/server/|cmake/clang-retro|packaging/icons/|tests/window/'
 
   linux:
@@ -126,6 +126,11 @@ jobs:
       - name: Connect through Tailscale
         if: needs.changes.outputs.network == 'true'
         run: sudo -E env "PATH=$PATH:$HOME/tailscale" tests/rigs/tailscale.sh build
+      - uses: ./.github/actions/gateway
+        if: needs.changes.outputs.network == 'true'
+      - name: Connect through a gateway
+        if: needs.changes.outputs.network == 'true'
+        run: sudo -E env "PATH=$PATH" tests/rigs/gateway.sh build
       - name: Wayland, sway
         run: tests/rigs/wayland.sh sway build/sharetrial --only wlr
       - name: Wayland, GNOME
@@ -255,6 +260,7 @@ jobs:
             -DSOLIDVNC_WINDOW=ON -DSOLIDVNC_MFC_BUILD=$PWD/.mfc \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
           cmake --build build --target solidvnc-server solidvnc-server-window sendkeys
+      - uses: ./.github/actions/gateway
       - name: Test the window
         run: |
           # The server asks PAM for the password of its own user.

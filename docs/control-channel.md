@@ -64,6 +64,7 @@ For example:
 | `chat` | `text`: one line of the message. It can occur more than one time. | The person at the computer | `done` |
 | `send-files` | `guest`: the number of a user, or 0 for all. Then `path` and `name` for each file. | The person at the computer | `done`. The server sends the files later. |
 | `record` | `on`: `on` or `off` | Change | `done`. The recording starts less than a second later. If nobody is connected, the server refuses. |
+| `one-time-code` | `on`: `on` for a new code, `off` to remove it | Change | `done`. The code comes later in the `state`. If there is no connection to the gateway, the server refuses. |
 | `stop` | None | Change | `done`. Then the server stops. |
 
 The server answers the requests in their sequence. If it cannot do a request,
@@ -74,6 +75,10 @@ system stops a service.
 If one value of `change` is wrong, no setting changes. After a change, the
 server starts again and disconnects the users. The names and the values are
 those of [the settings](settings.md).
+
+Only a client with the right "Change" gets the secret value of the setting
+`gateway-key`. Other clients get `********`. Do not send these characters back
+as a new value.
 
 ## The message `state`
 
@@ -92,6 +97,12 @@ those of [the settings](settings.md).
 | `tailscale-address` | An address in a Tailscale network |
 | `internet-address` | The address and the open port of the router, with a space between them |
 | `router-problem` | The cause why there is no open port of the router |
+| `gateway` | The address of the gateway |
+| `code` | The permanent code. If it is there, the server has a connection to the gateway. |
+| `one-time-code` | The code for one connection |
+| `gateway-problem` | The cause why no client can connect through the gateway |
+| `new-gateway-signature` | The signature of a gateway that no administrator accepted. To accept it, change the setting `gateway-signature` to this value. |
+| `new-gateway-catchphrase` | The words that agree with this signature |
 | `guest` | A connected user: the number, the address and the user name, with spaces between them |
 | `chat-guest` | The number of a connected user who can chat |
 | `file-guest` | The number of a connected user who can get files |
@@ -101,7 +112,8 @@ those of [the settings](settings.md).
 The names `address`, `tailscale-address`, `guest`, `chat-guest`,
 `file-guest` and `record-guest` can occur zero or more
 times. The two names for the router occur only if the setting `router-port` is
-`on`. A user name can contain
+`on`. The names for the gateway occur only if the setting `gateway` has a
+value. A user name can contain
 spaces.
 
 ## The message `event`

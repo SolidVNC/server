@@ -26,6 +26,9 @@ to permit or `-` to refuse, and then an address, a network or `*` for all.
 - If no rule agrees, the server refuses.
 - If there are no rules, the server permits all addresses.
 
+All clients of [a gateway](gateway.md) have the address `gateway`. The rules
+have no effect on them.
+
 ## Wrong passwords
 
 An address can send five wrong passwords. Then it must wait 10 seconds, and

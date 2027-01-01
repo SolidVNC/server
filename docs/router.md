@@ -1,7 +1,8 @@
 # Connections from the internet
 
 A home router stops connections from the internet. This page tells about two
-methods to connect from a different network.
+methods to connect from a different network. A third method is a
+[gateway with codes](gateway.md).
 
 ## Tailscale
 

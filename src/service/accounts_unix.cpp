@@ -5,6 +5,7 @@
 #include "accounts.h"
 
 #include <grp.h>
+#include <netdb.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <unistd.h>
@@ -21,6 +22,18 @@ namespace solidvnc::server {
 namespace {
 
 constexpr const char* kService = "solidvnc";  ///< The name of the file in /etc/pam.d.
+
+/**
+ * Tell if a text is the address of a computer, and not a name.
+ * @param text  The text.
+ */
+bool isNetworkAddress(const std::string& text) {
+    addrinfo hints{}, *result = nullptr;
+    hints.ai_flags = AI_NUMERICHOST;
+    if (getaddrinfo(text.c_str(), nullptr, &hints, &result) != 0) return false;
+    freeaddrinfo(result);
+    return true;
+}
 
 /** Answers the questions of PAM. */
 class Conversation {
@@ -100,7 +113,10 @@ public:
     explicit PamSession(const SignInRequest& request)
         : conversation_(request), callback_{Conversation::answer, &conversation_} {
         result_ = pam_start(kService, request.user.c_str(), &callback_, &handle_);
-        if (result_ == PAM_SUCCESS) result_ = pam_set_item(handle_, PAM_RHOST, request.address.c_str());
+        // PAM asks DNS for a name, which can take many seconds. A client of a gateway has only a name.
+        if (result_ == PAM_SUCCESS && isNetworkAddress(request.address)) {
+            result_ = pam_set_item(handle_, PAM_RHOST, request.address.c_str());
+        }
     }
     ~PamSession() {
         if (handle_) pam_end(handle_, result_);

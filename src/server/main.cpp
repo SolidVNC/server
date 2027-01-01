@@ -3,10 +3,12 @@
 // The server program. Without a command, it operates in user mode.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,7 +25,7 @@ namespace {
 std::atomic<bool> g_stop{false};
 
 /** The work of the program. */
-enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, Desktop, State, Change, Disconnect, StartRecording, StopRecording };
+enum class Command { ShareDesktop, Help, Install, Uninstall, Service, Helper, Desktop, State, Change, Disconnect, StartRecording, StopRecording, NewCode, RemoveCode };
 
 /** The values from the command line. */
 struct Options {
@@ -48,7 +50,9 @@ Options readOptions(int count, char** arguments) {
                                                                          {"--change", Command::Change},
                                                                          {"--disconnect", Command::Disconnect},
                                                                          {"--start-recording", Command::StartRecording},
-                                                                         {"--stop-recording", Command::StopRecording}};
+                                                                         {"--stop-recording", Command::StopRecording},
+                                                                         {"--one-time-code", Command::NewCode},
+                                                                         {"--remove-code", Command::RemoveCode}};
     Options options;
     for (int i = 1; i < count; ++i) {
         const std::string_view argument = arguments[i];
@@ -85,7 +89,9 @@ void showHelp() {
               "  --change             Change its settings, for example --change --port=5901\n"
               "  --disconnect         Disconnect all users\n"
               "  --start-recording    Record the session to a file, until the last user disconnects\n"
-              "  --stop-recording     End the recording\n");
+              "  --stop-recording     End the recording\n"
+              "  --one-time-code      Get a code from the gateway, for one connection\n"
+              "  --remove-code        Remove this code\n");
     for (const SettingInfo& info : settingTable()) std::printf("  --%-18s %s\n", info.name, info.help);
 }
 
@@ -120,6 +126,25 @@ void showState() {
 }
 
 /**
+ * Get a one-time code from the gateway, and write it to the terminal.
+ * @throws std::runtime_error  The gateway does not give a code.
+ */
+void showNewCode() {
+    const auto current = [] { return askServer({"state", {}}).value("one-time-code"); };
+    const std::string old = current();
+    askServer({"one-time-code", {{"on", "on"}}});
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < end) {
+        if (const std::string code = current(); !code.empty() && code != old) {
+            std::puts(code.c_str());
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    throw std::runtime_error("The gateway did not give a code.");
+}
+
+/**
  * Do the work of the command line.
  * @param options  The values from the command line.
  * @return The exit code.
@@ -142,6 +167,8 @@ int perform(const Options& options) {
         case Command::Disconnect: askServer({"disconnect", {{"guest", "0"}}}); break;
         case Command::StartRecording: askServer({"record", {{"on", "on"}}}); break;
         case Command::StopRecording: askServer({"record", {{"on", "off"}}}); break;
+        case Command::NewCode: showNewCode(); break;
+        case Command::RemoveCode: askServer({"one-time-code", {{"on", "off"}}}); break;
         case Command::ShareDesktop: shareDesktop(options); break;
     }
     return 0;

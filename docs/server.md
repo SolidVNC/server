@@ -87,7 +87,8 @@ the administrators of the computer can connect.
 ## Connect from a different network
 
 Use Tailscale, or let the server open a port of the router. Refer to
-[Connections from the internet](router.md).
+[Connections from the internet](router.md). With a gateway, a client can also
+[connect with a code](gateway.md).
 
 ## Examine and control a server that operates
 
@@ -96,6 +97,8 @@ Use Tailscale, or let the server open a port of the router. Refer to
 | `--state` | Shows the state, the addresses, the catchphrase and the connected users |
 | `--change --name=value` | Changes one or more settings |
 | `--disconnect` | Disconnects all users |
+| `--one-time-code` | Gets [a code for one connection](gateway.md) from the gateway, and shows it |
+| `--remove-code` | Removes this code |
 | `--start-recording` | Records the session, until the last user disconnects |
 | `--stop-recording` | Ends the recording |
 
@@ -254,6 +257,8 @@ The variable `SOLIDVNC_CONFIG_DIR` selects a different directory.
 - `server.conf` has the settings.
 - `server.crt` is the certificate, and `server.key` is its secret key. The first
   start makes them. If you delete them, each client warns its user.
+- `gateway.key` is the secret of the permanent code. If you delete it, the
+  [gateway](gateway.md) gives a new code.
 - `activity.log` has the events of the service on Windows and macOS. If the file is larger than 1 MiB,
   it becomes `activity.log.old`.
 

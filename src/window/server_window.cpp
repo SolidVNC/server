@@ -83,6 +83,8 @@ BEGIN_MESSAGE_MAP(ServerWindow, gui::StyledDialog)
     ON_COMMAND(ID_SERVER_CHAT, OnChat)
     ON_COMMAND(ID_SERVER_SEND_FILES, OnSendFiles)
     ON_COMMAND(ID_SERVER_RECORD, OnRecord)
+    ON_COMMAND(ID_SERVER_CODE, OnCode)
+    ON_COMMAND(ID_SERVER_GATEWAY, OnGateway)
     ON_WM_DROPFILES()
     ON_COMMAND(ID_SERVER_SETTINGS, OnSettings)
     ON_COMMAND(ID_SERVER_DISCONNECT, OnDisconnect)
@@ -212,6 +214,9 @@ void ServerWindow::showConnectivity(bool working) {
     SetDlgItemText(IDC_ADDRESS_TEXT, _T("Type this address in the SolidVNC client on the other computer."));
     setLink(IDC_OTHER, expanded_ ? _T("&Hide the other ways to connect") : _T("&Other ways to connect"));
     std::vector<std::string> others{withPort(computer, port) + " (in the same network)"};
+    for (const auto& [name, kind] : {std::pair{"code", " (code)"}, std::pair{"one-time-code", " (code for one connection)"}}) {
+        if (const std::string code = state_.value(name); !code.empty()) others.push_back(code + kind);
+    }
     for (const std::string& address : state_.all("tailscale-address")) {
         others.push_back(withPort(address, port) + " (Tailscale)");
     }
@@ -220,7 +225,9 @@ void ServerWindow::showConnectivity(bool working) {
         const std::size_t space = internet.find(' ');
         others.push_back(withPort(internet.substr(0, space), internet.substr(space + 1)) + " (from the internet)");
     }
-    if (const std::string problem = state_.value("router-problem"); !problem.empty()) others.push_back(problem);
+    for (const auto& [name, part] : {std::pair{"router-problem", ""}, std::pair{"gateway-problem", "Gateway: "}}) {
+        if (const std::string problem = state_.value(name); !problem.empty()) others.push_back(part + problem);
+    }
     for (std::size_t i = 1; i < addresses.size(); ++i) others.push_back(withPort(addresses[i], port));
     SetDlgItemText(IDC_OTHER_LIST, joined(others));
 }
@@ -291,6 +298,11 @@ LRESULT ServerWindow::OnLink(WPARAM, LPARAM) {
         showState();
         if (!mode_ && !asked_) OnStartService();
         asked_ = true;
+    }
+    // A question here would stop the messages of the server, thus it has its own message.
+    if (newGateway_ && !state_.value("new-gateway-signature").empty()) {
+        newGateway_ = false;
+        PostMessage(WM_COMMAND, ID_SERVER_GATEWAY);
     }
     return 0;
 }
@@ -365,6 +377,22 @@ void ServerWindow::OnRecord() {
     changeServer(Task::Record, {"record", {{"on", start ? "on" : "off"}}}, {start ? "--start-recording" : "--stop-recording"});
 }
 
+void ServerWindow::OnCode() {
+    expanded_ = true;
+    changeServer(Task::Code, {"one-time-code", {{"on", "on"}}}, {"--one-time-code"});
+    showState();
+}
+
+void ServerWindow::OnGateway() {
+    const std::string signature = state_.value("new-gateway-signature");
+    if (signature.empty()) return;
+    const CString question = _T("Compare these values with those that the gateway shows at its start:\n\n") +
+                             toCString(state_.value("new-gateway-catchphrase")) + _T("\n\n") + joined(signatureLines(signature)) +
+                             _T("\n\nAre they the same? The server then uses the gateway ") + toCString(state_.value("gateway")) + _T(".");
+    if (AfxMessageBox(question, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    changeServer(Task::Change, {"change", {{"gateway-signature", signature}}}, {"--change", "--gateway-signature=" + signature});
+}
+
 void ServerWindow::OnSendFiles() {
     constexpr int kMaxPaths = 32 * 1024;  ///< In characters, for all of the paths.
     CFileDialog dialog(TRUE, nullptr, nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_ALLOWMULTISELECT | OFN_EXPLORER,
@@ -433,6 +461,7 @@ void ServerWindow::OnSettings() {
                       MB_YESNO | MB_ICONQUESTION) != IDYES) {
         return;
     }
+    if (!change.value("gateway").empty()) newGateway_ = expanded_ = true;
     std::vector<std::string> arguments{"--change"};
     for (const auto& [name, value] : change.values) arguments.push_back("--" + name + "=" + value);
     changeServer(Task::Change, change, std::move(arguments));
@@ -453,10 +482,12 @@ void ServerWindow::showMenu(CPoint position) {
     enable(ID_SERVER_SETTINGS, mode_.has_value());
     enable(ID_SERVER_CHAT, mode_.has_value());
     enable(ID_SERVER_SEND_FILES, !state_.all("file-guest").empty());
+    enable(ID_SERVER_CODE, !state_.value("code").empty());
     enable(ID_SERVER_RECORD, !state_.all("guest").empty());
     items.CheckMenuItem(ID_SERVER_RECORD, MF_BYCOMMAND | (state_.value("recording").empty() ? MF_UNCHECKED : MF_CHECKED));
     enable(ID_SERVER_DISCONNECT, !state_.all("guest").empty());
     enable(ID_SERVER_SERVICE, mode_ != ServerMode::Service);
+    if (state_.value("new-gateway-signature").empty()) items.DeleteMenu(ID_SERVER_GATEWAY, MF_BYCOMMAND);
     if (!hidden_) items.DeleteMenu(ID_SERVER_OPEN, MF_BYCOMMAND);
     items.TrackPopupMenu(TPM_LEFTALIGN | TPM_RIGHTBUTTON, position.x, position.y, this);
 }

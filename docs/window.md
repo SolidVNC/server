@@ -60,6 +60,8 @@ tells how to set up Kerberos and OpenID Connect.
 
 ![The settings, with the sign-in methods](images/server-sign-in.png)
 
+The page **Gateway** permits [connections with a code](gateway.md).
+
 The page **Desktop** can give each user of a Linux computer an
 [own desktop](own-desktops.md).
 

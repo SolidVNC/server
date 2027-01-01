@@ -196,13 +196,15 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                           {IDC_DIRECTX, "directx"},
                           {IDC_OWN_DESKTOP, "own-desktop"},
                           {IDC_DESKTOP_SIZE, "desktop-size"}});
+    SettingsPage gateway(IDD_GATEWAY_PAGE, values, {{IDC_GATEWAY, "gateway"}, {IDC_GATEWAY_KEY, "gateway-key"}});
     CPropertySheet sheet(_T("SolidVNC Server settings"), parent);
     // There is no help, thus Windows must not show its button.
     constexpr DWORD kNoContextHelp = 0x02000000;
     sheet.m_psh.dwFlags |= PSH_NOAPPLYNOW | kNoContextHelp;
     for (CPropertyPage* page : {static_cast<CPropertyPage*>(&connections), static_cast<CPropertyPage*>(&users),
                                 static_cast<CPropertyPage*>(&signIn),
-                                static_cast<CPropertyPage*>(&privacy), static_cast<CPropertyPage*>(&desktop)}) {
+                                static_cast<CPropertyPage*>(&privacy), static_cast<CPropertyPage*>(&desktop),
+                                static_cast<CPropertyPage*>(&gateway)}) {
         page->m_psp.dwFlags &= ~static_cast<DWORD>(PSP_HASHELP);
         sheet.AddPage(page);
     }
