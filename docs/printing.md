@@ -67,7 +67,9 @@ The client makes the copies, and not the server.
 ## Tests
 
 The test `tests/rigs/printing.sh` prints with CUPS on Linux, as a PDF file and
-as pictures. It examines the pages at the client. The test `service-macos.sh`
+as pictures. It examines the pages at the client. The test
+`tests/rigs/own_desktops.sh` prints for two users with own desktops at the same
+time. The test `service-macos.sh`
 does the same with the service on macOS, and `tests/windows/service.ps1` on
 Windows 11, Windows Server 2022 and Windows Server 2025. We did not test Windows
 10.

@@ -25,6 +25,7 @@ chmod 711 "$work"
 program=$work/solidvnc-server
 settings=/etc/solidvnc/server.conf
 server=
+printing=
 unit=solidvnc-own-desktops
 install -d -m 755 "$pictures"
 install -m 755 "$build/solidvnc-server" "$program"
@@ -52,6 +53,7 @@ stop_server() {
 # Stop the server, and remove the changes to the computer.
 finish() {
   if [ -n "$server" ]; then stop_server || true; fi
+  if [ -n "$printing" ]; then kill "$printing"; fi
   rm -f "$settings"
   if [ -f "$work/server.conf" ]; then cp "$work/server.conf" "$settings"; fi
   rm -rf "$work" "$(getent passwd "$first" | cut -d: -f6)"/{.xsession,typed}
@@ -201,7 +203,7 @@ fi
 if can_open "$second" "$first"; then fail 'A user can open the desktop of a different user.'; fi
 
 echo '== Each user prints on the own printer'
-if ! lpstat -r | grep -q 'is running'; then cupsd; fi
+if ! lpstat -r | grep -q 'is running'; then cupsd -f & printing=$!; fi
 wait_for 'CUPS does not operate.' lpstat -e -r
 python3 "$(dirname "$0")/pages.py" "$work/document.pdf"
 chmod 644 "$work/document.pdf"
