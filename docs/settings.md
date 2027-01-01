@@ -20,6 +20,7 @@ access rules.
 | `disable-effects` | `off` | Stop the visual effects while a user is connected. |
 | `last-user` | `nothing` | After the last user: nothing, lock or log-off. |
 | `directx` | `on` | Use DirectX to read the screen, where Windows supports it. |
+| `video` | `on` | Send the video on the screen as H.264, if this computer and the client have the functions. Refer to [Video](video.md). |
 | `pass-sign-in` | `on` | In service mode, unlock the computer with the sign-in of the user. |
 | `router-port` | `off` | Ask the router to open a port, for connections from the internet. |
 | `gateway` | empty | The address of a SolidVNC gateway. Clients can then connect with a code. Empty is off. Refer to [Connect with a code](gateway.md). |

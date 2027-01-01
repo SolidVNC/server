@@ -185,7 +185,8 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends ccache ninja-build libpam0g-dev libsystemd-dev \
             libpipewire-0.3-dev libglib2.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
             libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev xvfb xterm xclip x11-xserver-utils \
-            pulseaudio pulseaudio-utils
+            pulseaudio pulseaudio-utils imagemagick gstreamer1.0-tools gstreamer1.0-x \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-bad
           sudo cp packaging/pam/solidvnc.debian /etc/pam.d/solidvnc
           sudo useradd -M "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd

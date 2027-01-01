@@ -4,12 +4,13 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <future>
 #include <optional>
 #include <utility>
 
 #include "solidvnc/base/error.h"
 #include "solidvnc/base/text.h"
-#include "solidvnc/rfb/server_session.h"
+#include "solidvnc/video/video_codec.h"
 
 namespace solidvnc::server {
 namespace {
@@ -19,6 +20,9 @@ using namespace std::chrono_literals;
 
 /** The time after which the server knows the functions of a new client. */
 constexpr auto kTimeToKnow = 5s;
+
+/** The time for which a new client waits for the video functions of this computer. */
+constexpr auto kTimeForVideo = 3s;
 
 /** The permissions for the functions between two SolidVNC computers. */
 constexpr std::pair<Permission, Feature> kFeatures[] = {{Permission::Chat, Feature::Chat},
@@ -42,20 +46,13 @@ Feature featuresOf(Permission permission, bool printing) {
 }
 
 /**
- * Get the protocol options for the settings.
- * @param settings  The settings.
- * @param tokens    The single sign-on methods.
+ * Start to get the video functions of this computer. The system can use some seconds to load them,
+ * and a client must not wait for this.
+ * @param on  False to use no video.
  */
-rfb::ServerOptions protocolOptions(const ServerSettings& settings, const std::vector<TokenMethod>& tokens) {
-    rfb::ServerOptions options;
-    options.acceptUserName = settings.password;
-    options.tokens = tokens;
-    switch (settings.encryption) {
-        case Encryption::Require256: options.minimumKeyBits = 256; break;
-        case Encryption::Require: options.minimumKeyBits = 128; break;
-        case Encryption::Optional: options.minimumKeyBits = 0; break;
-    }
-    return options;
+std::shared_future<const video::VideoCodec*> findVideo(bool on) {
+    return std::async(on ? std::launch::async : std::launch::deferred,
+                      [on] { return on ? video::systemCodec() : nullptr; });
 }
 
 }  // namespace
@@ -120,8 +117,7 @@ public:
         : server_(server),
           number_(number),
           address_(std::move(address)),
-          session_(std::move(stream), server.noScreen_, server.credentials_, *this,
-                   protocolOptions(server.settings_, server.singleSignOn_.methods())),
+          session_(std::move(stream), server.noScreen_, server.credentials_, *this, server.sessionOptions()),
           thread_([this] { operate(); }) {}
 
     /** Stop the session and wait for its end. */
@@ -399,6 +395,7 @@ VncServer::VncServer(const ServerSettings& settings, DesktopSource* desktops, Do
       observer_(observer),
       gate_(settings, doorway, log),
       singleSignOn_(settings),
+      video_(findVideo(settings.video)),
       listener_({"", static_cast<std::uint16_t>(settings.port)}) {
     for (const std::string& problem : singleSignOn_.problems()) log_.add({Activity::Problem, {}, {}, problem});
 }
@@ -416,6 +413,20 @@ VncServer::VncServer(const ServerSettings& settings, DesktopSource& desktops, Do
     : VncServer(settings, &desktops, doorway, credentials, log, name, observer) {}
 
 VncServer::~VncServer() { stop(); }
+
+rfb::ServerOptions VncServer::sessionOptions() const {
+    rfb::ServerOptions options;
+    options.acceptUserName = settings_.password;
+    options.tokens = singleSignOn_.methods();
+    switch (settings_.encryption) {
+        case Encryption::Require256: options.minimumKeyBits = 256; break;
+        case Encryption::Require: options.minimumKeyBits = 128; break;
+        case Encryption::Optional: options.minimumKeyBits = 0; break;
+    }
+    // A damaged installation must not stop the connections.
+    if (video_.wait_for(kTimeForVideo) != std::future_status::timeout) options.video = video_.get();
+    return options;
+}
 
 VncServer::Place& VncServer::enter(const Account& account) {
     std::unique_lock lock(mutex_);

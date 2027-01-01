@@ -8,3 +8,9 @@
 # see this operation, because the library of the system is not built for it. A
 # program without the code of SolidVNC gets the same report.
 race:^pa_mutex_lock$
+
+# GLib makes its locks with a system call (futex), and the libraries of the
+# system are not built for ThreadSanitizer. Thus it cannot see these locks, and
+# reports the queues between the threads of GStreamer.
+race:libglib-2.0.so
+race:libgst*.so

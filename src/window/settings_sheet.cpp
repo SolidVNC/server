@@ -194,6 +194,7 @@ ControlMessage editSettings(const ControlMessage& settings, CWnd* parent) {
                          {{IDC_REMOVE_BACKGROUND, "remove-background"},
                           {IDC_DISABLE_EFFECTS, "disable-effects"},
                           {IDC_DIRECTX, "directx"},
+                          {IDC_VIDEO, "video"},
                           {IDC_OWN_DESKTOP, "own-desktop"},
                           {IDC_DESKTOP_SIZE, "desktop-size"}});
     SettingsPage gateway(IDD_GATEWAY_PAGE, values, {{IDC_GATEWAY, "gateway"}, {IDC_GATEWAY_KEY, "gateway-key"}});

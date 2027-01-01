@@ -97,7 +97,7 @@ click "$settings" 147 43
 click "$settings" 34 113
 import -window root "$pictures/sign-in.png"
 click "$settings" 227 43
-click "$settings" 47 202
+click "$settings" 47 226
 import -window root "$pictures/desktop.png"
 click "$settings" 275 343
 wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound+print"
