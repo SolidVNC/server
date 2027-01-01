@@ -8,6 +8,7 @@
 #include "helper_keeper.h"
 #include "helper_platform.h"
 #include "linux_program.h"
+#include "solidvnc/server/printer_queue.h"
 #include "text.h"
 
 namespace solidvnc::server {
@@ -141,8 +142,10 @@ public:
 
     std::string endCause() override { return desktop_->endCause(); }
 
-    /** All users of the computer could use one printer of the system. Thus an own desktop has none. */
-    std::unique_ptr<PrinterQueue> printerQueue() override { return nullptr; }
+    /** Only the user of the desktop can see the printer. */
+    std::unique_ptr<PrinterQueue> printerQueue() override {
+        return desktopPrinterQueue(desktop_->user().name, desktop_->user().id);
+    }
 
     /** No monitor shows the desktop, and each user must sign in. Thus the function has no work. */
     void lock() override {}

@@ -42,4 +42,13 @@ private:
  */
 std::unique_ptr<PrinterQueue> systemPrinterQueue();
 
+/**
+ * Get an entry for the own desktop of a user. The other users of the computer cannot see the printer.
+ * Only Linux has this function.
+ * @param user  The name of the user.
+ * @param id    The number of the user.
+ * @return The entry, or null if there is no print system.
+ */
+std::unique_ptr<PrinterQueue> desktopPrinterQueue(const std::string& user, unsigned id);
+
 }  // namespace solidvnc::server
