@@ -86,6 +86,7 @@ const std::vector<SettingInfo>& settingTable() {
         {"disable-effects", &S::disableEffects, "Stop the visual effects while a user is connected."},
         {"last-user", &S::lastUser, "After the last user: nothing, lock or log-off."},
         {"directx", &S::directX, "Use DirectX to read the screen, where Windows supports it."},
+        {"video", &S::video, "Send the video on the screen as H.264, if this computer and the client have the functions."},
         {"pass-sign-in", &S::passSignIn, "In service mode, unlock the computer with the sign-in of the user."},
         {"router-port", &S::routerPort, "Ask the router to open a port, for connections from the internet."},
         {"record", &S::record, "Record each session to a file. The connected users see that."},

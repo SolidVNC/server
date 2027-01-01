@@ -2,6 +2,7 @@
 #pragma once
 
 #include <condition_variable>
+#include <future>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -17,6 +18,7 @@
 #include "workplace.h"
 #include "solidvnc/base/tcp_listener.h"
 #include "solidvnc/files/file_exchange.h"
+#include "solidvnc/rfb/server_session.h"
 #include "solidvnc/tls/tls_stream.h"
 
 namespace solidvnc::server {
@@ -132,6 +134,9 @@ private:
      */
     Place& enter(const Account& account);
 
+    /** Get the options for a new session. */
+    rfb::ServerOptions sessionOptions() const;
+
     /**
      * Tell that a session does not use a workplace now. After the last session, an own workplace ends.
      * @param place  The workplace.
@@ -156,6 +161,7 @@ private:
     ServerObserver* const observer_;
     Gatekeeper gate_;
     SingleSignOn singleSignOn_;
+    const std::shared_future<const video::VideoCodec*> video_;  ///< The video functions of this computer.
     TcpListener listener_;
     rfb::ServerScreen noScreen_{{1, 1}, {}};  ///< The picture of a session before its sign-in.
     std::mutex mutex_;  ///< Protects all of the values below.

@@ -24,7 +24,9 @@ directory. Then start `solidvnc-server-window`, or refer to
 [The server program](server.md).
 
 On Linux, the directory `pam` has the files for the
-[sign-in](access.md#sign-in) and for the [own desktops](own-desktops.md).
+[sign-in](access.md#sign-in) and for the [own desktops](own-desktops.md). To
+send video with much less data, also install the
+[plugins of GStreamer](video.md#linux).
 
 ## macOS
 

@@ -40,6 +40,7 @@ struct ServerSettings {
     bool disableEffects = false;
     LastUserAction lastUser = LastUserAction::Nothing;
     bool directX = true;
+    bool video = true;  ///< Send the video on the screen as H.264.
     bool passSignIn = true;
     bool routerPort = false;
     bool record = false;

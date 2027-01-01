@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Connect to the server on a real X11 desktop: sign in with an account of the
-# computer, type a text, look at the picture, hear the sound and send files. The
-# script needs Xvfb, xterm, xclip, xrandr, python3, pulseaudio and paplay.
+# computer, type a text, look at the picture, hear the sound, send files and play
+# a video. The script needs Xvfb, xterm, xclip, xrandr, python3, pulseaudio,
+# paplay, ImageMagick, and GStreamer with the X11 and openh264 plugins.
 #
 # Usage: server.sh BUILD_DIRECTORY
 #
@@ -87,6 +88,23 @@ echo small >"$work/folder/inner/small"
 [ "$(grep -c ': done' "$work/files")" = 2 ] || fail 'The server did not get the files.'
 diff -r "$work/folder" "$work/settings/Downloads/folder" || fail 'The files are different.'
 [ "$(stat -c %U "$work/settings/Downloads/folder/large")" = "$user" ] || fail 'A wrong user owns the files.'
+
+# Play a video. As H.264, it must need much less data than the exact pixels.
+as_user gst-launch-1.0 -q videotestsrc pattern=zone-plate kx2=10 ky2=10 kt2=2 num-buffers=450 \
+  ! video/x-raw,width=320,height=240,framerate=30/1 ! videoconvert ! ximagesink >"$work/player" 2>&1 & player=$!
+programs+=($player)
+sleep 1
+"$probe" -t 5 -r "$work/exact" 127.0.0.1::$port >"$work/probe"
+"$probe" -t 5 -r "$work/h264" -e h264 127.0.0.1::$port >"$work/probe"
+exact=$(stat -c %s "$work/exact") h264=$(stat -c %s "$work/h264")
+echo "video: $exact bytes with exact pixels, $h264 bytes as H.264"
+[ "$h264" -gt 50000 ] && [ "$exact" -gt $((h264 * 4)) ] || fail "The server did not send H.264. $(cat "$work/player")"
+# After the video, the picture must be exact again.
+"$probe" -q 2000 -e h264 -o "$work/picture.ppm" 127.0.0.1::$port >"$work/probe" & client=$!
+wait "$player" || fail "The video did not play. $(cat "$work/player")"
+wait "$client"
+import -window root -depth 8 "$work/screen.ppm"
+cmp "$work/picture.ppm" "$work/screen.ppm" || fail 'The picture is not exact after the video.'
 
 # The text must stay on the clipboard after the user left.
 "$probe" -c 'from the client' 127.0.0.1::$port >"$work/probe"
