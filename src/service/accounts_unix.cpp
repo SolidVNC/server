@@ -68,7 +68,7 @@ private:
             const std::string text = messages[i]->msg ? messages[i]->msg : "";
             const int style = messages[i]->msg_style;
             if (style != PAM_PROMPT_ECHO_OFF && style != PAM_PROMPT_ECHO_ON) {
-                questions.text += (questions.text.empty() ? "" : "\n") + text;
+                text_ += (text_.empty() ? "" : "\n") + text;
             } else if (style == PAM_PROMPT_ECHO_OFF && !std::exchange(passwordUsed_, true)) {
                 texts[i] = request_.password;
             } else {
@@ -77,6 +77,7 @@ private:
             }
         }
         if (positions.empty() || !request_.ask) return texts;
+        questions.text = std::exchange(text_, {});
         const auto answers = request_.ask(questions);
         for (std::size_t i = 0; answers && i < std::min(answers->size(), positions.size()); ++i) {
             texts[positions[i]] = (*answers)[i];
@@ -86,6 +87,7 @@ private:
 
     const SignInRequest& request_;
     bool passwordUsed_ = false;
+    std::string text_;  ///< The information that the client gets with the next question.
 };
 
 /** One PAM session. The destructor closes it. */
