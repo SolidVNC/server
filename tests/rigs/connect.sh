@@ -21,7 +21,16 @@ export SOLIDVNC_CONFIG_DIR=$work/settings
 # Windows programs need a path with a drive.
 if command -v cygpath >/dev/null; then SOLIDVNC_CONFIG_DIR=$(cygpath -w "$work/settings"); fi
 server=
-trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
+
+# Stop the server, and wait for its end. If not, the next server finds that one already operates.
+clean_up() {
+  if [ -n "$server" ]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap clean_up EXIT
 
 # Stop with a message, the log of the server and the text of the client.
 #   $1  The message.
