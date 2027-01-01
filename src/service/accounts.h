@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "access_list.h"
+#include "solidvnc/base/sign_in.h"
 
 namespace solidvnc::server {
 
@@ -13,6 +16,12 @@ struct SignInRequest {
     std::string user;      ///< UTF-8 text.
     std::string password;  ///< UTF-8 text.
     std::string address;   ///< The address of the client, for the log of the system.
+
+    /**
+     * Asks the person at the client, for example for a code. It can be empty.
+     * It gives nothing if the program of the client cannot show questions.
+     */
+    std::function<std::optional<std::vector<std::string>>(const SignInQuestions& questions)> ask = {};
 };
 
 /**

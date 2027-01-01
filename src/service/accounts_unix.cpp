@@ -12,30 +12,81 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <span>
+#include <utility>
+
+#include "solidvnc/base/text.h"
 
 namespace solidvnc::server {
 namespace {
 
 constexpr const char* kService = "solidvnc";  ///< The name of the file in /etc/pam.d.
 
-/**
- * Give the password to PAM.
- * @param count     The number of messages.
- * @param messages  The messages.
- * @param answers   Gets the answers. PAM releases them with free().
- * @param data      The password.
- */
-int answerQuestions(int count, const pam_message** messages, pam_response** answers, void* data) {
-    if (count <= 0 || count > PAM_MAX_NUM_MSG) return PAM_CONV_ERR;
-    auto* list = static_cast<pam_response*>(std::calloc(static_cast<std::size_t>(count), sizeof(pam_response)));
-    if (!list) return PAM_BUF_ERR;
-    for (int i = 0; i < count; ++i) {
-        // Another question, for example for a code, gets no answer. The sign-in then fails.
-        if (messages[i]->msg_style == PAM_PROMPT_ECHO_OFF) list[i].resp = strdup(static_cast<const char*>(data));
+/** Answers the questions of PAM. */
+class Conversation {
+public:
+    /** @param request  The data from the client. It must exist longer than this object. */
+    explicit Conversation(const SignInRequest& request) : request_(request) {}
+
+    /**
+     * Get the function for pam_start(). The other parameter is the object.
+     * @param count     The number of messages.
+     * @param messages  The messages.
+     * @param answers   Gets the answers. PAM releases them with free().
+     * @param data      The object.
+     */
+    static int answer(int count, const pam_message** messages, pam_response** answers, void* data) {
+        if (count <= 0 || count > PAM_MAX_NUM_MSG) return PAM_CONV_ERR;
+        std::vector<std::string> texts;
+        try {
+            texts = static_cast<Conversation*>(data)->find({messages, static_cast<std::size_t>(count)});
+        } catch (const std::exception&) {
+            // The connection stopped. An exception must not go through the library.
+            return PAM_CONV_ERR;
+        }
+        auto* list = static_cast<pam_response*>(std::calloc(texts.size(), sizeof(pam_response)));
+        if (!list) return PAM_BUF_ERR;
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            if (!texts[i].empty()) list[i].resp = strdup(texts[i].c_str());
+            wipe(texts[i]);
+        }
+        *answers = list;
+        return PAM_SUCCESS;
     }
-    *answers = list;
-    return PAM_SUCCESS;
-}
+
+private:
+    /**
+     * Find the answers. The first secret question is for the password. The client gets the others.
+     * @param messages  The messages of PAM.
+     * @return A text for each message. It is empty if there is no answer, and the sign-in then fails.
+     */
+    std::vector<std::string> find(std::span<const pam_message*> messages) {
+        std::vector<std::string> texts(messages.size());
+        std::vector<std::size_t> positions;
+        SignInQuestions questions;
+        for (std::size_t i = 0; i < messages.size(); ++i) {
+            const std::string text = messages[i]->msg ? messages[i]->msg : "";
+            const int style = messages[i]->msg_style;
+            if (style != PAM_PROMPT_ECHO_OFF && style != PAM_PROMPT_ECHO_ON) {
+                questions.text += (questions.text.empty() ? "" : "\n") + text;
+            } else if (style == PAM_PROMPT_ECHO_OFF && !std::exchange(passwordUsed_, true)) {
+                texts[i] = request_.password;
+            } else {
+                positions.push_back(i);
+                questions.questions.push_back({text, style == PAM_PROMPT_ECHO_OFF});
+            }
+        }
+        if (positions.empty() || !request_.ask) return texts;
+        const auto answers = request_.ask(questions);
+        for (std::size_t i = 0; answers && i < std::min(answers->size(), positions.size()); ++i) {
+            texts[positions[i]] = (*answers)[i];
+        }
+        return texts;
+    }
+
+    const SignInRequest& request_;
+    bool passwordUsed_ = false;
+};
 
 /** One PAM session. The destructor closes it. */
 class PamSession {
@@ -45,8 +96,8 @@ public:
      * @param request  The data from the client. It must exist longer than this object.
      */
     explicit PamSession(const SignInRequest& request)
-        : conversation_{answerQuestions, const_cast<char*>(request.password.c_str())} {
-        result_ = pam_start(kService, request.user.c_str(), &conversation_, &handle_);
+        : conversation_(request), callback_{Conversation::answer, &conversation_} {
+        result_ = pam_start(kService, request.user.c_str(), &callback_, &handle_);
         if (result_ == PAM_SUCCESS) result_ = pam_set_item(handle_, PAM_RHOST, request.address.c_str());
     }
     ~PamSession() {
@@ -70,7 +121,8 @@ public:
     }
 
 private:
-    pam_conv conversation_;
+    Conversation conversation_;
+    pam_conv callback_;
     pam_handle_t* handle_ = nullptr;
     int result_;
 };

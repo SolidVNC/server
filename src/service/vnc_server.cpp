@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <optional>
 #include <utility>
 
@@ -167,7 +168,19 @@ private:
 
     rfb::Decision onSignIn(const rfb::SignInAttempt& attempt) override {
         SignInRequest request{attempt.userName(), attempt.password(), address_};
+        std::exception_ptr stopped;
+        request.ask = [&](const SignInQuestions& questions) {
+            try {
+                return attempt.ask(questions);
+            } catch (...) {
+                stopped = std::current_exception();
+                throw;
+            }
+        };
         const auto visitor = server_.gate_.signIn(request);
+        request.ask = nullptr;
+        // The session must get the exception, and not the functions of the system between the two.
+        if (stopped) std::rethrow_exception(stopped);
         if (visitor && server_.settings_.passSignIn && permits(visitor->permission, Permission::Keyboard)) {
             signIn_ = std::move(request);
         }

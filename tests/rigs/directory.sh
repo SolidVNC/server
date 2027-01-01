@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Sign in with an account that only an LDAP directory has. The directory also
-# gives the group with the permission.
+# gives the group with the permission. Then also answer a question for a code.
 #
 # Usage: directory.sh BUILD_DIRECTORY
 #
 # The script changes the computer, thus use it only on a test machine. It must
 # start as root. It needs slapd, ldap-utils, nslcd, libnss-ldapd, libpam-ldapd,
-# openssl, Xvfb and xterm.
+# libpam-oath, oathtool, openssl, Xvfb and xterm.
 set -euo pipefail
 
 build=$(realpath "$1")
@@ -116,6 +116,19 @@ connect "$secret" || fail 'The user of the directory cannot sign in.'
 grep -q ' connected .*user="carol"' "$work/log" || fail 'The log does not have the user.'
 if connect wrong; then fail 'A wrong password works.'; fi
 if connect ''; then fail 'An empty password works.'; fi
+
+# The system also asks for a code from a telephone.
+code_key=$(openssl rand -hex 20)
+echo "HOTP/T30/6 carol - $code_key" >"$work/codes"
+chmod 600 "$work/codes"
+echo "auth required pam_oath.so usersfile=$work/codes digits=6 window=1" >>/etc/pam.d/solidvnc
+# Connect with a code.
+#   $1  The code.
+connect_code() { PROBE_USER=carol PROBE_PASSWORD=$secret PROBE_CODE=$1 "$build/sendkeys" 127.0.0.1::$port wait=100; }
+connect_code "$(oathtool --totp "$code_key")" | tee "$work/question" || fail 'The user cannot sign in with a code.'
+grep -q 'question: .' "$work/question" || fail 'The client did not get the question.'
+if connect_code 000000; then fail 'A wrong code works.'; fi
+if connect "$secret"; then fail 'A client connects without a code.'; fi
 if grep -qF "$secret" "$work/log"; then fail 'The log has the password.'; fi
 cat "$work/log"
 echo 'PASSED'

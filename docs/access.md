@@ -68,8 +68,16 @@ passwords.
 The test `tests/rigs/directory.sh` signs in with an account that only an LDAP
 directory has. The tests do not include SSSD, Active Directory and macOS.
 
-If the system asks for a second value, for example a code from a telephone, the
-sign-in fails. The client cannot answer this question yet.
+## Codes from a telephone
+
+On Linux and macOS, PAM can ask for more than the password, for example for a
+code from a telephone. SolidVNC shows these questions to its user. To use this,
+install a module for PAM, such as `pam_google_authenticator` or `pam_oath`. Add
+it to `/etc/pam.d/solidvnc`, after the lines for the password:
+
+    auth required pam_google_authenticator.so
+
+Other VNC programs cannot show a question, thus they cannot connect then.
 
 ## Permissions
 

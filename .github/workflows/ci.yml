@@ -83,7 +83,8 @@ jobs:
             libwayland-dev wayland-protocols libxkbcommon-dev libxtst-dev libxdamage-dev \
             libxrandr-dev libxi-dev libxext-dev libpam0g-dev libsystemd-dev lightdm \
             lightdm-gtk-greeter openbox xterm xserver-xorg-core xserver-xorg-video-dummy \
-            miniupnpd-nftables nftables iproute2 xxd slapd ldap-utils nslcd libnss-ldapd libpam-ldapd
+            miniupnpd-nftables nftables iproute2 xxd slapd ldap-utils nslcd libnss-ldapd libpam-ldapd \
+            libpam-oath oathtool
           sudo useradd -m -s /bin/bash "$SOLIDVNC_TEST_USER"
           echo "$SOLIDVNC_TEST_USER:$SOLIDVNC_TEST_PASSWORD" | sudo chpasswd
       - name: Build

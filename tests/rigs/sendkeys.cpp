@@ -74,6 +74,14 @@ public:
         return Credentials{user, password};
     }
 
+    /** Answer with the code from the environment. */
+    std::optional<std::vector<std::string>> onQuestions(const SignInQuestions& request) override {
+        const char* code = std::getenv("PROBE_CODE");
+        for (const SignInQuestion& question : request.questions) std::printf("question: %s\n", question.text.c_str());
+        if (!code) return std::nullopt;
+        return std::vector<std::string>(request.questions.size(), code);
+    }
+
     void onUpdate(const Framebuffer&, const std::vector<Rect>&) override { set(ready_); }
 
     void onCursor(const CursorImage& cursor) override {
