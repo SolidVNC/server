@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
-# Make one archive for each system from the programs that CI built.
+# Make one archive for Linux, and for each version of Windows, from the programs
+# that CI built. packaging/macos has the installer for macOS.
 #
 # Usage: archives.sh PROGRAMS OUTPUT
 #   PROGRAMS  The directory with the artifacts of CI: sharetrial-TARGET from
-#             clang-retro, and program-SYSTEM from Linux and macOS.
+#             clang-retro, and program-linux-x86_64.
 #   OUTPUT    The directory for the archives.
 set -euo pipefail
 source=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,23 +43,16 @@ windows() {
   (cd "$work" && zip -qr "$output/$name.zip" "$name")
 }
 
-# Make the archive for Linux or macOS.
-# $1  The end of the archive name.
-# $2  The artifact with the server.
-# $3  The artifact with the window and the notices.
-# $@  The PAM files.
-unix() {
-  local name=solidvnc-server-$1 server=$programs/$2 window=$programs/$3
-  shift 3
-  prepare "$name" "$window/notices/third-party.txt" "$server/solidvnc-server" "$window/solidvnc-server-window"
+# Make the archive for Linux.
+# $1  The processor.
+linux() {
+  local name=solidvnc-server-linux-$1 from=$programs/program-linux-$1
+  prepare "$name" "$from/notices/third-party.txt" "$from/solidvnc-server" "$from/solidvnc-server-window"
   mkdir "$work/$name/pam"
-  cp "${@/#/$source/packaging/pam/}" "$work/$name/pam"
+  cp "$source"/packaging/pam/*.{debian,fedora} "$work/$name/pam"
   tar -C "$work" --owner=0 --group=0 -czf "$output/$name.tar.gz" "$name"
 }
 
 for target in win95 winxp win7-x64 win10-arm64; do windows "$target"; done
-unix macos11-arm64 program-macos-15 sharetrial-macos11-arm64 solidvnc.macos
-unix macos11-x86_64 program-macos-15-intel sharetrial-macos11-x86_64 solidvnc.macos
-unix linux-x86_64 program-linux-x86_64 program-linux-x86_64 solidvnc.debian solidvnc.fedora \
-  solidvnc-desktop.debian solidvnc-desktop.fedora
+linux x86_64
 ls -l "$output"

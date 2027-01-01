@@ -19,7 +19,12 @@ extern char** environ;
 namespace solidvnc::server {
 namespace {
 
-/** Get the path of the server program. */
+#ifdef __APPLE__
+/** The installer for macOS puts the server here, because only root can change this directory. */
+constexpr char kInstalledServer[] = "/Library/SolidVNC/solidvnc-server";
+#endif
+
+/** Get the path of the server program. It is in the directory of the window, or where the installer puts it. */
 std::string serverPath() {
 #ifdef __APPLE__
     char path[4096];
@@ -29,7 +34,11 @@ std::string serverPath() {
 #else
     const std::filesystem::path program = std::filesystem::read_symlink("/proc/self/exe");
 #endif
-    return program.parent_path() / "solidvnc-server";
+    const std::filesystem::path server = program.parent_path() / "solidvnc-server";
+#ifdef __APPLE__
+    if (!std::filesystem::exists(server)) return kInstalledServer;
+#endif
+    return server;
 }
 
 /**

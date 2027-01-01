@@ -58,7 +58,7 @@ jobs:
           select_system windows "$server|"'src/platform/(windows|dxgi|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale)'
-          select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|archives)|tests/window/'
+          select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|macos/|archives)|tests/(window|packaging)/'
 
   linux:
     needs: changes
@@ -509,16 +509,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # One archive for each system, with the programs that the other jobs tested.
+  # One archive for Linux, and for each version of Windows, with the programs
+  # that the other jobs tested.
   package:
-    needs: [changes, retro-build, window-linux, macos]
-    if: needs.changes.outputs.window == 'true' && needs.changes.outputs.macos == 'true'
+    needs: [changes, retro-build, window-linux]
+    if: needs.changes.outputs.window == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: '{sharetrial,program}-*'
+          pattern: '{sharetrial-win,program-linux-}*'
           path: programs
       - name: Make the archives
         run: packaging/archives.sh programs packages
@@ -532,14 +533,50 @@ jobs:
           solidvnc-server-linux-x86_64/solidvnc-server --help
       - uses: actions/upload-artifact@v7
         with:
-          name: package-all
+          name: package-archives
           path: packages
+          retention-days: 7
+
+  # The disk image with the installer. Only macOS has the tools to make it.
+  package-macos:
+    needs: [changes, retro-build, macos]
+    if: needs.changes.outputs.window == 'true' && needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '{sharetrial-macos11-,program-macos-}*'
+          path: programs
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Make the disk image
+        run: |
+          python -m pip install -q dmgbuild==2.0.0
+          packaging/macos/build.sh programs packages/SolidVNC-Server.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos
+          path: packages
+          if-no-files-found: error
+          retention-days: 7
+      - name: Test the installer
+        run: tests/packaging/macos.sh packages/SolidVNC-Server.dmg pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-package-macos
+          path: pictures
+          if-no-files-found: ignore
           retention-days: 7
 
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos, package]
+    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos, package,
+      package-macos]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
