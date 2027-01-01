@@ -38,12 +38,13 @@ xterm -geometry 80x20+0+0 -e "cat > $work/typed" & programs+=($!)
 
 # Start a program as the user.
 #   $@  The command.
-as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env HOME="$work/settings" "$@"; }
+as_user() { exec setpriv --reuid "$user" --regid "$(id -g "$user")" --init-groups env HOME="$work/settings" \
+  XDG_RUNTIME_DIR="$work/settings" "$@"; }
 
 # The sound goes to a device without hardware.
-export PULSE_SERVER=unix:$work/settings/pulse
+export PULSE_SERVER=unix:$work/settings/sound
 as_user pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --load=module-null-sink \
-  --load="module-native-protocol-unix socket=$work/settings/pulse auth-anonymous=1" >"$work/pulse" 2>&1 & programs+=($!)
+  --load="module-native-protocol-unix socket=$work/settings/sound auth-anonymous=1" >"$work/pulse" 2>&1 & programs+=($!)
 
 as_user env SOLIDVNC_CONFIG_DIR="$work/settings" "$work/server" --port=$port --encryption=require-256 \
   >"$work/log" 2>&1 & programs+=($!)
