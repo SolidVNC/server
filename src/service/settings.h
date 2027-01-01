@@ -49,6 +49,10 @@ struct ServerSettings {
     std::string openIdIssuer;   ///< The address of the account service.
     std::string openIdClient;   ///< The number of SolidVNC at the account service.
     std::string openIdSecret;   ///< Some services need it. All clients get it.
+    std::string radiusServer;    ///< The address of the RADIUS server, or empty.
+    std::string radiusSecret;
+    int radiusSeconds = 60;      ///< The person needs this time, for example to answer on a telephone.
+    bool radiusAsk = false;      ///< Ask for a code, and do not send the password.
     std::string gateway;           ///< The address of the gateway, or empty.
     std::string gatewayKey;
     std::string gatewaySignature;  ///< The fingerprint of the gateway that the administrator accepted.
@@ -131,6 +135,13 @@ std::string getSetting(const ServerSettings& settings, std::string_view name);
  * @throws SettingError  The text is not correct.
  */
 Endpoint parseGateway(const std::string& text);
+
+/**
+ * Read the address of the RADIUS server.
+ * @param text  The address, for example "radius.example.com" or "radius.example.com::1645".
+ * @throws SettingError  The text is not correct.
+ */
+Endpoint parseRadiusServer(const std::string& text);
 
 /** The width and the height of an own desktop. */
 struct DesktopSize {

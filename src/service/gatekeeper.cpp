@@ -9,7 +9,8 @@ Gatekeeper::Gatekeeper(const ServerSettings& settings, Doorway& doorway, Activit
       approval_(settings.approval),
       approvalTime_(settings.approvalSeconds),
       doorway_(doorway),
-      log_(log) {}
+      log_(log),
+      secondFactor_(makeSecondFactor(settings)) {}
 
 bool Gatekeeper::permitsAddress(const std::string& address) {
     if (addresses_.permits(address)) return true;
@@ -18,15 +19,19 @@ bool Gatekeeper::permitsAddress(const std::string& address) {
 }
 
 std::optional<Visitor> Gatekeeper::signIn(const SignInRequest& request) {
-    return admit(request.address, request.user, [&] { return doorway_.signIn(request); });
+    return admit(request.address, request.user, [&] { return doorway_.signIn(request); },
+                 [&](const Account& account) {
+                     if (secondFactor_) secondFactor_->check(account, request);
+                 });
 }
 
 std::optional<Visitor> Gatekeeper::signIn(const std::string& address, const std::function<std::optional<Account>()>& check) {
-    return admit(address, {}, check);
+    return admit(address, {}, check, [](const Account&) {});
 }
 
 std::optional<Visitor> Gatekeeper::admit(const std::string& address, const std::string& user,
-                                         const std::function<std::optional<Account>()>& check) {
+                                         const std::function<std::optional<Account>()>& check,
+                                         const std::function<void(const Account&)>& confirm) {
     const auto refuse = [&](Activity activity, const std::string& name, const std::string& cause) {
         log_.add({activity, address, name, cause});
         return std::nullopt;
@@ -47,8 +52,18 @@ std::optional<Visitor> Gatekeeper::admit(const std::string& address, const std::
         return refuse(Activity::Refused, user.empty() ? account->name : user,
                       "This user has no permission." + (account->label.empty() ? "" : " The address is " + account->label + "."));
     }
+    // This is the last step. A stranger without the password cannot send messages to the telephone of the user.
+    try {
+        confirm(*account);
+    } catch (const std::exception& error) {
+        return refuse(Activity::SignInFailed, user, error.what());
+    }
     guard_.succeeded(address);
     return Visitor{*account, address, permission};
+}
+
+void Gatekeeper::stop() {
+    if (secondFactor_) secondFactor_->cancel();
 }
 
 Permission Gatekeeper::permissionOf(const Account& account) {

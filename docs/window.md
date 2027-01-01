@@ -62,6 +62,11 @@ tells how to set up Kerberos and OpenID Connect.
 
 The page **Gateway** permits [connections with a code](gateway.md).
 
+The page **RADIUS** selects a server that examines each user
+[after the password](access.md#radius).
+
+![The settings, with the RADIUS server](images/server-radius.png)
+
 The page **Desktop** can give each user of a Linux computer an
 [own desktop](own-desktops.md). It can also stop the [video](video.md).
 

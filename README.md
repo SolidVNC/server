@@ -10,7 +10,8 @@ control it from a different place. It is a part of
 can connect with the SolidVNC client or with TigerVNC, and sign in with a user
 name and a password of the computer. The connection has 256-bit encryption.
 The SolidVNC client can also use the account of your organization without a
-password, or answer a question for a code from your telephone.
+password, or answer a question for a code from your telephone. The server can
+also ask the RADIUS server of your organization for this second step.
 
 A window shows the address, the identity check and the connected users, and
 changes the settings. The server can start with the computer and show the logon

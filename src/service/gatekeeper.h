@@ -10,6 +10,7 @@
 #include "accounts.h"
 #include "activity_log.h"
 #include "address_rules.h"
+#include "second_factor.h"
 #include "settings.h"
 #include "sign_in_guard.h"
 
@@ -78,7 +79,7 @@ public:
      * @param settings  The settings.
      * @param doorway   The computer. It must exist longer than this object.
      * @param log       The activity log. It must exist longer than this object.
-     * @throws SettingError  The access rules are not correct.
+     * @throws SettingError  The access rules or the settings of the second factor are not correct.
      */
     Gatekeeper(const ServerSettings& settings, Doorway& doorway, ActivityLog& log);
 
@@ -96,7 +97,8 @@ public:
     std::optional<Visitor> signIn(const SignInRequest& request);
 
     /**
-     * Examine a single sign-on, and find the permissions of the user.
+     * Examine a single sign-on, and find the permissions of the user. The account service can ask for a second factor,
+     * thus this function does not.
      * @param address  The address of the client.
      * @param check    Examines the token. It gives the user, or an exception if the token is not correct.
      * @return The user, or nothing to refuse.
@@ -110,15 +112,20 @@ public:
      */
     bool approve(const Visitor& visitor);
 
+    /** Stop the functions that wait for a second factor. */
+    void stop();
+
 private:
     /**
      * Examine a sign-in of each type.
      * @param address  The address of the client.
      * @param user     The user name from the client, or an empty text before the server knows it.
      * @param check    Finds the account.
+     * @param confirm  Examines a user that has a permission. An exception refuses the user.
      */
     std::optional<Visitor> admit(const std::string& address, const std::string& user,
-                                 const std::function<std::optional<Account>()>& check);
+                                 const std::function<std::optional<Account>()>& check,
+                                 const std::function<void(const Account&)>& confirm);
 
     /**
      * Find the permissions of a user.
@@ -136,6 +143,7 @@ private:
     Doorway& doorway_;
     ActivityLog& log_;
     SignInGuard guard_;
+    const std::unique_ptr<SecondFactor> secondFactor_;  ///< Null if the password is sufficient.
 };
 
 }  // namespace solidvnc::server

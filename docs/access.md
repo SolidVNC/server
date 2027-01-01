@@ -10,9 +10,11 @@ The server refuses a client at the first check that fails.
 2. The address must not have too many wrong passwords.
 3. The user name and the password must be correct, or the token of single sign-on.
 4. The user must have the permission to see the screen.
-5. The person at the computer must accept, if the settings say so.
+5. The RADIUS server must accept the user, if there is one. Single sign-on does
+   not use this step.
+6. The person at the computer must accept, if the settings say so.
 
-The client gets the same answer for a refusal at step 2, 3 or 4. Thus a
+The client gets the same answer for a refusal at steps 2 to 5. Thus a
 stranger cannot find the names of users. The activity log has the true cause.
 
 ## Address rules
@@ -81,6 +83,47 @@ it to `/etc/pam.d/solidvnc`, after the lines for the password:
     auth required pam_google_authenticator.so
 
 Other VNC programs cannot show a question, thus they cannot connect then.
+
+On Windows, use [RADIUS](#radius).
+
+## RADIUS
+
+Many organizations have a RADIUS server that asks for a second factor, for
+example a code or a touch on a telephone. SolidVNC can use it on Windows, Linux
+and macOS. The password of the computer stays the first step.
+
+1. Add the computer as a client of the RADIUS server, with a long random secret.
+2. Set `radius-server`, for example `radius.example.com`. The port is 1812. For
+   a different port, add it after two colons: `radius.example.com::1645`.
+3. Set `radius-secret`.
+4. Select what the RADIUS server gets:
+
+| Setting | Use |
+| --- | --- |
+| `radius-ask = off` | The RADIUS server examines the same password. Then it asks for a code, or sends a question to a telephone. |
+| `radius-ask = on` | SolidVNC asks for a code. The RADIUS server gets only the code. |
+
+The user has 60 seconds to answer on the telephone. To change this, use
+`radius-seconds`.
+
+Only the SolidVNC client can show a question for a code. Other VNC programs can
+connect if the user answers on a telephone.
+
+- If the RADIUS server does not answer, the server refuses the user. The activity
+  log has the cause.
+- The RADIUS server gets the name of the user as the computer knows it. For a
+  Windows domain, this is `DOMAIN\name`.
+- RADIUS hides the password only with an old method. Use a protected network
+  between the two computers, or set `radius-ask = on`.
+- The server refuses an answer without the attribute `Message-Authenticator`,
+  because a stranger in the network could forge it. Old RADIUS servers need an
+  update for this (CVE-2024-3596).
+- Single sign-on does not use the RADIUS server. Set up the second factor at the
+  account service.
+- SolidVNC uses one RADIUS server. It has no second address for a failure.
+
+The test `tests/rigs/radius.sh` uses FreeRADIUS. We did not test the Network
+Policy Server of Windows, or a commercial service.
 
 ## Single sign-on
 

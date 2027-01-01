@@ -558,6 +558,7 @@ void VncServer::stop() {
     }
     changed_.notify_all();
     listener_.stop();
+    gate_.stop();
     if (shared_) shared_->workplace->stop();
 }
 

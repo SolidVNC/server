@@ -99,12 +99,16 @@ import -window root "$pictures/sign-in.png"
 click "$settings" 227 43
 click "$settings" 47 226
 import -window root "$pictures/desktop.png"
-click "$settings" 275 343
+click "$settings" 352 43
+click "$settings" 35 236
+import -window root "$pictures/radius.png"
+click "$settings" 305 343
 wait_for "The window did not save the user." has_setting "permissions = $(id -un):view+keyboard+mouse+chat+send-files+get-files+sound+print"
 
 echo "Chat with a connected user"
 wait_for "The server did not start again." has_state "condition = ready"
 has_setting 'kerberos = on' || fail "The window did not save the sign-in method."
+has_setting 'radius-ask = on' || fail "The window did not save the use of RADIUS."
 has_setting 'own-desktop = on' || fail "The window did not save the own desktops."
 # The chat must also open if the window is only an icon.
 click 'SolidVNC Server' 603 12
@@ -168,7 +172,7 @@ xdotool type '127.0.0.1::5994'
 xdotool key Tab
 xdotool type 'a secret key'
 import -window root "$pictures/gateway-settings.png"
-click "$settings" 275 343
+click "$settings" 305 343
 wait_for "The server did not find the gateway." has_state 'new-gateway-signature = .*'
 sleep 1
 import -window root "$pictures/gateway-question.png"
