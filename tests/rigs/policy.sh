@@ -73,6 +73,10 @@ printf 'port = 5994\npermisions = alice:view\n' >"$policy"
 wait_state 'condition = problem'
 (server --state) | grep '^problem = '
 if "$build/vncprobe" 127.0.0.1::5994 2>/dev/null; then fail 'The server operates with an incorrect policy.'; fi
+echo 'Hide the policy from the user'
+chmod 700 /etc/solidvnc
+wait_state 'problem = .*cannot read.*'
+chmod 711 /etc/solidvnc
 printf 'port = 5994\n' >"$policy"
 wait_state 'condition = ready'
 
