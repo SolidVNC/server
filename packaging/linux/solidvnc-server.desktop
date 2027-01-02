@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SolidVNC Server
+Comment=Share this computer with other persons
+Exec=solidvnc-server-window
+Icon=solidvnc-server
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=VNC;remote;desktop;share;

@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# Remove the service before its program.
+set -e
+if [ "$1" = remove ] && [ -e /etc/systemd/system/solidvnc-server.service ]; then
+  solidvnc-server --uninstall
+fi
