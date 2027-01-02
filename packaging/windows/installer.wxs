@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial -->
+<!--
+  The installer for Windows. packaging/windows/build.sh makes it with wixl.
+
+  The server adds and removes its own service. SERVICE=1 asks for this. After an
+  update, the service is there again if it was there before.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="SolidVNC Server" Manufacturer="SolidVNC" Version="$(var.Version)" Language="1033"
+           UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"
+             Description="SolidVNC Server" Manufacturer="SolidVNC" />
+    <Media Id="1" Cabinet="server.cab" EmbedCab="yes" />
+    <!-- Remove the old files first. Thus an update also replaces a program with the same version. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of SolidVNC Server is installed." />
+
+    <Property Id="SERVICE" Secure="yes" />
+    <Property Id="SERVICEFOUND" Secure="yes">
+      <RegistrySearch Id="FindService" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\SolidVNCServer" Name="ImagePath"
+                      Type="raw" />
+    </Property>
+    <Icon Id="Program.ico" SourceFile="$(var.Source)/src/window/res/solidvnc.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Program.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://solidvnc.github.io" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="$(var.ProgramFiles)">
+        <Directory Id="INSTALLDIR" Name="SolidVNC">
+          <Component Id="Server" Guid="*">
+            <File Id="ServerFile" Source="$(var.Files)/solidvnc-server.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Window" Guid="*">
+            <File Id="WindowFile" Source="$(var.Files)/solidvnc-server-window.exe" KeyPath="yes">
+              <Shortcut Id="WindowShortcut" Directory="ProgramMenuFolder" Name="SolidVNC Server"
+                        WorkingDirectory="INSTALLDIR" Advertise="yes" Icon="Program.ico" />
+            </File>
+          </Component>
+          <?if $(var.Logon) = yes ?>
+          <Component Id="Logon" Guid="*">
+            <File Id="LogonFile" Source="$(var.Files)/solidvnc-logon.dll" KeyPath="yes" />
+          </Component>
+          <?endif?>
+          <Component Id="Texts" Guid="*">
+            <File Id="LicenseFile" Source="$(var.Files)/LICENSE" KeyPath="yes" />
+            <File Id="CopyrightFile" Source="$(var.Files)/COPYRIGHT.md" />
+            <File Id="NoticesFile" Source="$(var.Files)/third-party.txt" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="Complete" Level="1">
+      <ComponentRef Id="Server" />
+      <ComponentRef Id="Window" />
+      <?if $(var.Logon) = yes ?>
+      <ComponentRef Id="Logon" />
+      <?endif?>
+      <ComponentRef Id="Texts" />
+    </Feature>
+
+    <CustomAction Id="UndoService" FileKey="ServerFile" ExeCommand="--uninstall" Execute="rollback" Impersonate="no"
+                  Return="ignore" />
+    <CustomAction Id="AddService" FileKey="ServerFile" ExeCommand="--install" Execute="deferred" Impersonate="no"
+                  Return="check" />
+    <CustomAction Id="RestoreService" FileKey="ServerFile" ExeCommand="--install" Execute="rollback" Impersonate="no"
+                  Return="ignore" />
+    <CustomAction Id="RemoveService" FileKey="ServerFile" ExeCommand="--uninstall" Execute="deferred" Impersonate="no"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <RemoveExistingProducts Sequence="1510" />
+      <Custom Action="RestoreService" Sequence="3410">SERVICEFOUND AND REMOVE="ALL"</Custom>
+      <Custom Action="RemoveService" Sequence="3420">SERVICEFOUND AND REMOVE="ALL"</Custom>
+      <Custom Action="UndoService" After="InstallFiles">(SERVICE="1" OR SERVICEFOUND) AND NOT REMOVE</Custom>
+      <Custom Action="AddService" After="UndoService">(SERVICE="1" OR SERVICEFOUND) AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

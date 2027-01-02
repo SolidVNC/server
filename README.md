@@ -56,6 +56,7 @@ but we did not test the server on these old systems.
 ## More information
 
 - [How to install it](docs/installing.md)
+- [How to install it on many computers](docs/mass-installation.md)
 - [What each system permits](docs/screen-sharing.md)
 - [How the server sends video](docs/video.md)
 - [Who can connect](docs/access.md)

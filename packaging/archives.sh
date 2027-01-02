@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
 # Make one archive for Linux, and for each version of Windows, from the programs
-# that CI built. packaging/macos has the installer for macOS.
+# that CI built. Also make the installers for Windows XP and later, and for
+# Ubuntu. packaging/macos has the installer for macOS.
 #
 # Usage: archives.sh PROGRAMS OUTPUT
 #   PROGRAMS  The directory with the artifacts of CI: sharetrial-TARGET from
 #             clang-retro, and program-linux-x86_64.
-#   OUTPUT    The directory for the archives.
+#   OUTPUT    The directory for the archives and the installers.
+#
+# Environment:
+#   BUILD_NUMBER  The last part of the version of the installers.
 set -euo pipefail
 source=$(cd "$(dirname "$0")/.." && pwd)
 programs=$(cd "$1" && pwd)
@@ -41,6 +45,8 @@ windows() {
   if [ -f "$from/solidvnc-logon.dll" ]; then files+=("$from/solidvnc-logon.dll"); fi
   prepare "$name" "$from/notices/third-party.txt" "${files[@]}"
   (cd "$work" && zip -qr "$output/$name.zip" "$name")
+  # Windows 95 and NT 4 do not have Windows Installer.
+  if [ "$1" != win95 ]; then "$source/packaging/windows/build.sh" "$1" "$work/$name" "$output/$name.msi"; fi
 }
 
 # Make the archive for Linux.
@@ -51,6 +57,7 @@ linux() {
   mkdir "$work/$name/pam"
   cp "$source"/packaging/pam/*.{debian,fedora} "$work/$name/pam"
   tar -C "$work" --owner=0 --group=0 -czf "$output/$name.tar.gz" "$name"
+  "$source/packaging/linux/build.sh" "$work/$name" "$output/$name.deb"
 }
 
 for target in win95 winxp win7-x64 win10-arm64; do windows "$target"; done

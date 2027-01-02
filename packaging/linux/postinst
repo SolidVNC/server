@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
+#
+# After an update, start the service again with the new program.
+set -e
+if [ "$1" = configure ] && [ -e /etc/systemd/system/solidvnc-server.service ] && [ -d /run/systemd/system ]; then
+  # An error of the service must not stop the other updates of the computer.
+  solidvnc-server --install >/dev/null || echo 'The SolidVNC service did not start. Use "solidvnc-server --install" to see the cause.' >&2
+fi

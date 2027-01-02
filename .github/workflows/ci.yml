@@ -60,7 +60,7 @@ jobs:
           select_system macos "$server|"'src/platform/(macos|cups_queue|file_desk|monitor_layout|run_program|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(gateway_door|local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale|gateway)'
           select_system fuzz 'fuzz/|src/service/(settings|text|access_list|address_rules|radius|helper_)|src/printing/(ipp|local_http)'
-          select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|macos/|archives)|tests/(window|packaging)/'
+          select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/|tests/(window|packaging)/'
 
   linux:
     needs: changes
@@ -593,13 +593,18 @@ jobs:
         with:
           pattern: '{sharetrial-win,program-linux-}*'
           path: programs
-      - name: Make the archives
-        run: packaging/archives.sh programs packages
-      - name: Start the program from the archive
+      - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libpipewire-0.3-0t64 libxtst6 libxdamage1 \
-            libxrandr2 libxi6 libxkbcommon0 libwayland-client0
+          sudo apt-get install -y -qq --no-install-recommends wixl msitools dpkg-dev libpipewire-0.3-0t64 \
+            libxtst6 libxdamage1 libxrandr2 libxi6 libxkbcommon0 libwayland-client0
+      - name: Make the archives and the installers
+        run: |
+          BUILD_NUMBER=${{ github.run_number }} packaging/archives.sh programs packages
+          # A newer version for the tests.
+          BUILD_NUMBER=$((${{ github.run_number }} + 1)) packaging/archives.sh programs updates
+      - name: Start the program from the archive
+        run: |
           tar -xzf packages/solidvnc-server-linux-x86_64.tar.gz
           if ldd solidvnc-server-linux-x86_64/solidvnc-server* | grep 'not found'; then exit 1; fi
           solidvnc-server-linux-x86_64/solidvnc-server --help
@@ -608,6 +613,38 @@ jobs:
           name: package-archives
           path: packages
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-updates
+          path: updates/*.msi
+          retention-days: 1
+      - name: Test the package for Ubuntu
+        run: sudo tests/packaging/linux.sh {packages,updates}/solidvnc-server-linux-x86_64.deb
+
+  # The installers for Windows.
+  package-windows:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: winxp, os: windows-2022 }
+          - { target: win7-x64, os: windows-2025 }
+          - { target: win10-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-archives
+          path: packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-updates
+          path: updates
+      - name: Test the installer
+        shell: pwsh
+        run: tests/packaging/windows.ps1 packages/solidvnc-server-${{ matrix.target }}.msi updates/solidvnc-server-${{ matrix.target }}.msi
 
   # The disk image with the installer. Only macOS has the tools to make it.
   package-macos:
@@ -648,7 +685,7 @@ jobs:
   result:
     if: always()
     needs: [changes, linux, unit, fuzz, wayland, retro-build, window-linux, window, windows, macos, package,
-      package-macos]
+      package-windows, package-macos]
     runs-on: ubuntu-24.04
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
