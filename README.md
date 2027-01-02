@@ -30,6 +30,9 @@ computer, and print on their own printer.
 **Each user can have an own desktop.** On Linux, each user can sign in and work
 alone, and find the open programs again at the next connection.
 
+**You can wake the computer.** If the computer sleeps, the SolidVNC client can
+start it from the same local network.
+
 **You can record a session.** The connected users see that the server records.
 
 **Video plays smoothly.** The server compresses video with the encoder of the
@@ -66,6 +69,7 @@ but we did not test the server on these old systems.
 - [The settings](docs/settings.md)
 - [How to use the server](docs/server.md)
 - [How to give each user an own desktop](docs/own-desktops.md)
+- [How to wake the computer](docs/waking.md)
 - [How to print](docs/printing.md)
 - [The settings window](docs/window.md)
 - [The channel to the window](docs/control-channel.md)

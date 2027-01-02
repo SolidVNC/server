@@ -5,6 +5,7 @@
 #include <future>
 #include <mutex>
 
+#include "service/network_cards.h"
 #include "service/vnc_server.h"
 #include "solidvnc/base/tcp_stream.h"
 #include "solidvnc/base/disk_file.h"
@@ -176,6 +177,7 @@ public:
     void onChat(const std::string& text, const std::string& sender) override { chats.add(sender + ": " + text); }
 
     void onRecordingChanged(bool on) override { recordings.add(on ? "on" : "off"); }
+    void onNetworkCards(const std::vector<solidvnc::NetworkCard>& list) override { cards.add(std::to_string(list.size())); }
 
     void onSound(const solidvnc::SoundFormat& format, std::span<const std::int16_t>) override {
         sounds.add(std::to_string(format.rate) + "," + std::to_string(format.channels));
@@ -183,6 +185,7 @@ public:
 
     StepList sounds;    ///< The format of each sound that came.
     StepList recordings;  ///< The messages that the server records.
+    StepList cards;     ///< The number of network cards in each message.
     StepList features;  ///< The functions after each change.
     StepList chats;     ///< The messages that came.
 
@@ -834,6 +837,13 @@ TEST_CASE("a user without a desktop gets the cause") {
     fixture.desktops.refuses = true;
     Client alice(fixture.port());
     CHECK(alice.result().message.find("There is no desktop.") != std::string::npos);
+}
+
+TEST_CASE("a client gets the network cards to start the computer later") {
+    Fixture f;
+    Client client(f.port());
+    REQUIRE(client.cards.waitFor(1));
+    CHECK(client.cards.list().front() == std::to_string(networkCards().size()));
 }
 
 TEST_CASE("a stranger with many connections does not stop a user") {

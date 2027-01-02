@@ -10,6 +10,7 @@
 #include <optional>
 #include <utility>
 
+#include "network_cards.h"
 #include "solidvnc/base/error.h"
 #include "solidvnc/base/text.h"
 #include "solidvnc/video/video_codec.h"
@@ -242,6 +243,7 @@ private:
         joinFiles(workplace().files(), session_.files(), user(), true);
         filePeer_ = filePeer();
         session_.permit(featuresOf(visitor_.permission, workplace().prints()));
+        session_.setNetworkCards(networkCards());
         return rfb::Decision::accept();
     }
 

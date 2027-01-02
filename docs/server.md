@@ -90,6 +90,11 @@ Use Tailscale, or let the server open a port of the router. Refer to
 [Connections from the internet](router.md). With a gateway, a client can also
 [connect with a code](gateway.md).
 
+## Start a computer that sleeps
+
+The SolidVNC client can wake the computer in the local network. Refer to
+[Start a computer that sleeps](waking.md).
+
 ## Examine and control a server that operates
 
 | Command | Result |
