@@ -596,8 +596,8 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends wixl msitools dpkg-dev libpipewire-0.3-0t64 \
-            libxtst6 libxdamage1 libxrandr2 libxi6 libxkbcommon0 libwayland-client0
+          sudo apt-get install -y -qq --no-install-recommends wixl msitools gir1.2-libmsi-1.0 python3-gi \
+            dpkg-dev libpipewire-0.3-0t64 libxtst6 libxdamage1 libxrandr2 libxi6 libxkbcommon0 libwayland-client0
       - name: Make the archives and the installers
         run: |
           BUILD_NUMBER=${{ github.run_number }} packaging/archives.sh programs packages

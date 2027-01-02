@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SolidVNC-Commercial
 #
-# Make the installer for one version of Windows. This needs the package wixl of
-# Ubuntu. Refer to docs/mass-installation.md.
+# Make the installer for one version of Windows. This needs the packages wixl,
+# msitools and gir1.2-libmsi-1.0 of Ubuntu. Refer to docs/mass-installation.md.
 #
 # Usage: build.sh TARGET FILES OUTPUT.msi
 #   TARGET  The target of clang-retro: winxp, win7-x64 or win10-arm64.
@@ -31,4 +31,4 @@ wixl --arch $processor --output "$output" -D "Version=$version" -D UpgradeCode=6
   "$source/packaging/windows/installer.wxs"
 # The user can give these properties, also if Windows starts the installation with more rights.
 msibuild "$output" -q "UPDATE Property SET Value = 'INSTALLDIR;SERVICE;WIX_DOWNGRADE_DETECTED;WIX_SAME_VERSION_UPGRADE_DETECTED;WIX_UPGRADE_DETECTED' WHERE Property = 'SecureCustomProperties'"
-if [ "$target" = win10-arm64 ]; then msibuild "$output" -s 'Installation Database' SolidVNC 'Arm64;1033'; fi
+if [ "$target" = win10-arm64 ]; then "$source/packaging/windows/set_arm64.py" "$output"; fi
