@@ -5,6 +5,8 @@
 #include <chrono>
 #include <exception>
 #include <future>
+#include <map>
+#include <numeric>
 #include <optional>
 #include <utility>
 
@@ -20,6 +22,8 @@ using namespace std::chrono_literals;
 
 /** The time after which the server knows the functions of a new client. */
 constexpr auto kTimeToKnow = 5s;
+
+constexpr const char* kTooMany = "There are too many connections.";
 
 /** The time for which a new client waits for the video functions of this computer. */
 constexpr auto kTimeForVideo = 3s;
@@ -117,6 +121,7 @@ public:
         : server_(server),
           number_(number),
           address_(std::move(address)),
+          computer_(computerOf(address_)),
           session_(std::move(stream), server.noScreen_, server.credentials_, *this, server.sessionOptions()),
           thread_([this] { operate(); }) {}
 
@@ -168,6 +173,19 @@ public:
 
     int number() const override { return number_; }
 
+    /** Tell if the user did not complete the sign-in, and the server still waits for this. */
+    bool waiting() const { return waiting_ && !ended_; }
+
+    /** Get the computer of the client. */
+    const IpAddress& computer() const { return computer_; }
+
+    /** Stop a session that waits for the sign-in. */
+    void dismiss() {
+        if (!waiting_.exchange(false)) return;
+        server_.log_.add({Activity::Refused, address_, {}, kTooMany});
+        session_.stop();
+    }
+
     /** Tell if the session ended. */
     bool ended() const { return ended_; }
 
@@ -218,6 +236,7 @@ private:
         } catch (const std::exception& error) {
             return refuse(error.what());
         }
+        waiting_ = false;
         workplace().add(*this);
         session_.setScreen(workplace().desktop().screen());
         joinFiles(workplace().files(), session_.files(), user(), true);
@@ -368,6 +387,7 @@ private:
     VncServer& server_;
     const int number_;
     const std::string address_;
+    const IpAddress computer_;
     Visitor visitor_;
     Place* place_ = nullptr;  ///< It is null before the sign-in.
     std::string protection_;
@@ -379,6 +399,7 @@ private:
     bool recordingTold_ = false;  ///< The user knows about the recording. The mutex of the server protects it.
     std::atomic<bool> connected_{false};
     std::atomic<bool> ended_{false};
+    std::atomic<bool> waiting_{true};  ///< The sign-in is not complete.
     rfb::ServerSession session_;
     std::thread thread_;  ///< The last member, because it uses all of the others.
 };
@@ -430,6 +451,8 @@ rfb::ServerOptions VncServer::sessionOptions() const {
 
 VncServer::Place& VncServer::enter(const Account& account) {
     std::unique_lock lock(mutex_);
+    const auto users = [](std::size_t sum, const Place& item) { return sum + static_cast<std::size_t>(item.users); };
+    if (std::accumulate(places_.begin(), places_.end(), std::size_t{0}, users) >= kMaxConnections) throw NotAvailable(kTooMany);
     Place* place = shared_;
     if (!place) {
         const auto find = [&] { return std::ranges::find(places_, account.name, &Place::owner); };
@@ -581,11 +604,27 @@ void VncServer::acceptGuests() {
 void VncServer::welcome(std::unique_ptr<Stream> stream, const std::string& address) {
     const std::scoped_lock lock(mutex_);
     if (stopped_) return;
-    if (guests_.size() >= kMaxConnections) {
-        log_.add({Activity::Refused, address, {}, "There are too many connections."});
+    // A connection that the server stops can need some time to end.
+    if (guests_.size() >= kMaxConnections + 2 * kMaxWaiting) {
+        log_.add({Activity::Refused, address, {}, kTooMany});
         return;
     }
+    if (std::ranges::count_if(guests_, [](const auto& guest) { return guest->waiting(); }) >= static_cast<std::ptrdiff_t>(kMaxWaiting)) {
+        dismissWaiting();
+    }
     guests_.push_back(std::make_unique<Guest>(*this, std::move(stream), address, ++lastNumber_));
+}
+
+void VncServer::dismissWaiting() {
+    std::map<IpAddress, int> counts;
+    for (const auto& guest : guests_) {
+        if (guest->waiting()) ++counts[guest->computer()];
+    }
+    const auto most = std::ranges::max_element(counts, {}, [](const auto& item) { return item.second; });
+    if (most == counts.end()) return;
+    const auto oldest = std::ranges::find_if(guests_, [&](const auto& guest) { return guest->waiting() && guest->computer() == most->first; });
+    // The sign-in of this connection can end at the same time.
+    if (oldest != guests_.end()) (*oldest)->dismiss();
 }
 
 void VncServer::watchGuests() {

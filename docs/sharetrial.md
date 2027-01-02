@@ -84,6 +84,7 @@ use a real computer:
 | `tests/rigs/monitors.sh` | Share monitors with different scales on sway, and add one |
 | `tests/rigs/clipboard.sh` | Copy text between a client and a Wayland desktop |
 | `tests/rigs/portal.sh` | Answer the prompt, then find out if the approval stays after a restart |
+| `tests/rigs/endurance.sh` | Connect many times and send wrong data, then compare the memory, the files and the threads of the server |
 | `tests/rigs/container.sh` | Do `portal.sh` with the newest GNOME and KDE in a container |
 | `tests/windows/run.ps1` | Do the trials on Windows, also on the lock screen |
 
@@ -98,5 +99,27 @@ The lock-screen check needs the Windows policy `SoftwareSASGeneration` with the
 value 1. The GitHub workflow sets it. The script does not change it.
 
 On a pull request, GitHub does the trials only for the systems that changed.
+
+## Tests with wrong data
+
+The programs in `fuzz/` send random data to the parts of the server that read
+data from other programs. They stop if the memory is damaged or if a result is
+not correct.
+
+| Program | Part of the server |
+| --- | --- |
+| `fuzz_control` | The control channel, the settings and the address rules |
+| `fuzz_helper` | The data from the helper program on a desktop |
+| `fuzz_printer` | The virtual printer |
+| `fuzz_radius` | The answers of a RADIUS server |
+
+The core library has the same type of tests for the VNC protocol.
+
+To do a test, use Clang on Linux:
+
+1. Configure with `-DSOLIDVNC_FUZZ=ON`, and with `-fsanitize=address,undefined`
+   in `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`.
+2. Build the target `fuzz`.
+3. Start `fuzz/fuzz_printer -max_total_time=60 NEW_DIRECTORY fuzz/seeds/printer`.
 After a merge to `main`, it does all of the trials. It then publishes the
 [latest build](installing.md).

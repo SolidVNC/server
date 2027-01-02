@@ -33,6 +33,7 @@ jobs:
       macos: ${{ steps.find.outputs.macos }}
       window: ${{ steps.find.outputs.window }}
       network: ${{ steps.find.outputs.network }}
+      fuzz: ${{ steps.find.outputs.fuzz }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
           select_system windows "$server|"'src/platform/(windows|com_pointer|dxgi|file_desk|monitor_layout|keyboard_input)|cmake/clang-retro|tests/windows/|tests/rigs/connect'
           select_system macos "$server|"'src/platform/(macos|cups_queue|file_desk|monitor_layout|run_program|keyboard_input|icon_bytes)|tests/rigs/(connect|question-macos|service-macos)'
           select_system network 'src/router/|src/service/(gateway_door|local_addresses|vnc_server)|tests/rigs/(networks|router|tailscale|gateway)'
+          select_system fuzz 'fuzz/|src/service/(settings|text|access_list|address_rules|radius|helper_)|src/printing/(ipp|local_http)'
           select_system window 'src/window/|src/server/|cmake/(clang-retro|notices)|packaging/(icons/|macos/|archives)|tests/(window|packaging)/'
 
   linux:
@@ -103,6 +105,8 @@ jobs:
         run: sudo -E tests/rigs/single_sign_on.sh build
       - name: Sign in with a RADIUS server
         run: sudo -E tests/rigs/radius.sh build
+      - name: Connect many times
+        run: sudo -E tests/rigs/endurance.sh build
       - name: Print at a client
         run: sudo -E tests/rigs/printing.sh build
       - name: Give two users own desktops
@@ -205,6 +209,58 @@ jobs:
         run: sudo -E tests/rigs/server.sh build
       - name: Lock the settings with a policy
         run: sudo -E tests/rigs/policy.sh build
+
+  # Send wrong data to the parts that read data from other programs. Refer to docs/sharetrial.md.
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .deps
+            ~/.cache/ccache
+          key: fuzz-${{ github.sha }}
+          restore-keys: fuzz-
+      # The inputs that the fuzzer found help the next run.
+      - uses: actions/cache@v6
+        with:
+          path: corpus
+          key: corpus-${{ github.sha }}
+          restore-keys: corpus-
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache ninja-build clang libclang-rt-18-dev libpam0g-dev \
+            libsystemd-dev libpipewire-0.3-dev libglib2.0-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+            libxtst-dev libxdamage-dev libxrandr-dev libxi-dev libxext-dev
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSOLIDVNC_WERROR=ON -DSOLIDVNC_FUZZ=ON \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=-fsanitize=address,undefined -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build --target fuzz
+      - name: Fuzz
+        run: |
+          jobs=()
+          for seeds in fuzz/seeds/*; do
+            name=$(basename "$seeds")
+            mkdir -p "corpus/$name"
+            build/fuzz/fuzz_$name -max_total_time=${{ github.event_name == 'push' && 300 || 60 }} -max_len=4096 \
+              -timeout=10 "corpus/$name" "$seeds" &
+            jobs+=($!)
+          done
+          for job in "${jobs[@]}"; do wait "$job" || status=$?; done
+          exit ${status:-0}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-failure
+          path: crash-*
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The newest GNOME and KDE, with their permission prompts.
   wayland:
@@ -591,7 +647,7 @@ jobs:
   # One result for the branch rules. A job that did not run is not a failure.
   result:
     if: always()
-    needs: [changes, linux, unit, wayland, retro-build, window-linux, window, windows, macos, package,
+    needs: [changes, linux, unit, fuzz, wayland, retro-build, window-linux, window, windows, macos, package,
       package-macos]
     runs-on: ubuntu-24.04
     steps:

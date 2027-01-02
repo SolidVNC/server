@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdio>
+#include <utility>
 
 namespace solidvnc::server {
 namespace {
@@ -70,10 +71,24 @@ std::string formatActivity(const ActivityRecord& record, std::chrono::system_clo
     return line;
 }
 
-void ActivityLog::add(const ActivityRecord& record) {
-    const std::string line = formatActivity(record, std::chrono::system_clock::now());
+void ActivityLog::add(const ActivityRecord& record, Time time) {
+    const std::string line = formatActivity(record, time);
     const std::scoped_lock lock(mutex_);
+    // A person can also set the clock back.
+    if (time - minute_ >= std::chrono::minutes(1) || time < minute_ || record.activity == Activity::Stopped) endMinute(time);
+    if (record.activity == Activity::Refused && ++refusals_[record.detail] > kMaxRepeats) return;
+    if (record.activity == Activity::Problem && ++problems_ > kMaxRepeats) return;
     sink_(line);
+}
+
+void ActivityLog::endMinute(Time time) {
+    const auto tell = [&](Activity activity, int count, const std::string& cause) {
+        if (count <= kMaxRepeats) return;
+        sink_(formatActivity({activity, {}, {}, std::to_string(count - kMaxRepeats) + " more times" + cause}, time));
+    };
+    for (const auto& [cause, count] : std::exchange(refusals_, {})) tell(Activity::Refused, count, ": " + cause);
+    tell(Activity::Problem, std::exchange(problems_, 0), "");
+    minute_ = time;
 }
 
 }  // namespace solidvnc::server

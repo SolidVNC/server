@@ -4,11 +4,16 @@ project(solidvnc-server VERSION 0.1.0 LANGUAGES C CXX)
 
 option(SOLIDVNC_TESTS "Build the tests" OFF)
 option(SOLIDVNC_RIGS "Build the helper of the Wayland rigs (Linux only)" OFF)
+option(SOLIDVNC_FUZZ "Build the fuzz tests (Linux and clang only)" OFF)
 option(SOLIDVNC_SERVER "Build the server" ON)
 option(SOLIDVNC_WINDOW "Build the settings window (clang or clang-retro only)" OFF)
 option(SOLIDVNC_WERROR "Stop the build on a compiler warning" OFF)
 
 include(cmake/dependencies.cmake)
+if(SOLIDVNC_FUZZ)
+  # The libraries must have the coverage data that the fuzzer reads. The core does the same.
+  add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
 # The local connection between the server and its window.
 add_library(solidvnc_control STATIC
   src/control/control_client.cpp
@@ -148,6 +153,9 @@ if(SOLIDVNC_TESTS)
   enable_testing()
   include(cmake/tests.cmake)
   list(APPEND targets test_service sendkeys)
+endif()
+if(SOLIDVNC_FUZZ)
+  add_subdirectory(fuzz)
 endif()
 if(SOLIDVNC_RIGS)
   include(cmake/rigs.cmake)

@@ -4,24 +4,9 @@
 #include <algorithm>
 
 namespace solidvnc::server {
-namespace {
-
-/**
- * Get the part of an address that identifies one computer. All texts that
- * are not an address share one record.
- * @param address  The address.
- */
-IpAddress keyOf(std::string_view address) {
-    const auto parsed = IpAddress::parse(address);
-    if (!parsed) return {};
-    return parsed->isV4() ? *parsed : parsed->network(64);
-}
-
-}  // namespace
-
 bool SignInGuard::begin(std::string_view address, Clock::time_point now) {
     const std::scoped_lock lock(mutex_);
-    const IpAddress key = keyOf(address);
+    const IpAddress key = computerOf(address);
     if (!records_.contains(key)) forgetOld(now);
     Record& record = records_[key];
     if (now < record.blockedUntil) return false;
@@ -37,7 +22,7 @@ bool SignInGuard::begin(std::string_view address, Clock::time_point now) {
 
 void SignInGuard::succeeded(std::string_view address) {
     const std::scoped_lock lock(mutex_);
-    records_.erase(keyOf(address));
+    records_.erase(computerOf(address));
 }
 
 void SignInGuard::forgetOld(Clock::time_point now) {

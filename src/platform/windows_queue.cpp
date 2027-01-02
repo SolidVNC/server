@@ -5,6 +5,8 @@
 
 #include <winspool.h>
 
+#include <algorithm>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -58,6 +60,21 @@ private:
 };
 
 /**
+ * Tell if Windows has a printer port.
+ * @param name  The name of the port in the code page of the system.
+ */
+bool hasPort(const std::string& name) {
+    DWORD size = 0;
+    DWORD count = 0;
+    EnumPortsA(nullptr, 1, nullptr, 0, &size, &count);
+    std::vector<BYTE> data(size);
+    // Without the list, the port can be there.
+    if (!EnumPortsA(nullptr, 1, data.data(), size, &size, &count)) return true;
+    const std::span ports(reinterpret_cast<const PORT_INFO_1A*>(data.data()), count);
+    return std::ranges::any_of(ports, [&](const PORT_INFO_1A& port) { return name == port.pName; });
+}
+
+/**
  * Remove the port of a printer that was removed. Windows makes one for each IPP printer, and does not remove it.
  * If a different printer uses the port, it stays.
  * @param name  The name of the port in the code page of the system.
@@ -66,13 +83,14 @@ void removePort(const std::string& name) {
     using XcvData = BOOL WINAPI(HANDLE, LPCWSTR, BYTE*, DWORD, BYTE*, DWORD, DWORD*, DWORD*);
     static auto* const command = findFunction<XcvData>("winspool.drv", "XcvDataW");
     if (!command) return;
-    // Windows needs a short time to remove the printer.
-    for (int i = 0; i < 20; ++i) {
+    // Windows removes the printer only after its last document, which can need some seconds.
+    for (int i = 0; i < 100 && hasPort(name); ++i) {
         if (i > 0) Sleep(50);
         const PrinterHandle port(",XcvPort " + name, SERVER_ACCESS_ADMINISTER);
         DWORD needed = 0;
         DWORD status = ERROR_SUCCESS;
-        if (port.get() && command(port.get(), L"CleanupPort", nullptr, 0, nullptr, 0, &needed, &status) && status == ERROR_SUCCESS) return;
+        // The loop looks for the port itself, and does not use the result of the command.
+        if (port.get()) command(port.get(), L"CleanupPort", nullptr, 0, nullptr, 0, &needed, &status);
     }
 }
 

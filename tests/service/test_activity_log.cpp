@@ -27,3 +27,23 @@ TEST_CASE("the log gives each line to its destination") {
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].ends_with(" started detail=\"port 5900\""));
 }
+
+TEST_CASE("many refusals do not fill the log") {
+    std::vector<std::string> lines;
+    ActivityLog log([&](std::string_view line) { lines.emplace_back(line); });
+    const ActivityLog::Time start{std::chrono::hours(1)};
+    for (int i = 0; i < 1000; ++i) log.add({Activity::Refused, "10.0.0.1", "", "Too many."}, start + std::chrono::milliseconds(i));
+    CHECK(lines.size() == ActivityLog::kMaxRepeats);
+    log.add({Activity::Refused, "10.0.0.1", "", "A different cause."}, start);
+    log.add({Activity::SignInFailed, "10.0.0.1", "", "Too many."}, start);
+    CHECK(lines.size() == ActivityLog::kMaxRepeats + 2);
+    log.add({Activity::Refused, "10.0.0.1", "", "Too many."}, start + std::chrono::minutes(1));
+    REQUIRE(lines.size() == ActivityLog::kMaxRepeats + 4);
+    CHECK(lines[ActivityLog::kMaxRepeats + 2].ends_with(" refused detail=\"980 more times: Too many.\""));
+
+    lines.clear();
+    for (int i = 0; i < 50; ++i) log.add({Activity::Problem, "", "", std::to_string(i)}, start + std::chrono::minutes(1));
+    log.add({Activity::Stopped, "", "", ""}, start + std::chrono::minutes(1));
+    REQUIRE(lines.size() == ActivityLog::kMaxRepeats + 2);
+    CHECK(lines[ActivityLog::kMaxRepeats].ends_with(" problem detail=\"30 more times\""));
+}

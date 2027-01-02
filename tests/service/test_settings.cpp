@@ -34,6 +34,12 @@ TEST_CASE("the settings file permits comments and spaces") {
     CHECK(settings.lastUser == LastUserAction::Lock);
 }
 
+TEST_CASE("a value has no spaces at its two ends, also before a restart") {
+    ServerSettings settings;
+    setSetting(settings, "gateway", " gateway.example.com ");
+    CHECK(settings.gateway == "gateway.example.com");
+}
+
 TEST_CASE("an incorrect line stops the server") {
     for (const char* line : {"port", "port=", "port=0", "port=65536", "port=59x", "colour=red", "notify=yes",
                              "approval=sometimes", "addresses=192.168.0.0/16", "permissions=alice"}) {
