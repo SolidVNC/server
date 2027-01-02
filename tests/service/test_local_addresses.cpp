@@ -3,6 +3,7 @@
 
 #include "service/address_rules.h"
 #include "service/local_addresses.h"
+#include "service/network_cards.h"
 
 using namespace solidvnc::server;
 
@@ -13,6 +14,16 @@ TEST_CASE("the addresses of this computer are correct and not only local") {
         CHECK(address != "127.0.0.1");
         CHECK(address != "::1");
         CHECK(address.rfind("fe80:", 0) != 0);
+    }
+}
+
+TEST_CASE("the network cards have a hardware address and a network") {
+    // A virtual computer can have no card.
+    for (const solidvnc::NetworkCard& card : networkCards()) {
+        MESSAGE(formatNetworkCard(card));
+        CHECK(card.address != solidvnc::NetworkCard().address);
+        CHECK(card.broadcast[0] != 0);
+        CHECK(card.broadcast[0] != 127);
     }
 }
 

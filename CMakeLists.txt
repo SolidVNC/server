@@ -73,6 +73,7 @@ add_library(solidvnc_service STATIC
   src/service/helper_platform.cpp
   src/service/input_control.cpp
   src/service/local_addresses.cpp
+  src/service/network_cards.cpp
   src/service/log_file.cpp
   src/service/managed_settings.cpp
   src/service/radius.cpp
